@@ -19,20 +19,19 @@ const { screen, openCall } = useNavigationStore()
 onMounted(async () => {
   await userStore.initUserStore()
 
-  // Проверяем, не зашел ли пользователь по ссылке-приглашению ?room=...
   const url = new URL(window.location.href)
   const invitedRoomId = url.searchParams.get('room')
+  const invitedRoomName = url.searchParams.get('name')
 
   if (invitedRoomId) {
-    // Убираем параметр из URL, чтобы адресная строка оставалась чистой
     url.searchParams.delete('room')
+    url.searchParams.delete('name')
     window.history.replaceState({}, '', url.toString())
 
-    // Ищем, может эта комната уже есть в истории (чтобы подтянуть ее название)
     const existing = userStore.rooms.value.find(r => r.id === invitedRoomId)
     await callStore.joinRoomCall({
       roomId: invitedRoomId,
-      roomName: existing?.name,
+      roomName: invitedRoomName || existing?.name,
     })
     openCall()
   }

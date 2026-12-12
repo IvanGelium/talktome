@@ -8,7 +8,8 @@ export interface PeerStatePayload {
   avatarId: string
   isMuted: boolean
   isSpeaking?: boolean
-  isSharingScreen: boolean
+  isSharingScreen?: boolean
+  roomName?: string
 }
 
 export interface RtcCallbacks {
@@ -24,6 +25,7 @@ let room: Room | null = null
 let myPeerId: string | null = null
 let sendStateAction: ((stateObj: PeerStatePayload, targetPeerId?: string) => void) | null = null
 let screenStream: MediaStream | null = null
+let currentLocalAudioStream: MediaStream | null = null
 
 const remoteAudioEls = new Map<string, HTMLAudioElement>()
 
@@ -55,8 +57,8 @@ export async function connectToRoom(params: {
     `room-${roomId}`,
   )
 
-  // Сохраняем в переменную модуля для stopScreenShare / disconnectFromRoom
   room = currentRoom
+  currentLocalAudioStream = localAudioStream
 
   const selfInfo = await (currentRoom as any).getSelf?.()
   const resolvedPeerId: string = selfInfo?.peerId ?? (currentRoom as any).selfId ?? ''
@@ -87,8 +89,8 @@ export async function connectToRoom(params: {
 
     callbacks.onPeerJoin(peerId)
 
-    if (localAudioStream) {
-      ;(currentRoom as any).addStream(localAudioStream, { to: peerId })
+    if (currentLocalAudioStream) {
+      ;(currentRoom as any).addStream(currentLocalAudioStream, { to: peerId })
     }
     if (screenStream) {
       ;(currentRoom as any).addStream(screenStream, { to: peerId })
@@ -227,4 +229,15 @@ export function disconnectFromRoom(): void {
   }
   myPeerId = null
   sendStateAction = null
+  currentLocalAudioStream = null
+}
+
+export function replaceLocalAudioStream(newStream: MediaStream): void {
+  if (room && currentLocalAudioStream) {
+    ;(room as any).removeStream(currentLocalAudioStream)
+  }
+  currentLocalAudioStream = newStream
+  if (room) {
+    ;(room as any).addStream(newStream)
+  }
 }

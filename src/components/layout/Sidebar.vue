@@ -1,4 +1,5 @@
 <script setup lang="ts" vapor>
+import type { PeerRecord } from '@/types/user'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -20,6 +21,9 @@ async function handleDeleteRoom(roomId: string) {
     callStore.leaveCall()
   }
   await userStore.removeRoom(roomId)
+}
+async function handleDeletePeer(friend: PeerRecord) {
+  userStore.removePeer(friend.id)
 }
 </script>
 
@@ -62,6 +66,9 @@ async function handleDeleteRoom(roomId: string) {
           <IdbImage :file-key="friend.avatarId" store-type="assets" />
         </div>
         <span class="sidebar-item__name">{{ friend.nickname }}</span>
+        <div class="icon-button" @click.stop="handleDeletePeer(friend)">
+          <AppIcon name="x" :size="16" />
+        </div>
       </div>
     </div>
   </aside>

@@ -91,8 +91,12 @@ async function rememberPeer() {
 async function copyInviteLink() {
   if (!callState.roomId)
     return
-  const url = `${window.location.origin}${window.location.pathname}?room=${callState.roomId}`
-  await navigator.clipboard.writeText(url)
+  const url = new URL(`${window.location.origin}${window.location.pathname}`)
+  url.searchParams.set('room', callState.roomId)
+  if (callState.roomName) {
+    url.searchParams.set('name', callState.roomName)
+  }
+  await navigator.clipboard.writeText(url.toString())
   linkCopied.value = true
   setTimeout(() => (linkCopied.value = false), 2000)
 }

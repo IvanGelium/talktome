@@ -3,7 +3,6 @@ import type { PeerStatePayload } from '@/services/rtc'
 import { useTitle } from '@vueuse/core'
 import { computed, reactive, readonly } from 'vue'
 import { useCallTimer } from '@/composables/useCallTimer' // укажи свой путь до файла
-
 import {
   applySpeakerToElement,
   getProcessedStream,
@@ -12,16 +11,7 @@ import {
   setMuted,
   watchStreamVolume,
 } from '@/services/audio'
-import {
-  broadcastMyState,
-  connectToRoom,
-  disconnectFromRoom,
-
-  setOutputDevice,
-  setPeerVolume,
-  startScreenShare,
-  stopScreenShare,
-} from '@/services/rtc'
+import { broadcastMyState, connectToRoom, disconnectFromRoom, replaceLocalAudioStream, setOutputDevice, setPeerVolume, startScreenShare, stopScreenShare } from '@/services/rtc'
 import { useUserStore } from '@/store/useUserStore'
 
 const peerStopWatchers = new Map<string, () => void>()
@@ -92,11 +82,14 @@ export function useCallStore() {
     }
     return state.peers[state.activeSharerId]?.nickname || 'Участник'
   })
-
+  let appliedMicId: string | undefined
+  let appliedRnnoise: boolean | undefined
   // Инициализация или перезапуск микрофона с настройками из useUserStore
   async function setupAudio() {
     state.errorMsg = ''
     const audioCfg = profile.value?.audio
+    appliedMicId = audioCfg?.inputDeviceId
+    appliedRnnoise = audioCfg?.noiseSuppression
     try {
       await initMicStream({
         micId: audioCfg?.inputDeviceId,
@@ -114,7 +107,6 @@ export function useCallStore() {
     }
   }
 
-  // Пакет состояния, который мы рассылаем остальным участникам
   function getMyPublicState(): PeerStatePayload {
     return {
       userId: profile.value?.id || 'unknown',
@@ -122,6 +114,7 @@ export function useCallStore() {
       avatarId: profile.value?.avatarId || 'dog',
       isMuted: state.isMuted,
       isSharingScreen: state.isSharingScreen,
+      roomName: state.roomName,
     }
   }
 
@@ -180,7 +173,6 @@ export function useCallStore() {
           delete state.peers[peerId]
         },
         onPeerStateUpdate: (peerId, data) => {
-          // Проверяем, не сохранен ли этот юзер у нас в друзьях (чтобы подтянуть его громкость)
           const knownFriend = savedPeers.value.find(p => p.id === data.userId)
           const initialVolume = state.peers[peerId]?.volume ?? knownFriend?.customVolume ?? 100
 
@@ -192,6 +184,14 @@ export function useCallStore() {
             isMuted: data.isMuted,
             isSpeaking: state.peers[peerId]?.isSpeaking ?? false,
             volume: initialVolume,
+          }
+          if (data.roomName && state.roomName.startsWith('Комната #') && state.roomId) {
+            state.roomName = data.roomName
+            upsertRoom({
+              id: state.roomId,
+              name: data.roomName,
+              lastJoined: Date.now(),
+            })
           }
 
           setPeerVolume(peerId, initialVolume)
@@ -271,15 +271,30 @@ export function useCallStore() {
     setPeerVolume(peerId, volume)
   }
 
-  // Вызывается при сохранении настроек аудио, чтобы применить громкость/устройства на лету
   async function syncAudioSettings() {
     const audioCfg = profile.value?.audio
     if (!audioCfg)
       return
+
+    // 1. Громкость микрофона и выбор динамиков применяются мгновенно без пересборки потока
     setMicGain(audioCfg.micVolume / 100)
     await setOutputDevice(audioCfg.outputDeviceId)
-    if (getProcessedStream()) {
+
+    // 2. Переинициализируем микрофон только если реально изменили устройство или шумодав
+    const isDeviceChanged
+      = appliedMicId !== undefined && appliedMicId !== audioCfg.inputDeviceId
+    const isRnnoiseChanged
+      = appliedRnnoise !== undefined && appliedRnnoise !== audioCfg.noiseSuppression
+
+    appliedMicId = audioCfg.inputDeviceId
+    appliedRnnoise = audioCfg.noiseSuppression
+
+    if ((isDeviceChanged || isRnnoiseChanged) && getProcessedStream()) {
       await setupAudio()
+      const freshStream = getProcessedStream()
+      if (state.roomId && freshStream) {
+        replaceLocalAudioStream(freshStream)
+      }
     }
   }
 

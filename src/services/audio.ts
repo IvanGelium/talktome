@@ -1,4 +1,3 @@
-import rnnoiseWorkletUrl from '@/thirdParty/rnnoise-worklet.ts?worker&url'
 import { loadRnnoise, RnnoiseWorkletNode } from '@/thirdParty/vendor-rnnoise'
 
 let audioCtx: AudioContext | null = null
@@ -82,7 +81,8 @@ export async function initMicStream(params: {
     try {
       const baseUrl = import.meta.env.BASE_URL
       if (!isWorkletRegistered) {
-        await audioCtx.audioWorklet.addModule(rnnoiseWorkletUrl)
+        // Грузим статичный JS напрямую из public/rnnoise/
+        await audioCtx.audioWorklet.addModule(`${baseUrl}rnnoise/rnnoise-worklet.js`)
         isWorkletRegistered = true
       }
       if (!rnnoiseWasmBinary) {

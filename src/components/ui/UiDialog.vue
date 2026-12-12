@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { ref, watch } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 
 const props = withDefaults(
   defineProps<{
@@ -17,6 +17,15 @@ const isOpen = defineModel<boolean>({ required: true })
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
 
+function handleOutsidePointerDown(e: PointerEvent) {
+  if (!isOpen.value || props.mode !== 'popup')
+    return
+  const el = dialogRef.value
+  if (el && !el.contains(e.target as Node)) {
+    close()
+  }
+}
+
 watch(
   isOpen,
   (open) => {
@@ -30,13 +39,26 @@ watch(
           ? el.showModal()
           : el.show()
       }
+      if (props.mode === 'popup') {
+        // Вешаем слушатель на следующий кадр, чтобы текущий клик не закрыл попап сразу
+        requestAnimationFrame(() => {
+          document.addEventListener('pointerdown', handleOutsidePointerDown)
+        })
+      }
     }
-    else if (el.open) {
-      el.close()
+    else {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown)
+      if (el.open) {
+        el.close()
+      }
     }
   },
   { flush: 'post' },
 )
+
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', handleOutsidePointerDown)
+})
 
 function close() {
   isOpen.value = false
