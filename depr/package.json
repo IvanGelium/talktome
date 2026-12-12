@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "@picocss/pico": "^2.1.1",
+    "@sapphi-red/web-noise-suppressor": "^0.4.2",
+    "@trystero-p2p/mqtt": "^0.27.0",
+    "petite-vue": "^0.4.1",
+    "trystero": "^0.27.0"
+  }
+}

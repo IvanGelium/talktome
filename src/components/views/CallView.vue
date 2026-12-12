@@ -1,0 +1,419 @@
+<script setup vapor lang="ts">
+import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
+import { computed, ref } from 'vue'
+import ParticipantCard from '@/components/call/ParticipantCard.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
+import UiSlider from '@/components/ui/UiSlider.vue'
+import { useCallStore } from '@/store/useCallStore'
+import { useNavigationStore } from '@/store/useNavigationStore'
+
+import { useUserStore } from '@/store/useUserStore'
+
+const { peers, upsertPeer } = useUserStore()
+const {
+  state: callState,
+  isInCall,
+  allParticipants,
+  activeSharerName,
+  formattedTime,
+  toggleMute,
+  toggleScreenShare,
+  changePeerVolume,
+  leaveCall,
+} = useCallStore()
+const { openCreateRoom } = useNavigationStore()
+
+const linkCopied = ref(false)
+const isCarouselCollapsed = ref(false)
+const videoElRef = ref<HTMLVideoElement | null>(null)
+
+// Режим отображения: есть ли активный стрим экрана
+const hasActiveScreen = computed(() => Boolean(callState.activeScreenStream))
+
+// Адаптивная сетка, когда нет стрима
+const gridClass = computed(() => {
+  const count = allParticipants.value.length
+  if (count === 1)
+    return 'call-grid--1'
+  if (count === 2)
+    return 'call-grid--2'
+  if (count <= 4)
+    return 'call-grid--3-4'
+  return 'call-grid--5-plus'
+})
+
+// --- Контекстное меню по правому клику ---
+const contextMenuOpen = ref(false)
+const menuPos = ref({ x: 0, y: 0 })
+const selectedPeerId = ref<string | null>(null)
+
+const selectedPeer = computed(() => {
+  if (!selectedPeerId.value)
+    return null
+  return allParticipants.value.find(p => p.peerId === selectedPeerId.value) ?? null
+})
+
+function handleCardContextMenu(e: MouseEvent, participant: CallParticipant) {
+  selectedPeerId.value = participant.peerId
+  menuPos.value = {
+    x: Math.min(e.clientX, window.innerWidth - 250),
+    y: Math.min(e.clientY, window.innerHeight - 180),
+  }
+  contextMenuOpen.value = true
+}
+
+function onVolumeChange(val: number) {
+  if (!selectedPeer.value)
+    return
+  changePeerVolume(selectedPeer.value.peerId, val)
+}
+
+const isSelectedPeerSaved = computed(() => {
+  if (!selectedPeer.value?.userId)
+    return false
+  return peers.value.some(p => p.id === selectedPeer.value!.userId)
+})
+
+async function rememberPeer() {
+  if (!selectedPeer.value?.userId)
+    return
+  await upsertPeer({
+    id: selectedPeer.value.userId,
+    nickname: selectedPeer.value.nickname,
+    avatarId: selectedPeer.value.avatarId,
+    lastSeen: Date.now(),
+    customVolume: selectedPeer.value.volume,
+  })
+}
+
+async function copyInviteLink() {
+  if (!callState.roomId)
+    return
+  const url = `${window.location.origin}${window.location.pathname}?room=${callState.roomId}`
+  await navigator.clipboard.writeText(url)
+  linkCopied.value = true
+  setTimeout(() => (linkCopied.value = false), 2000)
+}
+
+function toggleFullscreen() {
+  if (!videoElRef.value)
+    return
+  if (document.fullscreenElement) {
+    document.exitFullscreen()
+  }
+  else {
+    videoElRef.value.requestFullscreen()
+  }
+}
+</script>
+
+<template>
+  <div class="call-view">
+    <!-- Пустое состояние -->
+    <div v-if="!isInCall" class="empty-stage">
+      <h2>Нет активного звонка</h2>
+      <p>Выбери комнату слева или создай новую, чтобы позвать друзей</p>
+      <UiButton variant="primary" @click="openCreateRoom">
+        Создать встречу
+      </UiButton>
+    </div>
+
+    <!-- Активный звонок -->
+    <template v-else>
+      <header class="call-topbar">
+        <div class="call-topbar__info">
+          <h3 class="call-topbar__title">
+            {{ callState.roomName }}
+          </h3>
+          <span class="call-topbar__badge">{{ formattedTime }}</span>
+          <span class="call-topbar__badge">{{ allParticipants.length }} в сети</span>
+        </div>
+
+        <UiButton size="sm" @click="copyInviteLink">
+          <AppIcon v-if="linkCopied" name="check" size="14" />
+          <AppIcon v-else name="link" size="14" />
+          {{ linkCopied ? 'Ссылка скопирована' : 'Пригласить' }}
+        </UiButton>
+      </header>
+
+      <div v-if="callState.errorMsg" class="call-error">
+        {{ callState.errorMsg }}
+      </div>
+
+      <!-- РЕЖИМ 1: Идет трансляция экрана (карусель участников сверху + видео снизу) -->
+      <div v-if="hasActiveScreen" class="screen-stage">
+        <div v-if="!isCarouselCollapsed" class="participants-carousel">
+          <ParticipantCard
+            v-for="person in allParticipants"
+            :key="person.peerId"
+            :participant="person"
+            compact
+            @contextmenu="handleCardContextMenu"
+          />
+        </div>
+
+        <div class="screen-player">
+          <div class="screen-player__bar">
+            <span>Стрим: <strong>{{ activeSharerName }}</strong></span>
+            <div class="screen-player__actions">
+              <UiButton size="sm" variant="ghost" @click="isCarouselCollapsed = !isCarouselCollapsed">
+                <AppIcon v-if="isCarouselCollapsed" name="chevron-down" size="14" />
+                <AppIcon v-else name="chevron-up" size="14" />
+
+                {{ isCarouselCollapsed ? 'Показать участников' : 'Свернуть участников' }}
+              </UiButton>
+              <UiButton size="sm" variant="ghost" @click="toggleFullscreen">
+                <AppIcon name="maximize" size="14" />
+              </UiButton>
+            </div>
+          </div>
+
+          <video
+            ref="videoElRef"
+            class="screen-player__video"
+            autoplay
+            playsinline
+            :muted="callState.activeSharerId === callState.myPeerId"
+            :srcObject.prop="callState.activeScreenStream"
+          />
+        </div>
+      </div>
+
+      <!-- РЕЖИМ 2: Обычная сетка участников -->
+      <div v-else class="call-grid" :class="gridClass">
+        <ParticipantCard
+          v-for="person in allParticipants"
+          :key="person.peerId"
+          :participant="person"
+          @contextmenu="handleCardContextMenu"
+        />
+      </div>
+
+      <!-- Нижняя панель управления -->
+      <footer class="call-controls">
+        <UiButton
+          :variant="callState.isMuted ? 'danger' : 'secondary'"
+          @click="toggleMute"
+        >
+          <AppIcon v-if="callState.isMuted" name="mic-off" size="18" />
+          <AppIcon v-else name="mic" size="18" />
+
+          {{ callState.isMuted ? 'Включить микрофон' : 'Микрофон' }}
+        </UiButton>
+
+        <UiButton
+          :variant="callState.isSharingScreen ? 'primary' : 'secondary'"
+          :disabled="Boolean(callState.activeSharerId && callState.activeSharerId !== callState.myPeerId)"
+          @click="toggleScreenShare"
+        >
+          <AppIcon v-if="callState.isSharingScreen" name="monitor-off" size="18" />
+          <AppIcon v-else name="monitor" size="18" />
+
+          {{ callState.isSharingScreen ? 'Остановить экран' : 'Экран' }}
+        </UiButton>
+
+        <UiButton variant="danger" @click="leaveCall">
+          <AppIcon name="phone-off" size="18" />
+          Выйти
+        </UiButton>
+      </footer>
+    </template>
+
+    <!-- Контекстный попап по правому клику на участника -->
+    <UiDialog
+      v-model="contextMenuOpen"
+      mode="popup"
+      :x="menuPos.x"
+      :y="menuPos.y"
+    >
+      <div v-if="selectedPeer" class="peer-popup">
+        <div class="peer-popup__name">
+          {{ selectedPeer.nickname }}
+        </div>
+
+        <UiSlider
+          :model-value="selectedPeer.volume"
+          label="Громкость"
+          :min="0"
+          :max="200"
+          @update:model-value="onVolumeChange"
+        />
+
+        <UiButton
+          size="sm"
+          block
+          :variant="isSelectedPeerSaved ? 'ghost' : 'primary'"
+          :disabled="isSelectedPeerSaved || !selectedPeer.userId"
+          @click="rememberPeer"
+        >
+          <AppIcon v-if="isSelectedPeerSaved" name="check" size="14" />
+          <AppIcon v-else name="user-round-plus" size="14" />
+          {{ isSelectedPeerSaved ? 'В списке друзей' : 'Запомнить' }}
+        </UiButton>
+      </div>
+    </UiDialog>
+  </div>
+</template>
+
+<style scoped>
+.call-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--space-md);
+  gap: var(--space-md);
+  min-height: 0;
+}
+
+.empty-stage {
+  margin: auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.empty-stage h2 {
+  font-size: var(--text-xl);
+  color: var(--text-primary);
+}
+
+.empty-stage p {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  margin-bottom: var(--space-sm);
+}
+
+.call-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.call-topbar__info {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.call-topbar__title {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.call-topbar__badge {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background-color: var(--bg-surface);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-color);
+}
+
+.call-error {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  background-color: color-mix(in srgb, var(--status-danger) 15%, transparent);
+  color: var(--status-danger);
+  font-size: var(--text-sm);
+}
+
+/* Режим стрима */
+.screen-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-height: 0;
+}
+
+.participants-carousel {
+  display: flex;
+  gap: var(--space-sm);
+  overflow-x: auto;
+  padding-bottom: 4px;
+  flex-shrink: 0;
+}
+
+.screen-player {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background-color: #000;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+  min-height: 0;
+}
+
+.screen-player__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  font-size: var(--text-xs);
+}
+
+.screen-player__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.screen-player__video {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
+}
+/* Адаптивная сетка */
+.call-grid {
+  flex: 1;
+  display: grid;
+  gap: var(--space-md);
+  min-height: 0;
+}
+.call-grid--1 {
+  grid-template-columns: 1fr;
+}
+.call-grid--2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+.call-grid--3-4 {
+  grid-template-columns: repeat(2, 1fr);
+  grid-auto-rows: 1fr;
+}
+.call-grid--5-plus {
+  grid-template-columns: repeat(6, 1fr);
+  grid-auto-rows: minmax(140px, 1fr);
+}
+.call-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+  padding-top: var(--space-sm);
+}
+.peer-popup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.peer-popup__name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 6px;
+}
+</style>

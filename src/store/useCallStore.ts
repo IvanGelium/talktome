@@ -1,0 +1,314 @@
+import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
+import type { PeerStatePayload } from '@/services/rtc'
+import { useTitle } from '@vueuse/core'
+import { computed, reactive, readonly } from 'vue'
+import { useCallTimer } from '@/composables/useCallTimer' // укажи свой путь до файла
+
+import {
+  applySpeakerToElement,
+  getProcessedStream,
+  initMicStream,
+  setMicGain,
+  setMuted,
+  watchStreamVolume,
+} from '@/services/audio'
+import {
+  broadcastMyState,
+  connectToRoom,
+  disconnectFromRoom,
+
+  setOutputDevice,
+  setPeerVolume,
+  startScreenShare,
+  stopScreenShare,
+} from '@/services/rtc'
+import { useUserStore } from '@/store/useUserStore'
+
+const peerStopWatchers = new Map<string, () => void>()
+
+const state = reactive({
+  roomId: null as string | null,
+  roomName: '',
+  password: '',
+  myPeerId: null as string | null,
+
+  isMuted: false,
+  micLevel: 0,
+  isSharingScreen: false,
+  activeSharerId: null as string | null,
+  activeScreenStream: null as MediaStream | null,
+
+  errorMsg: '',
+  peers: {} as Record<string, CallParticipant>,
+})
+
+const { formattedTime, isTimerActive, startTimer, resetTimer } = useCallTimer()
+
+const pageTitle = computed(() =>
+  state.roomId && isTimerActive.value
+    ? `${formattedTime.value} — ${state.roomName || 'TalkToMe'}`
+    : 'TalkToMe',
+)
+useTitle(pageTitle)
+
+export function useCallStore() {
+  const { profile, peers: savedPeers, upsertRoom } = useUserStore()
+
+  // Геттеры
+  const isInCall = computed(() => Boolean(state.roomId))
+  const amISpeaking = computed(() => !state.isMuted && state.micLevel > 8)
+  const syncProfileState = () => {
+    if (state.roomId) {
+      broadcastMyState(getMyPublicState())
+    }
+  }
+  const allParticipants = computed<CallParticipant[]>(() => {
+    const list: CallParticipant[] = []
+
+    if (profile.value) {
+      list.push({
+        peerId: state.myPeerId || 'local',
+        userId: profile.value.id,
+        nickname: profile.value.nickname,
+        avatarId: profile.value.avatarId,
+        isSpeaking: amISpeaking.value,
+        isMuted: state.isMuted,
+        volume: 100,
+        isLocal: true,
+      })
+    }
+
+    return [
+      ...list,
+      ...Object.values(state.peers),
+    ]
+  })
+
+  const activeSharerName = computed(() => {
+    if (!state.activeSharerId)
+      return ''
+    if (state.activeSharerId === state.myPeerId) {
+      return `${profile.value?.nickname || 'Вы'} (Вы)`
+    }
+    return state.peers[state.activeSharerId]?.nickname || 'Участник'
+  })
+
+  // Инициализация или перезапуск микрофона с настройками из useUserStore
+  async function setupAudio() {
+    state.errorMsg = ''
+    const audioCfg = profile.value?.audio
+    try {
+      await initMicStream({
+        micId: audioCfg?.inputDeviceId,
+        micGain: (audioCfg?.micVolume ?? 100) / 100,
+        useRnnoise: audioCfg?.noiseSuppression ?? true,
+        onLevel: (lvl) => {
+          state.micLevel = lvl
+        },
+      })
+      setMuted(state.isMuted)
+    }
+    catch (err) {
+      console.error(err)
+      state.errorMsg = 'Нет доступа к микрофону. Проверьте разрешения браузера.'
+    }
+  }
+
+  // Пакет состояния, который мы рассылаем остальным участникам
+  function getMyPublicState(): PeerStatePayload {
+    return {
+      userId: profile.value?.id || 'unknown',
+      nickname: profile.value?.nickname || 'Аноним',
+      avatarId: profile.value?.avatarId || 'dog',
+      isMuted: state.isMuted,
+      isSharingScreen: state.isSharingScreen,
+    }
+  }
+
+  // Вход в комнату
+  async function joinRoomCall(params: { roomId: string, roomName?: string, password?: string }) {
+    startTimer()
+    if (!getProcessedStream()) {
+      await setupAudio()
+      if (!getProcessedStream())
+        return
+    }
+
+    leaveCall() // На всякий случай чистим старую сессию
+
+    state.roomId = params.roomId
+    state.roomName = params.roomName || `Комната #${params.roomId.slice(0, 6)}`
+    state.password = params.password || ''
+    state.isMuted = false
+    setMuted(false)
+
+    // Сохраняем комнату в историю IndexedDB
+    await upsertRoom({
+      id: params.roomId,
+      name: state.roomName,
+      lastJoined: Date.now(),
+    })
+
+    state.myPeerId = await connectToRoom({
+      roomId: params.roomId,
+      password: params.password,
+      localAudioStream: getProcessedStream(),
+      getMyState: () => getMyPublicState(),
+      callbacks: {
+        onPeerJoin: (peerId) => {
+          if (!state.peers[peerId]) {
+            state.peers[peerId] = {
+              peerId,
+              userId: '',
+              nickname: 'Подключение...',
+              avatarId: 'dog',
+              isSpeaking: false,
+              isMuted: false,
+              volume: 100,
+            }
+          }
+        },
+        onPeerLeave: (peerId) => {
+          if (peerStopWatchers.has(peerId)) {
+            peerStopWatchers.get(peerId)!()
+            peerStopWatchers.delete(peerId)
+          }
+          if (state.activeSharerId === peerId) {
+            state.activeSharerId = null
+            state.activeScreenStream = null
+          }
+          delete state.peers[peerId]
+        },
+        onPeerStateUpdate: (peerId, data) => {
+          // Проверяем, не сохранен ли этот юзер у нас в друзьях (чтобы подтянуть его громкость)
+          const knownFriend = savedPeers.value.find(p => p.id === data.userId)
+          const initialVolume = state.peers[peerId]?.volume ?? knownFriend?.customVolume ?? 100
+
+          state.peers[peerId] = {
+            peerId,
+            userId: data.userId,
+            nickname: data.nickname,
+            avatarId: data.avatarId,
+            isMuted: data.isMuted,
+            isSpeaking: state.peers[peerId]?.isSpeaking ?? false,
+            volume: initialVolume,
+          }
+
+          setPeerVolume(peerId, initialVolume)
+
+          if ((data as any).isSharingScreen) {
+            state.activeSharerId = peerId
+          }
+          else if (state.activeSharerId === peerId) {
+            state.activeSharerId = null
+            state.activeScreenStream = null
+          }
+        },
+        onScreenStream: (peerId, stream) => {
+          state.activeSharerId = stream ? peerId : null
+          state.activeScreenStream = stream
+        },
+        onAudioElementCreated: (_peerId, audioEl) => {
+          applySpeakerToElement(audioEl, profile.value?.audio.outputDeviceId)
+        },
+        onAudioStream: (peerId, stream) => {
+          if (peerStopWatchers.has(peerId)) {
+            peerStopWatchers.get(peerId)!()
+          }
+          const stop = watchStreamVolume(stream, (isSpeaking) => {
+            if (state.peers[peerId]) {
+              state.peers[peerId].isSpeaking = isSpeaking
+            }
+          })
+          peerStopWatchers.set(peerId, stop)
+        },
+      },
+    })
+  }
+
+  function toggleMute() {
+    state.isMuted = !state.isMuted
+    setMuted(state.isMuted)
+    if (state.roomId) {
+      broadcastMyState(getMyPublicState())
+    }
+  }
+
+  async function toggleScreenShare() {
+    if (state.activeSharerId && state.activeSharerId !== state.myPeerId)
+      return
+
+    if (state.isSharingScreen) {
+      stopScreenShare()
+      state.isSharingScreen = false
+      state.activeSharerId = null
+      state.activeScreenStream = null
+      broadcastMyState(getMyPublicState())
+    }
+    else {
+      try {
+        const stream = await startScreenShare(() => {
+          state.isSharingScreen = false
+          state.activeSharerId = null
+          state.activeScreenStream = null
+          broadcastMyState(getMyPublicState())
+        })
+        state.isSharingScreen = true
+        state.activeSharerId = state.myPeerId
+        state.activeScreenStream = stream
+        broadcastMyState(getMyPublicState())
+      }
+      catch (err) {
+        console.warn('Отмена демонстрации экрана:', err)
+      }
+    }
+  }
+
+  function changePeerVolume(peerId: string, volume: number) {
+    if (state.peers[peerId]) {
+      state.peers[peerId].volume = volume
+    }
+    setPeerVolume(peerId, volume)
+  }
+
+  // Вызывается при сохранении настроек аудио, чтобы применить громкость/устройства на лету
+  async function syncAudioSettings() {
+    const audioCfg = profile.value?.audio
+    if (!audioCfg)
+      return
+    setMicGain(audioCfg.micVolume / 100)
+    await setOutputDevice(audioCfg.outputDeviceId)
+    if (getProcessedStream()) {
+      await setupAudio()
+    }
+  }
+
+  function leaveCall() {
+    resetTimer()
+    peerStopWatchers.forEach(stop => stop())
+    peerStopWatchers.clear()
+    disconnectFromRoom()
+    state.peers = {}
+    state.roomId = null
+    state.myPeerId = null
+    state.isSharingScreen = false
+    state.activeSharerId = null
+    state.activeScreenStream = null
+  }
+
+  return {
+    state: readonly(state),
+    isInCall,
+    allParticipants,
+    activeSharerName,
+    formattedTime,
+    syncProfileState,
+    setupAudio,
+    joinRoomCall,
+    toggleMute,
+    toggleScreenShare,
+    changePeerVolume,
+    syncAudioSettings,
+    leaveCall,
+  }
+}

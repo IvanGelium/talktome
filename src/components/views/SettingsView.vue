@@ -1,0 +1,301 @@
+<script setup vapor lang="ts">
+import type { SelectOption } from '@/components/ui/UiSelect.vue'
+import { onMounted, ref } from 'vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import IdbImage from '@/components/ui/IdbImage.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
+import UiSlider from '@/components/ui/UiSlider.vue'
+import UiToggle from '@/components/ui/UiToggle.vue'
+import { useImageInput } from '@/composables/useImageInput'
+import { dbService } from '@/services/indexDb'
+import { useCallStore } from '@/store/useCallStore'
+import { useNavigationStore } from '@/store/useNavigationStore'
+import { useUserStore } from '@/store/useUserStore'
+import { AVATARS } from '@/utils/defaultUser'
+
+const { profile, updateProfile, updateAudioSettings } = useUserStore()
+const { syncAudioSettings, syncProfileState } = useCallStore()
+const { openCall } = useNavigationStore()
+const { imageBlob, previewUrl, openFilePicker, clear: clearUploadedImage } = useImageInput('avatar')
+
+const nickname = ref(profile.value?.nickname ?? '')
+const selectedAvatar = ref(profile.value?.avatarId ?? 'dog')
+const inputDevice = ref(profile.value?.audio.inputDeviceId ?? 'default')
+const outputDevice = ref(profile.value?.audio.outputDeviceId ?? 'default')
+const micVolume = ref(profile.value?.audio.micVolume ?? 100)
+const noiseSuppression = ref(profile.value?.audio.noiseSuppression ?? true)
+const isSaving = ref(false)
+
+const inputOptions = ref<SelectOption[]>([
+  { value: 'default', label: 'По умолчанию' },
+])
+const outputOptions = ref<SelectOption[]>([
+  { value: 'default', label: 'По умолчанию' },
+])
+
+onMounted(async () => {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices()
+    const inputs = devices
+      .filter(d => d.kind === 'audioinput')
+      .map((d, i) => ({ value: d.deviceId, label: d.label || `Микрофон ${i + 1}` }))
+    const outputs = devices
+      .filter(d => d.kind === 'audiooutput')
+      .map((d, i) => ({ value: d.deviceId, label: d.label || `Динамики ${i + 1}` }))
+
+    if (inputs.length)
+      inputOptions.value = inputs
+    if (outputs.length)
+      outputOptions.value = outputs
+  }
+  catch (e) {
+    console.warn('Не удалось получить список аудиоустройств', e)
+  }
+})
+
+function pickDefaultAvatar(name: string) {
+  clearUploadedImage()
+  selectedAvatar.value = name
+}
+
+async function handleSave() {
+  if (isSaving.value)
+    return
+  isSaving.value = true
+
+  try {
+    let finalAvatarId = selectedAvatar.value
+
+    if (imageBlob.value) {
+      const customKey = crypto.randomUUID()
+      await dbService.saveAsset(customKey, 'custom-avatar', 'room-cover', imageBlob.value)
+      finalAvatarId = customKey
+    }
+
+    await updateProfile({
+      nickname: nickname.value.trim() || profile.value?.nickname,
+      avatarId: finalAvatarId,
+    })
+
+    await updateAudioSettings({
+      inputDeviceId: inputDevice.value,
+      outputDeviceId: outputDevice.value,
+      micVolume: micVolume.value,
+      noiseSuppression: noiseSuppression.value,
+    })
+
+    // Применяем изменения к активному аудиопотоку и рассылаем новый ник/аватар в комнату
+    await syncAudioSettings()
+    syncProfileState()
+
+    openCall()
+  }
+  finally {
+    isSaving.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="settings-view">
+    <header class="settings-header">
+      <h2>Настройки профиля и звука</h2>
+      <UiButton variant="ghost" size="sm" @click="openCall">
+        <AppIcon name="x" size="16" />
+        Закрыть
+      </UiButton>
+    </header>
+
+    <section class="settings-section">
+      <h3 class="settings-section__title">
+        Профиль
+      </h3>
+
+      <label class="field">
+        <span class="field__label">Никнейм</span>
+        <input
+          v-model="nickname"
+          type="text"
+          class="field__input"
+          placeholder="Введи ник"
+          @keyup.enter="handleSave"
+        >
+      </label>
+
+      <div class="avatar-picker">
+        <span class="field__label">Аватарка</span>
+        <div class="avatar-grid">
+          <button
+            v-for="name in AVATARS"
+            :key="name"
+            type="button"
+            class="avatar-item"
+            :class="{ active: selectedAvatar === name && !previewUrl }"
+            @click="pickDefaultAvatar(name)"
+          >
+            <IdbImage :file-key="name" />
+          </button>
+
+          <!-- Кнопка загрузки или превью загруженной своей аватарки -->
+          <button
+            type="button"
+            class="avatar-upload"
+            :class="{ active: Boolean(previewUrl) }"
+            title="Загрузить свою картинку"
+            @click="openFilePicker()"
+          >
+            <img v-if="previewUrl" :src="previewUrl" alt="custom" class="avatar-upload__img">
+            <AppIcon v-else name="upload" size="18" />
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <h3 class="settings-section__title">
+        Голос и звук
+      </h3>
+
+      <UiSelect v-model="inputDevice" label="Микрофон (ввод)" :options="inputOptions" />
+      <UiSelect v-model="outputDevice" label="Наушники / динамики (вывод)" :options="outputOptions" />
+
+      <UiSlider v-model="micVolume" label="Громкость моего микрофона" :min="0" :max="200" />
+
+      <UiToggle
+        v-model="noiseSuppression"
+        label="Шумоподавление (RNNoise)"
+        description="Фильтрует фоновый шум и стук клавиатуры в реальном времени"
+      />
+    </section>
+
+    <footer class="settings-footer">
+      <UiButton variant="ghost" @click="openCall">
+        Отмена
+      </UiButton>
+      <UiButton variant="primary" :disabled="isSaving" @click="handleSave">
+        {{ isSaving ? 'Сохранение...' : 'Сохранить изменения' }}
+      </UiButton>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.settings-view {
+  max-width: 560px;
+  width: 100%;
+  margin: 0 auto;
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.settings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.settings-header h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-section__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field__label {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.field__input {
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-input);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  outline: none;
+  transition: border-color var(--transition-fast);
+}
+
+.field__input:focus {
+  border-color: var(--border-focus);
+}
+
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}
+
+.avatar-item,
+.avatar-upload {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  padding: 0;
+  border: 2px solid var(--border-color);
+  cursor: pointer;
+  background-color: var(--bg-page);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    border-color var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.avatar-item:hover,
+.avatar-upload:hover {
+  border-color: var(--primary-hover);
+}
+
+.avatar-item.active,
+.avatar-upload.active {
+  border-color: var(--primary);
+  transform: scale(1.08);
+  box-shadow: 0 0 0 2px var(--primary-subtle);
+}
+
+.avatar-upload__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.settings-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+}
+</style>

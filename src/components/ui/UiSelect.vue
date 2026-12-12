@@ -1,0 +1,79 @@
+<script setup vapor lang="ts">
+export interface SelectOption {
+  value: string
+  label: string
+}
+
+defineProps<{
+  label?: string
+  options: SelectOption[]
+}>()
+
+const model = defineModel<string>({ required: true })
+</script>
+
+<template>
+  <label class="ui-select">
+    <span v-if="label" class="ui-select__label">{{ label }}</span>
+    <div class="ui-select__wrapper">
+      <select v-model="model" class="ui-select__field">
+        <option v-for="opt in options" :key="opt.value" :value="opt.value">
+          {{ opt.label }}
+        </option>
+      </select>
+    </div>
+  </label>
+</template>
+
+<style scoped>
+.ui-select {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.ui-select__label {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.ui-select__wrapper {
+  position: relative;
+}
+
+.ui-select__field {
+  width: 100%;
+  padding: 9px 32px 9px 12px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+  transition: border-color var(--transition-fast);
+}
+
+.ui-select__field:focus {
+  border-color: var(--border-focus);
+}
+
+.ui-select__field option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.ui-select__wrapper::after {
+  content: '▾';
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+  font-size: var(--text-xs);
+}
+</style>

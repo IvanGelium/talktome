@@ -1,0 +1,99 @@
+<script setup lang="tsx" vapor>
+import { useDark, useToggle } from '@vueuse/core'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import IdbImage from '@/components/ui/IdbImage.vue'
+import { useNavigationStore } from '@/store/useNavigationStore'
+import { useUserStore } from '@/store/useUserStore'
+
+const { openSettings } = useNavigationStore()
+const isDark = useDark({
+  selector: 'html',
+  attribute: 'data-theme',
+  valueDark: 'dark',
+  valueLight: 'light',
+})
+const toggleDark = useToggle(isDark)
+const { profile } = useUserStore()
+</script>
+
+<template>
+  <div class="main-header">
+    <div class="header-logo">
+      <AppIcon name="megaphone" :size="40" />
+      TalkToMe
+    </div>
+    <div class="user-block">
+      <div class="user-data" @click="() => console.log(profile)">
+        <p>{{ profile?.nickname }}</p>
+        <AppIcon v-if="!profile?.avatarId" name="user" :size="32" />
+        <div v-else class="user-avatar">
+          <IdbImage :file-key="profile.avatarId" />
+        </div>
+      </div>
+      <div class="header-icons">
+        <div class="icon-button" @click="() => openSettings()">
+          <AppIcon name="settings" :size="32" />
+        </div>
+        <div class="icon-button" @click="() => toggleDark()">
+          <AppIcon :name="isDark ? 'sun' : 'moon'" :size="32" />
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.main-header {
+  height: 64px;
+  padding-left: 16px;
+  padding-right: 16px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.header-logo {
+  font-size: var(--text-2xl);
+  display: flex;
+  gap: 8px;
+  font-weight: bold;
+  cursor: default;
+}
+
+.header-icons {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  cursor: pointer;
+}
+
+.user-block {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+}
+
+.user-data {
+  display: flex;
+  align-items: center;
+  font-size: var(--text-xl);
+  font-weight: bold;
+  cursor: pointer;
+  gap: 16px;
+}
+
+.user-data:hover {
+  color: var(--primary);
+}
+
+.user-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 2px solid var(--primary);
+}
+</style>

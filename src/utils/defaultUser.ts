@@ -1,0 +1,120 @@
+import type { UserProfile } from '@/types/user'
+
+const ADJECTIVES = [
+  'Странный',
+  'Быстрый',
+  'Сонный',
+  'Хитрый',
+  'Громкий',
+  'Дикий',
+  'Важный',
+  'Ночной',
+  'Ленивый',
+  'Шумный',
+  'Дерзкий',
+  'Тихий',
+  'Космический',
+  'Суровый',
+  'Веселый',
+]
+
+const NOUNS = [
+  'Бегемот',
+  'Енот',
+  'Барсук',
+  'Краб',
+  'Пельмень',
+  'Пингвин',
+  'Бобер',
+  'Кактус',
+  'Капибара',
+  'Вомбат',
+  'Гусь',
+  'Хомяк',
+  'Тюлень',
+  'Сурикат',
+  'Карась',
+]
+
+export const AVATARS = [
+  'banzai',
+  'bike',
+  'boat',
+  'car',
+  'case',
+  'chess',
+  'dog',
+  'dog2',
+  'fighter',
+  'guitar',
+  'hanabi',
+  'horses',
+  'music',
+  'skater',
+  'soccer',
+  'suitecase',
+]
+
+export const DEFAULT_AVATARS = Array.from(
+  { length: AVATARS.length },
+  (_, i) => `/defaults/avatars/${AVATARS[i + 1]}.webp`,
+)
+
+function pickRandom<T>(list: T[]): T | null {
+  return list[Math.floor(Math.random() * list.length)] || null
+}
+
+export function generateRandomNickname(): string {
+  return `${pickRandom(ADJECTIVES)}${pickRandom(NOUNS)}`
+}
+
+export function generateDefaultProfile(): UserProfile {
+  const avt = pickRandom(DEFAULT_AVATARS) ?? '/defaults/avatars/dog.webp'
+  return {
+    id: crypto.randomUUID(),
+    nickname: generateRandomNickname(),
+    avatarId: avt,
+    audio: {
+      inputDeviceId: 'default',
+      outputDeviceId: 'default',
+      micVolume: 100,
+      noiseSuppression: true,
+    },
+  }
+}
+
+export function extractDefaultAvatarName(key: string): string | null {
+  const cleanName = key.replace(/^\/?(defaults\/)?avatars\//, '').replace(/\.webp$/, '')
+  return (AVATARS as readonly string[]).includes(cleanName)
+    ? (cleanName as string)
+    : null
+}
+
+export function isDefaultAvatar(key: string): boolean {
+  return extractDefaultAvatarName(key) !== null
+}
+
+export function getDefaultAvatarUrl(key: string): string {
+  const name = extractDefaultAvatarName(key) || 'dog'
+  return `${import.meta.env.BASE_URL}avatars/${name}.webp`
+}
+
+export function normalizeUserProfile(saved?: Partial<UserProfile> | null): UserProfile {
+  const fallback = generateDefaultProfile()
+  if (!saved)
+    return fallback
+
+  const extractedName = saved.avatarId
+    ? extractDefaultAvatarName(saved.avatarId)
+    : null
+
+  return {
+    id: saved.id || fallback.id,
+    nickname: saved.nickname?.trim() || fallback.nickname,
+    avatarId: extractedName || saved.avatarId || fallback.avatarId,
+    audio: {
+      ...fallback.audio,
+      ...(saved.audio || {}),
+    },
+  }
+}
