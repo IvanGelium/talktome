@@ -118,7 +118,16 @@ export async function initMicStream(params: {
   return processedStream
 }
 
-// Узел микшера микрофона (сюда потом подключим саундпад, чтобы друзья слышали звуки)
+export function getAudioContext(): AudioContext {
+  if (!audioCtx) {
+    audioCtx = new AudioContext({ sampleRate: 48000 })
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume()
+  }
+  return audioCtx
+}
+
 export function getMicMixerDestination(): MediaStreamAudioDestinationNode | null {
   return destinationNode
 }

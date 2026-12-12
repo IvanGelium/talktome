@@ -2,13 +2,14 @@
 import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
 import { computed, ref } from 'vue'
 import ParticipantCard from '@/components/call/ParticipantCard.vue'
+import SoundpadModal from '@/components/call/SoundpadModal.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { useCallStore } from '@/store/useCallStore'
-import { useNavigationStore } from '@/store/useNavigationStore'
 
+import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
 const { peers, upsertPeer } = useUserStore()
@@ -28,7 +29,7 @@ const { openCreateRoom } = useNavigationStore()
 const linkCopied = ref(false)
 const isCarouselCollapsed = ref(false)
 const videoElRef = ref<HTMLVideoElement | null>(null)
-
+const soundpadOpen = ref(false)
 // Режим отображения: есть ли активный стрим экрана
 const hasActiveScreen = computed(() => Boolean(callState.activeScreenStream))
 
@@ -217,7 +218,9 @@ function toggleFullscreen() {
 
           {{ callState.isSharingScreen ? 'Остановить экран' : 'Экран' }}
         </UiButton>
-
+        <UiButton variant="secondary" @click="soundpadOpen = true">
+          <AppIcon name="party-popper" size="18" />
+        </UiButton>
         <UiButton variant="danger" @click="leaveCall">
           <AppIcon name="phone-off" size="18" />
           Выйти
@@ -258,6 +261,7 @@ function toggleFullscreen() {
         </UiButton>
       </div>
     </UiDialog>
+    <SoundpadModal v-model="soundpadOpen" />
   </div>
 </template>
 

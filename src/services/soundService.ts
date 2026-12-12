@@ -1,4 +1,5 @@
 import type { SoundItem } from '@/utils/defaultSounds'
+import { getAudioContext } from '@/services/audio'
 import { dbService } from '@/services/indexDb'
 import {
   DEFAULT_SOUNDS_LIST,
@@ -42,7 +43,7 @@ class SoundService {
       arrayBuffer = await blob.arrayBuffer()
     }
 
-    const ctx = this.getContext()
+    const ctx = getAudioContext()
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer)
     this.bufferCache.set(key, audioBuffer)
     return audioBuffer
@@ -56,7 +57,7 @@ class SoundService {
     if (!buffer)
       return
 
-    const ctx = this.getContext()
+    const ctx = getAudioContext()
     const source = ctx.createBufferSource()
     source.buffer = buffer
 

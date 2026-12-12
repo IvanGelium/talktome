@@ -1,8 +1,9 @@
 export interface AudioSettings {
   inputDeviceId: string
   outputDeviceId: string
-  micVolume: number
+  micVolume: number // 0..200 (%)
   noiseSuppression: boolean
+  soundpadVolume: number // 0..100 (%)
 }
 
 export interface PeerRecord {

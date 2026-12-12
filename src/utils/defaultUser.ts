@@ -78,6 +78,7 @@ export function generateDefaultProfile(): UserProfile {
       inputDeviceId: 'default',
       outputDeviceId: 'default',
       micVolume: 100,
+      soundpadVolume: 80,
       noiseSuppression: true,
     },
   }
