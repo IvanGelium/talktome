@@ -43,7 +43,7 @@ export async function initMicStream(params: {
         : undefined,
       echoCancellation: true,
       noiseSuppression: !useRnnoise,
-      autoGainControl: false,
+      autoGainControl: true,
     },
   }
 
@@ -69,7 +69,7 @@ export async function initMicStream(params: {
   const source = audioCtx.createMediaStreamSource(rawMicStream)
 
   gainNode = audioCtx.createGain()
-  gainNode.gain.value = micGain
+  gainNode.gain.value = micGain * 1.8
 
   analyser = audioCtx.createAnalyser()
   analyser.fftSize = 256
@@ -134,7 +134,7 @@ export function getMicMixerDestination(): MediaStreamAudioDestinationNode | null
 
 export function setMicGain(value: number): void {
   if (gainNode) {
-    gainNode.gain.value = value
+    gainNode.gain.value = value * 1.8
   }
 }
 
