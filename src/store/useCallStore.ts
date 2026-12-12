@@ -1,5 +1,6 @@
 import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
 import type { PeerStatePayload } from '@/services/rtc'
+import type { ChatMessage, ChatReplyRef } from '@/types/chat'
 import { useTitle } from '@vueuse/core'
 import { computed, reactive, readonly } from 'vue'
 import { useCallTimer } from '@/composables/useCallTimer' // укажи свой путь до файла
@@ -11,7 +12,7 @@ import {
   setMuted,
   watchStreamVolume,
 } from '@/services/audio'
-import { broadcastMyState, connectToRoom, disconnectFromRoom, replaceLocalAudioStream, setOutputDevice, setPeerVolume, startScreenShare, stopScreenShare } from '@/services/rtc'
+import { broadcastMyState, connectToRoom, disconnectFromRoom, replaceLocalAudioStream, sendChatMessage, setOutputDevice, setPeerVolume, startScreenShare, stopScreenShare } from '@/services/rtc'
 import { useUserStore } from '@/store/useUserStore'
 
 const peerStopWatchers = new Map<string, () => void>()
@@ -19,6 +20,7 @@ const peerStopWatchers = new Map<string, () => void>()
 const state = reactive({
   roomId: null as string | null,
   roomName: '',
+  messages: [] as ChatMessage[],
   password: '',
   myPeerId: null as string | null,
 
@@ -222,6 +224,11 @@ export function useCallStore() {
           })
           peerStopWatchers.set(peerId, stop)
         },
+        onChatMessage: (msg) => {
+          if (!state.messages.some(m => m.id === msg.id)) {
+            state.messages.push(msg)
+          }
+        },
       },
     })
   }
@@ -306,9 +313,36 @@ export function useCallStore() {
     state.peers = {}
     state.roomId = null
     state.myPeerId = null
+    state.messages = []
     state.isSharingScreen = false
     state.activeSharerId = null
     state.activeScreenStream = null
+  }
+
+  function postChatMessage(params: {
+    html: string
+    plainText: string
+    replyTo?: ChatReplyRef
+    attachmentKeys?: string[]
+  }) {
+    if (!state.roomId || !profile.value)
+      return
+
+    const msg: ChatMessage = {
+      id: crypto.randomUUID(),
+      senderPeerId: state.myPeerId || 'local',
+      senderUserId: profile.value.id,
+      authorName: profile.value.nickname,
+      avatarId: profile.value.avatarId,
+      html: params.html,
+      plainText: params.plainText,
+      timestamp: Date.now(),
+      replyTo: params.replyTo,
+      attachmentKeys: params.attachmentKeys,
+    }
+
+    state.messages.push(msg)
+    sendChatMessage(msg)
   }
 
   return {
@@ -320,6 +354,7 @@ export function useCallStore() {
     syncProfileState,
     setupAudio,
     joinRoomCall,
+    postChatMessage,
     toggleMute,
     toggleScreenShare,
     changePeerVolume,

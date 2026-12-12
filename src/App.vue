@@ -1,5 +1,6 @@
 <script setup vapor lang="ts">
 import { onMounted } from 'vue'
+import ChatPanel from '@/components/chat/ChatPanel.vue'
 import Header from '@/components/layout/Header.vue'
 import Sidebar from '@/components/layout/Sidebar.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -48,6 +49,7 @@ onMounted(async () => {
         <SettingsView v-else-if="screen === 'settings'" />
         <CreateRoomView v-else-if="screen === 'create-room'" />
       </main>
+      <ChatPanel v-if="callStore.isInCall.value" />
     </div>
   </div>
 </template>

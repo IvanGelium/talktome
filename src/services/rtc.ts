@@ -1,4 +1,5 @@
 import type { Room } from 'trystero'
+import type { ChatMessage } from '@/types/chat'
 import { joinRoom } from '@/thirdParty/vendor-trystero'
 
 export interface PeerStatePayload {
@@ -19,11 +20,13 @@ export interface RtcCallbacks {
   onScreenStream: (peerId: string, stream: MediaStream | null) => void
   onAudioElementCreated?: (peerId: string, audioEl: HTMLAudioElement) => void
   onAudioStream?: (peerId: string, stream: MediaStream) => void
+  onChatMessage?: (message: ChatMessage) => void
 }
 
 let room: Room | null = null
 let myPeerId: string | null = null
 let sendStateAction: ((stateObj: PeerStatePayload, targetPeerId?: string) => void) | null = null
+let sendChatAction: ((msg: ChatMessage, targetPeerId?: string) => void) | null = null
 let screenStream: MediaStream | null = null
 let currentLocalAudioStream: MediaStream | null = null
 
@@ -65,7 +68,20 @@ export async function connectToRoom(params: {
   myPeerId = resolvedPeerId
 
   const stateAction = (currentRoom as any).makeAction('peerState')
+  const chatAction = (currentRoom as any).makeAction('chat')
 
+  chatAction.onMessage((msg: ChatMessage, meta: any) => {
+    const peerId = meta?.peerId || msg?.senderPeerId
+    if (!peerId || peerId === resolvedPeerId || !msg)
+      return
+    callbacks.onChatMessage?.(msg)
+  })
+
+  sendChatAction = (msg: ChatMessage, targetPeerId?: string) => {
+    return targetPeerId
+      ? chatAction.send(msg, { target: targetPeerId })
+      : chatAction.send(msg)
+  }
   stateAction.onMessage((data: PeerStatePayload, meta: any) => {
     const peerId = meta?.peerId || data?.senderId
     if (!peerId || peerId === resolvedPeerId || !data)
@@ -230,6 +246,7 @@ export function disconnectFromRoom(): void {
   myPeerId = null
   sendStateAction = null
   currentLocalAudioStream = null
+  sendChatAction = null
 }
 
 export function replaceLocalAudioStream(newStream: MediaStream): void {
@@ -239,5 +256,11 @@ export function replaceLocalAudioStream(newStream: MediaStream): void {
   currentLocalAudioStream = newStream
   if (room) {
     ;(room as any).addStream(newStream)
+  }
+}
+
+export function sendChatMessage(msg: ChatMessage): void {
+  if (sendChatAction) {
+    sendChatAction(msg)
   }
 }

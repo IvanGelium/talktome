@@ -1,0 +1,292 @@
+<script setup vapor lang="ts">
+import type { ChatReplyRef } from '@/types/chat'
+import { ref } from 'vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+
+const props = defineProps<{
+  replyTo: ChatReplyRef | null
+}>()
+
+const emit = defineEmits<{
+  send: [payload: { html: string, plainText: string }]
+  cancelReply: []
+  pasteImage: [file: File]
+}>()
+
+const editorRef = ref<HTMLDivElement | null>(null)
+
+// Оборачиваем выделенный кусок текста в нужный тег
+function wrapSelection(tagName: 'strong' | 'em' | 'code') {
+  const editor = editorRef.value
+  if (!editor)
+    return
+
+  editor.focus()
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0)
+    return
+
+  const range = selection.getRangeAt(0)
+  // Проверяем, что выделение находится именно внутри нашего редактора
+  if (!editor.contains(range.commonAncestorContainer))
+    return
+
+  // Если текст не выделен, просто вставляем пустой тег и ставим курсор внутрь
+  if (range.collapsed) {
+    const el = document.createElement(tagName)
+    el.textContent = '\u200B' // Невидимый пробел, чтобы курсор встал внутрь
+    range.insertNode(el)
+    range.setStart(el.firstChild!, 1)
+    range.collapse(true)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return
+  }
+
+  const wrapper = document.createElement(tagName)
+  try {
+    range.surroundContents(wrapper)
+  }
+  catch {
+    // Если выделение пересекает несколько тегов — берем чистый текст выделения
+    const text = range.toString()
+    range.deleteContents()
+    wrapper.textContent = text
+    range.insertNode(wrapper)
+  }
+
+  selection.removeAllRanges()
+}
+
+// Перехват вставки: если картинка — кидаем наверх, если текст — вставляем без HTML-мусора
+function onPaste(e: ClipboardEvent) {
+  const items = e.clipboardData?.items
+  if (items) {
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        e.preventDefault()
+        const file = item.getAsFile()
+        if (file)
+          emit('pasteImage', file)
+        return
+      }
+    }
+  }
+
+  e.preventDefault()
+  const plainText = e.clipboardData?.getData('text/plain') || ''
+  if (!plainText)
+    return
+
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0)
+    return
+  const range = selection.getRangeAt(0)
+  range.deleteContents()
+  range.insertNode(document.createTextNode(plainText))
+  range.collapse(false)
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  // Хоткеи форматирования
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+    e.preventDefault()
+    wrapSelection('strong')
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+    e.preventDefault()
+    wrapSelection('em')
+    return
+  }
+
+  // Отправка по Enter (Shift+Enter делает перенос строки)
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    submit()
+  }
+}
+
+function submit() {
+  const editor = editorRef.value
+  if (!editor)
+    return
+
+  const plainText = (editor.innerText || '').replace(/\u200B/g, '').trim()
+  const html = editor.innerHTML.replace(/\u200B/g, '').trim()
+
+  if (!plainText)
+    return
+
+  emit('send', { html, plainText })
+  editor.innerHTML = ''
+}
+</script>
+
+<template>
+  <div class="rich-input">
+    <div v-if="props.replyTo" class="rich-input__reply">
+      <div class="rich-input__reply-info">
+        <AppIcon name="chevron-right" size="14" />
+        <span class="rich-input__reply-author">Ответ для {{ props.replyTo.authorName }}:</span>
+        <span class="rich-input__reply-text">{{ props.replyTo.previewText }}</span>
+      </div>
+      <div
+        class="icon-button"
+        @click="emit('cancelReply')"
+      >
+        <AppIcon name="x" :size="14" />
+      </div>
+    </div>
+
+    <!-- Мини-тулбар форматирования -->
+    <div class="rich-input__toolbar">
+      <button type="button" class="fmt-btn" title="Жирный (Ctrl+B)" @click="wrapSelection('strong')">
+        <strong>B</strong>
+      </button>
+      <button type="button" class="fmt-btn" title="Курсив (Ctrl+I)" @click="wrapSelection('em')">
+        <em>I</em>
+      </button>
+      <button type="button" class="fmt-btn" title="Моноширинный текст" @click="wrapSelection('code')">
+        <code>&lt;/&gt;</code>
+      </button>
+    </div>
+
+    <!-- Поле ввода -->
+    <div class="rich-input__box">
+      <div
+        ref="editorRef"
+        contenteditable="true"
+        class="rich-input__editor"
+        data-placeholder="Написать сообщение..."
+        @paste="onPaste"
+        @keydown="onKeyDown"
+      />
+      <UiButton variant="primary" size="sm" @click="submit">
+        <AppIcon name="send-horizontal" size="14" />
+      </UiButton>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.rich-input {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-color);
+  background-color: var(--bg-surface);
+  padding: var(--space-sm);
+  gap: 6px;
+}
+
+.rich-input__reply {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-page);
+  border-left: 3px solid var(--primary);
+  font-size: var(--text-xs);
+}
+
+.rich-input__reply-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.rich-input__reply-author {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.rich-input__reply-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.rich-input__reply-close {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  padding: 2px;
+}
+
+.rich-input__toolbar {
+  display: flex;
+  gap: 4px;
+}
+
+.fmt-btn {
+  width: 26px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.fmt-btn:hover {
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.rich-input__box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-sm);
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+  transition: border-color var(--transition-fast);
+}
+
+.rich-input__box:focus-within {
+  border-color: var(--border-focus);
+}
+
+.rich-input__editor {
+  flex: 1;
+  min-height: 22px;
+  max-height: 120px;
+  overflow-y: auto;
+  outline: none;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.rich-input__editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.rich-input__editor :deep(code) {
+  font-family: var(--font-mono);
+  background-color: var(--bg-surface-hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+</style>
