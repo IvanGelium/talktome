@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "run-p type-check \"build-only {@}\" --",
+    "deploy": "bun run build && bunx gh-pages -d dist",
     "preview": "vite preview",
     "build-only": "vite build",
     "type-check": "vue-tsc --build"
@@ -29,6 +30,7 @@
     "@vue/tsconfig": "^0.9.1",
     "eslint": "^10.13.0",
     "eslint-plugin-format": "^2.0.1",
+    "gh-pages": "^6.3.0",
     "npm-run-all2": "^9.1.0",
     "sharp": "^0.35.6",
     "typescript": "~6.0.0",
