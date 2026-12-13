@@ -17,7 +17,7 @@ function loadYouTubeApi(): Promise<void> {
 
   ytApiPromise = new Promise((resolve) => {
     const tag = document.createElement('script')
-    tag.src = 'https://youtube.com'
+    tag.src = 'https://youtube.com/iframe_api'
     window.onYouTubeIframeAPIReady = () => resolve()
     document.head.appendChild(tag)
   })
@@ -35,8 +35,9 @@ export class YouTubePlayerAdapter implements IVideoPlayerAdapter {
     // 1. Создаем и вставляем iframe СРАЗУ, не дожидаясь загрузки внешнего скрипта API
     const iframe = document.createElement('iframe')
     const origin = encodeURIComponent(window.location.origin)
-    iframe.src = `https://youtube.com/${videoId}?enablejsapi=1&controls=1&rel=0&playsinline=1&origin=${origin}`
-    iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
+    iframe.src = `https://youtube.com/embed/${videoId}?enablejsapi=1&autoplay=1&controls=1&rel=0&playsinline=1&origin=${origin}`
+    iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; web-share'
+    // iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
     iframe.allowFullscreen = true
     iframe.style.width = '100%'
     iframe.style.height = '100%'

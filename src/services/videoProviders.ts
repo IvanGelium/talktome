@@ -66,7 +66,9 @@ export async function parseVideoUrl(rawUrl: string): Promise<ParsedVideoInfo | n
   if (ytId) {
     let title = `YouTube видео (${ytId})`
     try {
-      const res = await fetch(`https://noembed.com{ytId}`)
+      const targetVideoUrl = `https://www.youtube.com/watch?v=${ytId}`
+      const apiUrl = `https://noembed.com/embed?url=${encodeURIComponent(targetVideoUrl)}`
+      const res = await fetch(apiUrl)
       if (res.ok) {
         const data = await res.json()
         if (data.title)
