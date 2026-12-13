@@ -32,37 +32,31 @@ export class YouTubePlayerAdapter implements IVideoPlayerAdapter {
     videoId: string,
     callbacks: PlayerAdapterCallbacks,
   ): Promise<void> {
-    await loadYouTubeApi()
+    // 1. Создаем и вставляем iframe СРАЗУ, не дожидаясь загрузки внешнего скрипта API
+    const iframe = document.createElement('iframe')
+    const origin = encodeURIComponent(window.location.origin)
+    iframe.src = `https://youtube.com/${videoId}?enablejsapi=1&controls=1&rel=0&playsinline=1&origin=${origin}`
+    iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
+    iframe.allowFullscreen = true
+    iframe.style.width = '100%'
+    iframe.style.height = '100%'
+    iframe.style.border = 'none'
+    iframe.style.display = 'block'
+
+    container.innerHTML = ''
+    container.appendChild(iframe)
+
+    // 2. Подключаем JS API для синхронизации паузы, перемотки и скорости
+    try {
+      await loadYouTubeApi()
+    }
+    catch (err) {
+      console.error('[YouTubeAdapter]', err)
+      return
+    }
 
     return new Promise((resolve) => {
-      const targetDiv = document.createElement('div')
-      container.innerHTML = ''
-      container.appendChild(targetDiv)
-
-      // this.player = new window.YT.Player(targetDiv, {
-      //   videoId,
-      //   width: '100%',
-      //   height: '100%',
-      //   playerVars: {
-      //     autoplay: 0,
-      //     controls: 1,
-      //     rel: 0,
-      //     modestbranding: 1,
-      //     playsinline: 1,
-      //   },
-      this.player = new window.YT.Player(targetDiv, {
-        videoId,
-        host: 'https://youtube-nocookie.com',
-        width: '100%',
-        height: '100%',
-        playerVars: {
-          autoplay: 0,
-          controls: 1,
-          rel: 0,
-          modestbranding: 1,
-          playsinline: 1,
-          origin: window.location.origin,
-        },
+      this.player = new window.YT.Player(iframe, {
         events: {
           onReady: (e: any) => {
             e.target.setPlaybackQuality?.('hd720')
