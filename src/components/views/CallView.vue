@@ -4,14 +4,15 @@ import { computed, ref } from 'vue'
 import AddVideoModal from '@/components/call/AddVideoModal.vue'
 import ParticipantCard from '@/components/call/ParticipantCard.vue'
 import SoundpadModal from '@/components/call/SoundpadModal.vue'
+import WatchPartyMiniCard from '@/components/call/WatchPartyMiniCard.vue'
 import WatchPartyPlayer from '@/components/call/WatchPartyPlayer.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+
 import UiSlider from '@/components/ui/UiSlider.vue'
 
 import { useCallStore } from '@/store/useCallStore'
-
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
@@ -27,6 +28,7 @@ const {
   changePeerVolume,
   leaveCall,
   startWatchParty,
+  toggleWatchPartyMinimized,
 } = useCallStore()
 const { openCreateRoom } = useNavigationStore()
 
@@ -34,17 +36,21 @@ const linkCopied = ref(false)
 const isCarouselCollapsed = ref(false)
 const videoElRef = ref<HTMLVideoElement | null>(null)
 const soundpadOpen = ref(false)
-// Режим отображения: есть ли активный стрим экрана
 const addVideoOpen = ref(false)
 
-// Заменяем старый const hasActiveScreen = ... на это:
-const hasStageMedia = computed(() =>
-  Boolean(callState.activeScreenStream || callState.watchParty),
-)
+// const hasStageMedia = computed(() =>
+//   Boolean(
+//     callState.activeScreenStream
+//     || (callState.watchParty && !callState.isWatchPartyMinimized),
+//   ),
+// )
 
-// Адаптивная сетка, когда нет стрима
 const gridClass = computed(() => {
-  const count = allParticipants.value.length
+  const extraCard = callState.watchParty && callState.isWatchPartyMinimized
+    ? 1
+    : 0
+  const count = allParticipants.value.length + extraCard
+
   if (count === 1)
     return 'call-grid--1'
   if (count === 2)
@@ -156,8 +162,15 @@ function toggleFullscreen() {
         {{ callState.errorMsg }}
       </div>
 
-      <div v-if="hasStageMedia" class="screen-stage">
-        <div v-if="!isCarouselCollapsed" class="participants-carousel">
+      <!-- 1. Живой плеер WatchParty (при сворачивании уходит в фон 1x1px, не обрывая звук) -->
+      <div
+        v-if="callState.watchParty"
+        :class="callState.isWatchPartyMinimized ? 'wp-background-host' : 'screen-stage'"
+      >
+        <div
+          v-if="!callState.isWatchPartyMinimized && !isCarouselCollapsed"
+          class="participants-carousel"
+        >
           <ParticipantCard
             v-for="person in allParticipants"
             :key="person.peerId"
@@ -167,11 +180,15 @@ function toggleFullscreen() {
           />
         </div>
 
-        <WatchPartyPlayer v-if="callState.watchParty">
+        <WatchPartyPlayer>
           <template #controls>
             <UiButton size="sm" variant="ghost" @click="isCarouselCollapsed = !isCarouselCollapsed">
               <AppIcon :name="isCarouselCollapsed ? 'chevron-down' : 'chevron-up'" :size="14" />
               {{ isCarouselCollapsed ? 'Участники' : 'Свернуть' }}
+            </UiButton>
+            <UiButton size="sm" variant="ghost" @click="toggleWatchPartyMinimized">
+              <AppIcon name="minimize" :size="14" />
+              В фон
             </UiButton>
             <UiButton size="sm" variant="secondary" @click="addVideoOpen = true">
               <AppIcon name="repeat" :size="14" />
@@ -179,43 +196,58 @@ function toggleFullscreen() {
             </UiButton>
           </template>
         </WatchPartyPlayer>
+      </div>
 
-        <div v-else class="screen-player">
-          <div class="screen-player__bar">
-            <span>Стрим: <strong>{{ activeSharerName }}</strong></span>
-            <div class="screen-player__actions">
-              <UiButton size="sm" variant="ghost" @click="isCarouselCollapsed = !isCarouselCollapsed">
-                <AppIcon v-if="isCarouselCollapsed" name="chevron-down" size="14" />
-                <AppIcon v-else name="chevron-up" size="14" />
-
-                {{ isCarouselCollapsed ? 'Показать участников' : 'Свернуть участников' }}
-              </UiButton>
-              <UiButton size="sm" variant="ghost" @click="toggleFullscreen">
-                <AppIcon name="maximize" size="14" />
-              </UiButton>
-            </div>
+      <!-- 2. Основная сцена (рендерится, когда нет развернутого видео) -->
+      <template v-if="!callState.watchParty || callState.isWatchPartyMinimized">
+        <!-- Вариант А: Идет трансляция экрана -->
+        <div v-if="callState.activeScreenStream" class="screen-stage">
+          <div v-if="!isCarouselCollapsed" class="participants-carousel">
+            <ParticipantCard
+              v-for="person in allParticipants"
+              :key="person.peerId"
+              :participant="person"
+              compact
+              @contextmenu="handleCardContextMenu"
+            />
           </div>
 
-          <video
-            ref="videoElRef"
-            class="screen-player__video"
-            autoplay
-            playsinline
-            :muted="callState.activeSharerId === callState.myPeerId"
-            :srcObject.prop="callState.activeScreenStream"
-          />
-        </div>
-      </div>
+          <div class="screen-player">
+            <div class="screen-player__bar">
+              <span>Стрим: <strong>{{ activeSharerName }}</strong></span>
+              <div class="screen-player__actions">
+                <UiButton size="sm" variant="ghost" @click="isCarouselCollapsed = !isCarouselCollapsed">
+                  <AppIcon :name="isCarouselCollapsed ? 'chevronDown' : 'chevronUp'" :size="14" />
+                  {{ isCarouselCollapsed ? 'Показать участников' : 'Свернуть участников' }}
+                </UiButton>
+                <UiButton size="sm" variant="ghost" @click="toggleFullscreen">
+                  <AppIcon name="maximize" :size="14" />
+                </UiButton>
+              </div>
+            </div>
 
-      <!-- РЕЖИМ 2: Обычная сетка участников -->
-      <div v-else class="call-grid" :class="gridClass">
-        <ParticipantCard
-          v-for="person in allParticipants"
-          :key="person.peerId"
-          :participant="person"
-          @contextmenu="handleCardContextMenu"
-        />
-      </div>
+            <video
+              ref="videoElRef"
+              class="screen-player__video"
+              autoplay
+              playsinline
+              :muted="callState.activeSharerId === callState.myPeerId"
+              :srcObject.prop="callState.activeScreenStream"
+            />
+          </div>
+        </div>
+
+        <!-- Вариант Б: Обычная сетка участников (+ карточка свернутого плеера) -->
+        <div v-else class="call-grid" :class="gridClass">
+          <ParticipantCard
+            v-for="person in allParticipants"
+            :key="person.peerId"
+            :participant="person"
+            @contextmenu="handleCardContextMenu"
+          />
+          <WatchPartyMiniCard v-if="callState.watchParty && callState.isWatchPartyMinimized" />
+        </div>
+      </template>
 
       <!-- Нижняя панель управления -->
       <footer class="call-controls">
@@ -453,5 +485,14 @@ function toggleFullscreen() {
   color: var(--text-primary);
   border-bottom: 1px solid var(--border-color);
   padding-bottom: 6px;
+}
+.wp-background-host {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: -1;
 }
 </style>

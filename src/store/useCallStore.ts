@@ -25,7 +25,7 @@ const state = reactive({
   messages: [] as ChatMessage[],
   password: '',
   myPeerId: null as string | null,
-
+  isWatchPartyMinimized: false,
   isMuted: false,
   micLevel: 0,
   isSharingScreen: false,
@@ -109,6 +109,10 @@ export function useCallStore() {
       console.error(err)
       state.errorMsg = 'Нет доступа к микрофону. Проверьте разрешения браузера.'
     }
+  }
+
+  function toggleWatchPartyMinimized() {
+    state.isWatchPartyMinimized = !state.isWatchPartyMinimized
   }
 
   function getMyPublicState(): PeerStatePayload {
@@ -329,7 +333,6 @@ export function useCallStore() {
     if (!state.roomId)
       return
 
-    // Выключаем свой стрим экрана, если он был активен
     if (state.isSharingScreen) {
       stopScreenShare()
       state.isSharingScreen = false
@@ -351,6 +354,7 @@ export function useCallStore() {
     }
 
     state.watchParty = wpState
+    state.isWatchPartyMinimized = false
     sendWatchPartyState(wpState)
   }
 
@@ -363,6 +367,7 @@ export function useCallStore() {
     if (!state.watchParty)
       return
     state.watchParty = null
+    state.isWatchPartyMinimized = false
     sendWatchPartyState(null)
   }
 
@@ -384,6 +389,7 @@ export function useCallStore() {
     }
     state.messages = []
     state.watchParty = null
+    state.isWatchPartyMinimized = false
   }
 
   async function postChatMessage(params: {
@@ -432,6 +438,7 @@ export function useCallStore() {
     updateWatchPartyState,
     stopWatchParty,
     setupAudio,
+    toggleWatchPartyMinimized,
     joinRoomCall,
     postChatMessage,
     toggleMute,
