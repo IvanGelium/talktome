@@ -9,18 +9,45 @@ declare global {
 
 let ytApiPromise: Promise<void> | null = null
 
-function loadYouTubeApi(): Promise<void> {
+export function preloadYouTubeApi(): Promise<void> {
   if (window.YT?.Player)
     return Promise.resolve()
   if (ytApiPromise)
     return ytApiPromise
 
-  ytApiPromise = new Promise((resolve) => {
+  ytApiPromise = new Promise((resolve, reject) => {
+    const existingScript = document.querySelector('script[src*="iframe_api"]')
+    if (existingScript && window.YT?.Player) {
+      resolve()
+      return
+    }
+
     const tag = document.createElement('script')
-    tag.src = 'https://youtube.com/iframe_api'
-    window.onYouTubeIframeAPIReady = () => resolve()
+    const domain = 'https://www.youtube.com'
+    tag.src = `${domain}/iframe_api`
+    tag.async = true
+
+    const timeoutId = window.setTimeout(() => {
+      ytApiPromise = null
+      reject(new Error('Таймаут загрузки YouTube API'))
+    }, 10000)
+
+    const prevCallback = window.onYouTubeIframeAPIReady
+    window.onYouTubeIframeAPIReady = () => {
+      window.clearTimeout(timeoutId)
+      prevCallback?.()
+      resolve()
+    }
+
+    tag.onerror = () => {
+      window.clearTimeout(timeoutId)
+      ytApiPromise = null
+      reject(new Error('Ошибка загрузки скрипта YouTube API'))
+    }
+
     document.head.appendChild(tag)
   })
+
   return ytApiPromise
 }
 
@@ -32,35 +59,30 @@ export class YouTubePlayerAdapter implements IVideoPlayerAdapter {
     videoId: string,
     callbacks: PlayerAdapterCallbacks,
   ): Promise<void> {
-    // 1. Создаем и вставляем iframe СРАЗУ, не дожидаясь загрузки внешнего скрипта API
-    const iframe = document.createElement('iframe')
-    const origin = encodeURIComponent(window.location.origin)
-    iframe.src = `https://youtube.com/embed/${videoId}?enablejsapi=1&autoplay=1&controls=1&rel=0&playsinline=1&origin=${origin}`
-    iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; web-share'
-    // iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
-    iframe.allowFullscreen = true
-    iframe.style.width = '100%'
-    iframe.style.height = '100%'
-    iframe.style.border = 'none'
-    iframe.style.display = 'block'
-
-    container.innerHTML = ''
-    container.appendChild(iframe)
-
-    // 2. Подключаем JS API для синхронизации паузы, перемотки и скорости
-    try {
-      await loadYouTubeApi()
-    }
-    catch (err) {
-      console.error('[YouTubeAdapter]', err)
-      return
-    }
+    // 1. Сначала гарантированно дожидаемся загрузки YT.Player
+    await preloadYouTubeApi()
 
     return new Promise((resolve) => {
-      this.player = new window.YT.Player(iframe, {
+      const targetDiv = document.createElement('div')
+      container.innerHTML = ''
+      container.appendChild(targetDiv)
+
+      // 2. Даем YT.Player самому создать iframe — так onStateChange и playVideo работают 100%
+      this.player = new window.YT.Player(targetDiv, {
+        videoId,
+        width: '100%',
+        height: '100%',
+        playerVars: {
+          autoplay: 1,
+          controls: 1,
+          rel: 0,
+          playsinline: 1,
+          vq: 'large',
+          origin: window.location.origin,
+        },
         events: {
           onReady: (e: any) => {
-            e.target.setPlaybackQuality?.('hd720')
+            e.target.setPlaybackQuality?.('large')
             callbacks.onReady()
             resolve()
           },
@@ -69,7 +91,7 @@ export class YouTubePlayerAdapter implements IVideoPlayerAdapter {
             const time = this.getCurrentTime()
 
             if (e.data === YTState.PLAYING) {
-              e.target.setPlaybackQuality?.('hd720')
+              // e.target.setPlaybackQuality?.('hd720')
               callbacks.onBufferingEnd(time)
               callbacks.onPlay(time)
             }

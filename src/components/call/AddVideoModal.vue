@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import { preloadYouTubeApi } from '@/services/videoplayers/youtubeAdapter'
 import { parseVideoUrl } from '@/services/videoProviders'
 
 const emit = defineEmits<{
@@ -42,6 +43,7 @@ function handlePaste(e: ClipboardEvent) {
 }
 
 watch(isOpen, (open) => {
+  preloadYouTubeApi().catch(() => {})
   if (open) {
     parsedVideo.value = null
     errorMsg.value = ''

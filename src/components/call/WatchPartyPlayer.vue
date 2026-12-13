@@ -39,7 +39,6 @@ function applySyncState(wp: WatchPartySyncState) {
   const targetTime = getExpectedTime(wp)
   const localTime = adapter.getCurrentTime()
 
-  // Перематываем только если рассинхрон больше 1.5 секунд (чтобы не дергать плеер зря)
   if (Math.abs(localTime - targetTime) > 1.5) {
     adapter.seekTo(targetTime)
   }
@@ -54,6 +53,15 @@ function applySyncState(wp: WatchPartySyncState) {
   setTimeout(() => {
     isRemoteSyncing = false
   }, 350)
+}
+
+let bufferingTimer: number | null = null
+
+function clearBufferingTimer() {
+  if (bufferingTimer !== null) {
+    window.clearTimeout(bufferingTimer)
+    bufferingTimer = null
+  }
 }
 
 async function initPlayer(wp: WatchPartySyncState) {
@@ -109,19 +117,23 @@ async function initPlayer(wp: WatchPartySyncState) {
     onBufferingStart: () => {
       if (isRemoteSyncing || !hasJoined.value || !callState.watchParty)
         return
-      // Тормозим видео у всех, если у нас зависло
-      updateWatchPartyState({
-        ...callState.watchParty,
-        isPlaying: false,
-        currentTime: adapter?.getCurrentTime() ?? callState.watchParty.currentTime,
-        bufferingPeerId: callState.myPeerId ?? 'peer',
-        updatedAt: Date.now(),
-      })
+      clearBufferingTimer()
+      bufferingTimer = window.setTimeout(() => {
+        if (!callState.watchParty || isRemoteSyncing)
+          return
+        updateWatchPartyState({
+          ...callState.watchParty,
+          isPlaying: false,
+          currentTime: adapter?.getCurrentTime() ?? callState.watchParty.currentTime,
+          bufferingPeerId: callState.myPeerId ?? 'peer',
+          updatedAt: Date.now(),
+        })
+      }, 1500)
     },
     onBufferingEnd: (currentTime) => {
+      clearBufferingTimer()
       if (isRemoteSyncing || !hasJoined.value || !callState.watchParty)
         return
-      // Возобновляем, только если пауза была из-за нашей буферизации
       if (callState.watchParty.bufferingPeerId === callState.myPeerId) {
         updateWatchPartyState({
           ...callState.watchParty,
@@ -180,8 +192,13 @@ onUnmounted(() => {
       <div class="wp-player__info">
         <AppIcon name="tv" :size="15" />
         <span class="wp-player__title">{{ callState.watchParty.title }}</span>
-        <span v-if="callState.watchParty.bufferingPeerId" class="wp-player__buffering">
-          ⏳ Буферизация у участника...
+        <span
+          v-if="callState.watchParty.bufferingPeerId"
+          class="wp-player__buffering"
+          title="Нажмите, чтобы принудительно снять паузу"
+          @click="updateWatchPartyState({ ...callState.watchParty, isPlaying: true, bufferingPeerId: undefined, updatedAt: Date.now() })"
+        >
+          ⏳ Буферизация... (сбросить)
         </span>
       </div>
 

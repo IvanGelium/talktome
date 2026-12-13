@@ -14,6 +14,7 @@ import {
   watchStreamVolume,
 } from '@/services/audio'
 import { broadcastMyState, connectToRoom, disconnectFromRoom, replaceLocalAudioStream, sendChatImage, sendChatMessage, sendWatchPartyState, setOutputDevice, setPeerVolume, startScreenShare, stopScreenShare } from '@/services/rtc'
+import { preloadYouTubeApi } from '@/services/videoplayers/youtubeAdapter'
 import { useUserStore } from '@/store/useUserStore'
 
 const peerStopWatchers = new Map<string, () => void>()
@@ -124,6 +125,7 @@ export function useCallStore() {
   // Вход в комнату
   async function joinRoomCall(params: { roomId: string, roomName?: string, password?: string }) {
     startTimer()
+    preloadYouTubeApi().catch(() => {})
     if (!getProcessedStream()) {
       await setupAudio()
       if (!getProcessedStream())
