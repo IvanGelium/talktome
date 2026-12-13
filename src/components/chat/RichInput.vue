@@ -3,18 +3,21 @@ import type { ChatReplyRef } from '@/types/chat'
 import { ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { useImageInput } from '@/composables/useImageInput'
 
 const props = defineProps<{
   replyTo: ChatReplyRef | null
 }>()
 
 const emit = defineEmits<{
-  send: [payload: { html: string, plainText: string }]
+  send: [payload: { html: string, plainText: string, imageBlob?: Blob }]
   cancelReply: []
   pasteImage: [file: File]
 }>()
 
 const editorRef = ref<HTMLDivElement | null>(null)
+
+const { imageBlob, previewUrl, openFilePicker, handlePaste: handleImagePaste, clear: clearImage } = useImageInput('chat')
 
 // Оборачиваем выделенный кусок текста в нужный тег
 function wrapSelection(tagName: 'strong' | 'em' | 'code') {
@@ -61,6 +64,11 @@ function wrapSelection(tagName: 'strong' | 'em' | 'code') {
 
 // Перехват вставки: если картинка — кидаем наверх, если текст — вставляем без HTML-мусора
 function onPaste(e: ClipboardEvent) {
+  const hasImage = Array.from(e.clipboardData?.items || []).some(i => i.type.startsWith('image/'))
+  if (hasImage) {
+    handleImagePaste(e)
+    return
+  }
   const items = e.clipboardData?.items
   if (items) {
     for (const item of items) {
@@ -116,11 +124,17 @@ function submit() {
   const plainText = (editor.innerText || '').replace(/\u200B/g, '').trim()
   const html = editor.innerHTML.replace(/\u200B/g, '').trim()
 
-  if (!plainText)
+  if (!plainText && !imageBlob.value)
     return
 
-  emit('send', { html, plainText })
+  emit('send', {
+    html,
+    plainText: plainText || '[Картинка]',
+    imageBlob: imageBlob.value ?? undefined,
+  })
+
   editor.innerHTML = ''
+  clearImage()
 }
 </script>
 
@@ -139,18 +153,29 @@ function submit() {
         <AppIcon name="x" :size="14" />
       </div>
     </div>
+    <div v-if="previewUrl" class="rich-input__attachment">
+      <img :src="previewUrl" alt="attachment" class="rich-input__attachment-img">
+      <button type="button" class="rich-input__attachment-remove" @click="clearImage">
+        <AppIcon name="x" :size="12" />
+      </button>
+    </div>
 
     <!-- Мини-тулбар форматирования -->
-    <div class="rich-input__toolbar">
-      <button type="button" class="fmt-btn" title="Жирный (Ctrl+B)" @click="wrapSelection('strong')">
-        <strong>B</strong>
-      </button>
-      <button type="button" class="fmt-btn" title="Курсив (Ctrl+I)" @click="wrapSelection('em')">
-        <em>I</em>
-      </button>
-      <button type="button" class="fmt-btn" title="Моноширинный текст" @click="wrapSelection('code')">
-        <code>&lt;/&gt;</code>
-      </button>
+    <div class="rich-input__toolbar-wrapper">
+      <div class="rich-input__toolbar">
+        <button type="button" class="fmt-btn" title="Жирный (Ctrl+B)" @click="wrapSelection('strong')">
+          <strong>B</strong>
+        </button>
+        <button type="button" class="fmt-btn" title="Курсив (Ctrl+I)" @click="wrapSelection('em')">
+          <em>I</em>
+        </button>
+        <button type="button" class="fmt-btn" title="Моноширинный текст" @click="wrapSelection('code')">
+          <code>&lt;/&gt;</code>
+        </button>
+      </div>
+      <div class="fmt icon-button" @click="openFilePicker()">
+        <AppIcon name="image" :size="14" />
+      </div>
     </div>
 
     <!-- Поле ввода -->
@@ -288,5 +313,42 @@ function submit() {
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 0.9em;
+}
+
+.rich-input__toolbar-wrapper {
+  display: flex;
+  gap: 20px;
+}
+
+.rich-input__attachment {
+  position: relative;
+  width: fit-content;
+  max-width: 140px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+}
+
+.rich-input__attachment-img {
+  display: block;
+  max-height: 90px;
+  width: auto;
+  object-fit: contain;
+}
+
+.rich-input__attachment-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  border: none;
+  background-color: rgba(15, 23, 36, 0.75);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 </style>

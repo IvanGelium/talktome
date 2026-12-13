@@ -1,5 +1,6 @@
 import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
 import type { PeerStatePayload } from '@/services/rtc'
+import type { ParsedVideoInfo, WatchPartySyncState } from '@/services/videoProviders'
 import type { ChatMessage, ChatReplyRef } from '@/types/chat'
 import { useTitle } from '@vueuse/core'
 import { computed, reactive, readonly } from 'vue'
@@ -12,7 +13,7 @@ import {
   setMuted,
   watchStreamVolume,
 } from '@/services/audio'
-import { broadcastMyState, connectToRoom, disconnectFromRoom, replaceLocalAudioStream, sendChatMessage, setOutputDevice, setPeerVolume, startScreenShare, stopScreenShare } from '@/services/rtc'
+import { broadcastMyState, connectToRoom, disconnectFromRoom, replaceLocalAudioStream, sendChatImage, sendChatMessage, sendWatchPartyState, setOutputDevice, setPeerVolume, startScreenShare, stopScreenShare } from '@/services/rtc'
 import { useUserStore } from '@/store/useUserStore'
 
 const peerStopWatchers = new Map<string, () => void>()
@@ -29,7 +30,7 @@ const state = reactive({
   isSharingScreen: false,
   activeSharerId: null as string | null,
   activeScreenStream: null as MediaStream | null,
-
+  watchParty: null as WatchPartySyncState | null,
   errorMsg: '',
   peers: {} as Record<string, CallParticipant>,
 })
@@ -149,6 +150,7 @@ export function useCallStore() {
       password: params.password,
       localAudioStream: getProcessedStream(),
       getMyState: () => getMyPublicState(),
+      getWatchPartyState: () => state.watchParty,
       callbacks: {
         onPeerJoin: (peerId) => {
           if (!state.peers[peerId]) {
@@ -229,6 +231,16 @@ export function useCallStore() {
             state.messages.push(msg)
           }
         },
+        onChatImage: (messageId, blob) => {
+          const url = URL.createObjectURL(blob)
+          const targetMsg = state.messages.find(m => m.id === messageId)
+          if (targetMsg) {
+            targetMsg.imageUrl = url
+          }
+        },
+        onWatchPartyUpdate: (wpState) => {
+          state.watchParty = wpState
+        },
       },
     })
   }
@@ -242,6 +254,12 @@ export function useCallStore() {
   }
 
   async function toggleScreenShare() {
+    if (state.activeSharerId && state.activeSharerId !== state.myPeerId)
+      return
+
+    if (state.watchParty) {
+      stopWatchParty()
+    }
     if (state.activeSharerId && state.activeSharerId !== state.myPeerId)
       return
 
@@ -305,6 +323,47 @@ export function useCallStore() {
     }
   }
 
+  function startWatchParty(info: ParsedVideoInfo) {
+    if (!state.roomId)
+      return
+
+    // Выключаем свой стрим экрана, если он был активен
+    if (state.isSharingScreen) {
+      stopScreenShare()
+      state.isSharingScreen = false
+      state.activeSharerId = null
+      state.activeScreenStream = null
+      broadcastMyState(getMyPublicState())
+    }
+
+    const wpState: WatchPartySyncState = {
+      isActive: true,
+      platform: info.platform,
+      videoId: info.videoId,
+      title: info.title,
+      hostPeerId: state.myPeerId || 'local',
+      isPlaying: true,
+      currentTime: 0,
+      playbackRate: 1,
+      updatedAt: Date.now(),
+    }
+
+    state.watchParty = wpState
+    sendWatchPartyState(wpState)
+  }
+
+  function updateWatchPartyState(nextState: WatchPartySyncState) {
+    state.watchParty = nextState
+    sendWatchPartyState(nextState)
+  }
+
+  function stopWatchParty() {
+    if (!state.watchParty)
+      return
+    state.watchParty = null
+    sendWatchPartyState(null)
+  }
+
   function leaveCall() {
     resetTimer()
     peerStopWatchers.forEach(stop => stop())
@@ -317,19 +376,30 @@ export function useCallStore() {
     state.isSharingScreen = false
     state.activeSharerId = null
     state.activeScreenStream = null
+    for (const msg of state.messages) {
+      if (msg.imageUrl)
+        URL.revokeObjectURL(msg.imageUrl)
+    }
+    state.messages = []
+    state.watchParty = null
   }
 
-  function postChatMessage(params: {
+  async function postChatMessage(params: {
     html: string
     plainText: string
     replyTo?: ChatReplyRef
-    attachmentKeys?: string[]
+    imageBlob?: Blob
   }) {
     if (!state.roomId || !profile.value)
       return
 
+    const messageId = crypto.randomUUID()
+    const localImageUrl = params.imageBlob
+      ? URL.createObjectURL(params.imageBlob)
+      : undefined
+
     const msg: ChatMessage = {
-      id: crypto.randomUUID(),
+      id: messageId,
       senderPeerId: state.myPeerId || 'local',
       senderUserId: profile.value.id,
       authorName: profile.value.nickname,
@@ -338,11 +408,15 @@ export function useCallStore() {
       plainText: params.plainText,
       timestamp: Date.now(),
       replyTo: params.replyTo,
-      attachmentKeys: params.attachmentKeys,
+      imageUrl: localImageUrl,
     }
 
     state.messages.push(msg)
     sendChatMessage(msg)
+
+    if (params.imageBlob) {
+      await sendChatImage(messageId, params.imageBlob)
+    }
   }
 
   return {
@@ -352,6 +426,9 @@ export function useCallStore() {
     activeSharerName,
     formattedTime,
     syncProfileState,
+    startWatchParty,
+    updateWatchPartyState,
+    stopWatchParty,
     setupAudio,
     joinRoomCall,
     postChatMessage,

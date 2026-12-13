@@ -8,6 +8,7 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { useImageInput } from '@/composables/useImageInput'
+import { playRecordedSample, recordMicSample } from '@/services/audio'
 import { dbService } from '@/services/indexDb'
 import { useCallStore } from '@/store/useCallStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
@@ -17,7 +18,7 @@ import { AVATARS } from '@/utils/defaultUser'
 const { profile, updateProfile, updateAudioSettings } = useUserStore()
 const { syncAudioSettings, syncProfileState } = useCallStore()
 const { openCall } = useNavigationStore()
-const { imageBlob, previewUrl, openFilePicker, clear: clearUploadedImage } = useImageInput('avatar')
+const { imageBlob, previewUrl, clear: clearUploadedImage } = useImageInput('avatar')
 
 const nickname = ref(profile.value?.nickname ?? '')
 const selectedAvatar = ref(profile.value?.avatarId ?? 'dog')
@@ -95,6 +96,49 @@ async function handleSave() {
     isSaving.value = false
   }
 }
+
+const isRecordingTest = ref(false)
+const isPlayingTest = ref(false)
+const testMicLevel = ref(0)
+const recordedBlob = ref<Blob | null>(null)
+
+async function handleRecordTest() {
+  if (isRecordingTest.value || isPlayingTest.value)
+    return
+  isRecordingTest.value = true
+  recordedBlob.value = null
+
+  try {
+    recordedBlob.value = await recordMicSample({
+      micId: inputDevice.value,
+      micGain: micVolume.value / 100,
+      useRnnoise: noiseSuppression.value,
+      durationMs: 3000,
+      onLevel: (lvl) => {
+        testMicLevel.value = lvl
+      },
+    })
+  }
+  finally {
+    isRecordingTest.value = false
+    testMicLevel.value = 0
+  }
+}
+
+async function handlePlayTest() {
+  if (!recordedBlob.value || isPlayingTest.value)
+    return
+  isPlayingTest.value = true
+
+  try {
+    await playRecordedSample(recordedBlob.value, outputDevice.value, () => {
+      isPlayingTest.value = false
+    })
+  }
+  catch {
+    isPlayingTest.value = false
+  }
+}
 </script>
 
 <template>
@@ -138,7 +182,7 @@ async function handleSave() {
           </button>
 
           <!-- Кнопка загрузки или превью загруженной своей аватарки -->
-          <button
+          <!-- <button
             type="button"
             class="avatar-upload"
             :class="{ active: Boolean(previewUrl) }"
@@ -148,6 +192,7 @@ async function handleSave() {
             <img v-if="previewUrl" :src="previewUrl" alt="custom" class="avatar-upload__img">
             <AppIcon v-else name="upload" size="18" />
           </button>
+        </div> -->
         </div>
       </div>
     </section>
@@ -167,6 +212,36 @@ async function handleSave() {
         label="Шумоподавление (RNNoise)"
         description="Фильтрует фоновый шум и стук клавиатуры в реальном времени"
       />
+
+      <div class="mic-test">
+        <UiButton
+          variant="secondary"
+          size="sm"
+          :disabled="isRecordingTest || isPlayingTest"
+          @click="handleRecordTest"
+        >
+          <AppIcon name="mic" :size="14" />
+          {{ isRecordingTest ? 'Запись (3 сек)...' : 'Записать (3 сек)' }}
+        </UiButton>
+
+        <UiButton
+          v-if="recordedBlob"
+          variant="primary"
+          size="sm"
+          :disabled="isRecordingTest || isPlayingTest"
+          @click="handlePlayTest"
+        >
+          <AppIcon name="play" :size="14" />
+          {{ isPlayingTest ? 'Играет...' : 'Прослушать' }}
+        </UiButton>
+
+        <div class="mic-test__meter">
+          <div
+            class="mic-test__fill"
+            :style="{ width: `${isRecordingTest ? testMicLevel : 0}%` }"
+          />
+        </div>
+      </div>
     </section>
 
     <footer class="settings-footer">
@@ -297,5 +372,27 @@ async function handleSave() {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-sm);
+}
+
+.mic-test {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding-top: var(--space-xs);
+}
+
+.mic-test__meter {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+}
+
+.mic-test__fill {
+  height: 100%;
+  background-color: var(--status-success);
+  transition: width 60ms linear;
 }
 </style>

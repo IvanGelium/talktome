@@ -1,11 +1,13 @@
 <script setup vapor lang="ts">
 import type { ChatMessage, ChatReplyRef } from '@/types/chat'
 import { nextTick, ref, watch } from 'vue'
+import ImageLightbox from '@/components/chat/ImageLightbox.vue'
 import RichInput from '@/components/chat/RichInput.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import { useCallStore } from '@/store/useCallStore'
 
+const previewImageUrl = ref<string | null>(null)
 const { state: callState, postChatMessage } = useCallStore()
 
 const listRef = ref<HTMLDivElement | null>(null)
@@ -58,11 +60,12 @@ function sanitizeAndLinkify(rawHtml: string): string {
   return result.replace(/^(<br>)+/, '')
 }
 
-function handleSend(payload: { html: string, plainText: string }) {
+function handleSend(payload: { html: string, plainText: string, imageBlob?: Blob }) {
   postChatMessage({
     html: sanitizeAndLinkify(payload.html),
     plainText: payload.plainText,
     replyTo: replyingTo.value ?? undefined,
+    imageBlob: payload.imageBlob,
   })
   replyingTo.value = null
 }
@@ -133,7 +136,15 @@ watch(
           </div>
 
           <!-- Отформатированный текст сообщения -->
-          <div class="chat-msg__content" v-html="sanitizeAndLinkify(msg.html)" />
+          <div v-if="msg.html" class="chat-msg__content" v-html="sanitizeAndLinkify(msg.html)" />
+          <img
+            v-if="msg.imageUrl"
+            :src="msg.imageUrl"
+            alt="image"
+            class="chat-msg__image"
+            loading="lazy"
+            @click="previewImageUrl = msg.imageUrl"
+          >
         </div>
       </div>
     </div>
@@ -143,6 +154,7 @@ watch(
       @send="handleSend"
       @cancel-reply="replyingTo = null"
     />
+    <ImageLightbox v-model="previewImageUrl" />
   </aside>
 </template>
 
@@ -281,5 +293,27 @@ watch(
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 0.88em;
+}
+
+.chat-msg__image-link {
+  display: block;
+  margin-top: 4px;
+  max-width: 100%;
+}
+
+.chat-msg__image {
+  display: block;
+  margin-top: 4px;
+  max-width: 100%;
+  max-height: 240px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  object-fit: contain;
+  cursor: zoom-in;
+  transition: opacity var(--transition-fast);
+}
+
+.chat-msg__image:hover {
+  opacity: 0.92;
 }
 </style>

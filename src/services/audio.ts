@@ -67,9 +67,15 @@ export async function initMicStream(params: {
   }
 
   const source = audioCtx.createMediaStreamSource(rawMicStream)
+  const compressor = audioCtx.createDynamicsCompressor()
+  compressor.threshold.value = -24 // Начинаем поджимать всё, что громче -24 дБ
+  compressor.knee.value = 12 // Мягкий переход
+  compressor.ratio.value = 4 // Степень сжатия 4:1
+  compressor.attack.value = 0.003 // Быстрая атака (3 мс)
+  compressor.release.value = 0.15 // Плавный отпуск (150 мс)
 
   gainNode = audioCtx.createGain()
-  gainNode.gain.value = micGain * 5
+  gainNode.gain.value = micGain * 1.5
 
   analyser = audioCtx.createAnalyser()
   analyser.fftSize = 256
@@ -77,6 +83,10 @@ export async function initMicStream(params: {
   destinationNode = audioCtx.createMediaStreamDestination()
 
   let lastNode: AudioNode = source
+  lastNode.connect(compressor)
+  compressor.connect(gainNode)
+  gainNode.connect(analyser)
+  gainNode.connect(destinationNode)
   if (useRnnoise) {
     try {
       const baseUrl = import.meta.env.BASE_URL
@@ -134,7 +144,7 @@ export function getMicMixerDestination(): MediaStreamAudioDestinationNode | null
 
 export function setMicGain(value: number): void {
   if (gainNode) {
-    gainNode.gain.value = value * 5
+    gainNode.gain.value = value * 1.5
   }
 }
 
@@ -224,4 +234,66 @@ function startMeter(onLevel: (level: number) => void): void {
     meterRaf = requestAnimationFrame(tick)
   }
   tick()
+}
+
+export async function recordMicSample(params: {
+  micId?: string
+  micGain?: number
+  useRnnoise?: boolean
+  durationMs?: number
+  onLevel?: (level: number) => void
+}): Promise<Blob> {
+  const { durationMs = 3000 } = params
+
+  const stream = await initMicStream({
+    micId: params.micId,
+    micGain: params.micGain,
+    useRnnoise: params.useRnnoise,
+    onLevel: params.onLevel,
+  })
+
+  const recorder = new MediaRecorder(stream)
+  const chunks: Blob[] = []
+
+  recorder.ondataavailable = (e) => {
+    if (e.data.size > 0)
+      chunks.push(e.data)
+  }
+
+  return new Promise<Blob>((resolve) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType }))
+    recorder.start()
+    setTimeout(() => {
+      if (recorder.state !== 'inactive')
+        recorder.stop()
+    }, durationMs)
+  })
+}
+
+// 2. Воспроизводит записанный Blob в выбранные наушники с тем же усилением (1.5x), что в звонке
+export async function playRecordedSample(
+  blob: Blob,
+  speakerId?: string,
+  onEnded?: () => void,
+): Promise<HTMLAudioElement> {
+  const url = URL.createObjectURL(blob)
+  const audioEl = new Audio(url)
+  await applySpeakerToElement(audioEl, speakerId)
+
+  const ctx = getAudioContext()
+  const source = ctx.createMediaElementSource(audioEl)
+  const playbackGain = ctx.createGain()
+  playbackGain.gain.value = 1.5
+  source.connect(playbackGain)
+  playbackGain.connect(ctx.destination)
+
+  audioEl.onended = () => {
+    URL.revokeObjectURL(url)
+    source.disconnect()
+    playbackGain.disconnect()
+    onEnded?.()
+  }
+
+  await audioEl.play()
+  return audioEl
 }

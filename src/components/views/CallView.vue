@@ -1,12 +1,15 @@
 <script setup vapor lang="ts">
 import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
 import { computed, ref } from 'vue'
+import AddVideoModal from '@/components/call/AddVideoModal.vue'
 import ParticipantCard from '@/components/call/ParticipantCard.vue'
 import SoundpadModal from '@/components/call/SoundpadModal.vue'
+import WatchPartyPlayer from '@/components/call/WatchPartyPlayer.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
+
 import { useCallStore } from '@/store/useCallStore'
 
 import { useNavigationStore } from '@/store/useNavigationStore'
@@ -23,6 +26,7 @@ const {
   toggleScreenShare,
   changePeerVolume,
   leaveCall,
+  startWatchParty,
 } = useCallStore()
 const { openCreateRoom } = useNavigationStore()
 
@@ -31,7 +35,12 @@ const isCarouselCollapsed = ref(false)
 const videoElRef = ref<HTMLVideoElement | null>(null)
 const soundpadOpen = ref(false)
 // Режим отображения: есть ли активный стрим экрана
-const hasActiveScreen = computed(() => Boolean(callState.activeScreenStream))
+const addVideoOpen = ref(false)
+
+// Заменяем старый const hasActiveScreen = ... на это:
+const hasStageMedia = computed(() =>
+  Boolean(callState.activeScreenStream || callState.watchParty),
+)
 
 // Адаптивная сетка, когда нет стрима
 const gridClass = computed(() => {
@@ -147,8 +156,7 @@ function toggleFullscreen() {
         {{ callState.errorMsg }}
       </div>
 
-      <!-- РЕЖИМ 1: Идет трансляция экрана (карусель участников сверху + видео снизу) -->
-      <div v-if="hasActiveScreen" class="screen-stage">
+      <div v-if="hasStageMedia" class="screen-stage">
         <div v-if="!isCarouselCollapsed" class="participants-carousel">
           <ParticipantCard
             v-for="person in allParticipants"
@@ -159,7 +167,20 @@ function toggleFullscreen() {
           />
         </div>
 
-        <div class="screen-player">
+        <WatchPartyPlayer v-if="callState.watchParty">
+          <template #controls>
+            <UiButton size="sm" variant="ghost" @click="isCarouselCollapsed = !isCarouselCollapsed">
+              <AppIcon :name="isCarouselCollapsed ? 'chevron-down' : 'chevron-up'" :size="14" />
+              {{ isCarouselCollapsed ? 'Участники' : 'Свернуть' }}
+            </UiButton>
+            <UiButton size="sm" variant="secondary" @click="addVideoOpen = true">
+              <AppIcon name="repeat" :size="14" />
+              Другое видео
+            </UiButton>
+          </template>
+        </WatchPartyPlayer>
+
+        <div v-else class="screen-player">
           <div class="screen-player__bar">
             <span>Стрим: <strong>{{ activeSharerName }}</strong></span>
             <div class="screen-player__actions">
@@ -206,6 +227,14 @@ function toggleFullscreen() {
           <AppIcon v-else name="mic" size="18" />
 
           {{ callState.isMuted ? 'Включить микрофон' : 'Микрофон' }}
+        </UiButton>
+
+        <UiButton
+          :variant="callState.watchParty ? 'primary' : 'secondary'"
+          @click="addVideoOpen = true"
+        >
+          <AppIcon name="tv" :size="18" />
+          Видео
         </UiButton>
 
         <UiButton
@@ -262,6 +291,7 @@ function toggleFullscreen() {
       </div>
     </UiDialog>
     <SoundpadModal v-model="soundpadOpen" />
+    <AddVideoModal v-model="addVideoOpen" @start="startWatchParty" />
   </div>
 </template>
 

@@ -14,5 +14,5 @@ export interface ChatMessage {
   plainText: string
   timestamp: number
   replyTo?: ChatReplyRef
-  attachmentKeys?: readonly string[]
+  imageUrl?: string
 }
