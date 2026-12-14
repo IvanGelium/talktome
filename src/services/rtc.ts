@@ -15,6 +15,12 @@ export interface PeerStatePayload {
   roomName?: string
 }
 
+export interface TabletopSyncState {
+  isActive: boolean
+  hostPeerId: string
+  title: string
+}
+
 export interface RtcCallbacks {
   onPeerJoin: (peerId: string) => void
   onPeerLeave: (peerId: string) => void
@@ -25,6 +31,7 @@ export interface RtcCallbacks {
   onChatMessage?: (message: ChatMessage) => void
   onChatImage?: (messageId: string, blob: Blob) => void
   onWatchPartyUpdate?: (state: WatchPartySyncState | null) => void
+  onTabletopUpdate?: (state: TabletopSyncState | null) => void
 }
 
 let room: Room | null = null
@@ -35,6 +42,7 @@ let screenStream: MediaStream | null = null
 let currentLocalAudioStream: MediaStream | null = null
 let sendImageAction: ((buffer: ArrayBuffer, target?: any, meta?: { messageId: string, mime: string }) => Promise<any>) | null = null
 let sendWatchPartyAction: ((state: WatchPartySyncState | null, targetPeerId?: string) => void) | null = null
+let sendTabletopAction: ((state: TabletopSyncState | null, targetPeerId?: string) => void) | null = null
 
 const remoteAudioEls = new Map<string, HTMLAudioElement>()
 const remoteGainNodes = new Map<string, GainNode>()
@@ -48,10 +56,11 @@ export async function connectToRoom(params: {
   password?: string
   localAudioStream: MediaStream | null
   getMyState: () => PeerStatePayload
-  getWatchPartyState?: () => WatchPartySyncState | null // <-- Добавляем геттер
+  getWatchPartyState?: () => WatchPartySyncState | null
+  getTabletopState?: () => TabletopSyncState | null // <-- добавить
   callbacks: RtcCallbacks
 }): Promise<string> {
-  const { roomId, password, localAudioStream, getMyState, getWatchPartyState, callbacks } = params
+  const { roomId, password, localAudioStream, getMyState, getWatchPartyState, getTabletopState, callbacks } = params
 
   if (room) {
     disconnectFromRoom()
@@ -131,12 +140,32 @@ export async function connectToRoom(params: {
       : wpAction.send(wpState)
   }
 
+  const tabletopAction = (currentRoom as any).makeAction('tabletop')
+
+  tabletopAction.onMessage((ttState: TabletopSyncState | null, meta: any) => {
+    const peerId = meta?.peerId
+    if (!peerId || peerId === resolvedPeerId)
+      return
+    callbacks.onTabletopUpdate?.(ttState)
+  })
+
+  sendTabletopAction = (ttState, targetPeerId) => {
+    return targetPeerId
+      ? tabletopAction.send(ttState, { target: targetPeerId })
+      : tabletopAction.send(ttState)
+  }
+
   currentRoom.onPeerJoin((event: any) => {
     const peerId = typeof event === 'string'
       ? event
       : event?.peerId
     if (!peerId || peerId === resolvedPeerId)
       return
+
+    const currentTt = getTabletopState?.()
+    if (currentTt) {
+      sendTabletopState(currentTt, peerId)
+    }
 
     callbacks.onPeerJoin(peerId)
 
@@ -301,6 +330,7 @@ export function disconnectFromRoom(): void {
   sendStateAction = null
   currentLocalAudioStream = null
   sendChatAction = null
+  sendTabletopAction = null
 }
 
 export function replaceLocalAudioStream(newStream: MediaStream): void {
@@ -329,5 +359,11 @@ export async function sendChatImage(messageId: string, blob: Blob): Promise<void
 export function sendWatchPartyState(wpState: WatchPartySyncState | null, targetPeerId?: string): void {
   if (sendWatchPartyAction) {
     sendWatchPartyAction(wpState, targetPeerId)
+  }
+}
+
+export function sendTabletopState(ttState: TabletopSyncState | null, targetPeerId?: string): void {
+  if (sendTabletopAction) {
+    sendTabletopAction(ttState, targetPeerId)
   }
 }

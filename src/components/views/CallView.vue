@@ -4,14 +4,15 @@ import { computed, ref } from 'vue'
 import AddVideoModal from '@/components/call/AddVideoModal.vue'
 import ParticipantCard from '@/components/call/ParticipantCard.vue'
 import SoundpadModal from '@/components/call/SoundpadModal.vue'
+import TableTopMiniCard from '@/components/call/TableTopMiniCard.vue'
 import WatchPartyMiniCard from '@/components/call/WatchPartyMiniCard.vue'
 import WatchPartyPlayer from '@/components/call/WatchPartyPlayer.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+
 import UiDialog from '@/components/ui/UiDialog.vue'
 
 import UiSlider from '@/components/ui/UiSlider.vue'
-
 import { useCallStore } from '@/store/useCallStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
@@ -28,7 +29,9 @@ const {
   changePeerVolume,
   leaveCall,
   startWatchParty,
+  // startTabletop,
   toggleWatchPartyMinimized,
+  // toggleTabletopMinimized,
 } = useCallStore()
 const { openCreateRoom } = useNavigationStore()
 
@@ -46,10 +49,13 @@ const addVideoOpen = ref(false)
 // )
 
 const gridClass = computed(() => {
-  const extraCard = callState.watchParty && callState.isWatchPartyMinimized
+  const extraWp = callState.watchParty && callState.isWatchPartyMinimized
     ? 1
     : 0
-  const count = allParticipants.value.length + extraCard
+  const extraTt = callState.tabletop && callState.isTabletopMinimized
+    ? 1
+    : 0
+  const count = allParticipants.value.length + extraWp + extraTt
 
   if (count === 1)
     return 'call-grid--1'
@@ -198,9 +204,7 @@ function toggleFullscreen() {
         </WatchPartyPlayer>
       </div>
 
-      <!-- 2. Основная сцена (рендерится, когда нет развернутого видео) -->
       <template v-if="!callState.watchParty || callState.isWatchPartyMinimized">
-        <!-- Вариант А: Идет трансляция экрана -->
         <div v-if="callState.activeScreenStream" class="screen-stage">
           <div v-if="!isCarouselCollapsed" class="participants-carousel">
             <ParticipantCard
@@ -237,7 +241,21 @@ function toggleFullscreen() {
           </div>
         </div>
 
-        <!-- Вариант Б: Обычная сетка участников (+ карточка свернутого плеера) -->
+        <template v-if="callState.tabletop && !callState.isTabletopMinimized">
+          <div v-if="!isCarouselCollapsed" class="participants-carousel">
+            <ParticipantCard
+              v-for="person in allParticipants"
+              :key="person.peerId"
+              :participant="person"
+              compact
+              @contextmenu="handleCardContextMenu"
+            />
+          </div>
+          <div class="tabletop-screen">
+            Настолка
+          </div>
+        </template>
+
         <div v-else class="call-grid" :class="gridClass">
           <ParticipantCard
             v-for="person in allParticipants"
@@ -246,6 +264,7 @@ function toggleFullscreen() {
             @contextmenu="handleCardContextMenu"
           />
           <WatchPartyMiniCard v-if="callState.watchParty && callState.isWatchPartyMinimized" />
+          <TableTopMiniCard v-if="callState.tabletop && callState.isTabletopMinimized" />
         </div>
       </template>
 
@@ -260,6 +279,14 @@ function toggleFullscreen() {
 
           {{ callState.isMuted ? 'Включить микрофон' : 'Микрофон' }}
         </UiButton>
+        <!--
+        <UiButton
+          :variant="callState.tabletop ? 'primary' : 'secondary'"
+          @click="callState.tabletop ? toggleTabletopMinimized() : startTabletop()"
+        >
+          <AppIcon name="dices" :size="18" />
+          Настолки
+        </UiButton> -->
 
         <UiButton
           :variant="callState.watchParty ? 'primary' : 'secondary'"
@@ -494,5 +521,16 @@ function toggleFullscreen() {
   pointer-events: none;
   overflow: hidden;
   z-index: -1;
+}
+
+.tabletop-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background-color: #000;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+  min-height: 0;
 }
 </style>

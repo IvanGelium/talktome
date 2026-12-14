@@ -75,7 +75,7 @@ export async function initMicStream(params: {
   compressor.release.value = 0.15 // Плавный отпуск (150 мс)
 
   gainNode = audioCtx.createGain()
-  gainNode.gain.value = micGain * 1.5
+  gainNode.gain.value = micGain * 3 // mic-gain
 
   analyser = audioCtx.createAnalyser()
   analyser.fftSize = 256
@@ -84,7 +84,7 @@ export async function initMicStream(params: {
 
   let lastNode: AudioNode = source
   lastNode.connect(compressor)
-  compressor.connect(gainNode)
+  // compressor.connect(gainNode)
   gainNode.connect(analyser)
   gainNode.connect(destinationNode)
   if (useRnnoise) {
@@ -144,7 +144,7 @@ export function getMicMixerDestination(): MediaStreamAudioDestinationNode | null
 
 export function setMicGain(value: number): void {
   if (gainNode) {
-    gainNode.gain.value = value * 1.5
+    gainNode.gain.value = value * 3 // mic-gain
   }
 }
 
