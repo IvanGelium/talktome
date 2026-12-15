@@ -10,6 +10,8 @@ let destinationNode: MediaStreamAudioDestinationNode | null = null
 let processedStream: MediaStream | null = null
 let analyser: AnalyserNode | null = null
 let meterRaf: number | null = null
+let highpass: BiquadFilterNode | null = null
+let compressor: DynamicsCompressorNode | null = null
 
 export async function getAudioDevices() {
   const devices = await navigator.mediaDevices.enumerateDevices()
@@ -23,9 +25,14 @@ export async function initMicStream(params: {
   micId?: string
   micGain?: number // 0..2.0 (где 1.0 = 100%)
   useRnnoise?: boolean
+  useCompressor?: boolean
   onLevel?: (level: number) => void
 }): Promise<MediaStream> {
-  const { micId, micGain = 1.0, useRnnoise = true, onLevel } = params
+  const { micId, micGain = 1.0, useRnnoise = true, useCompressor = true, onLevel } = params
+  gainNode?.disconnect()
+  analyser?.disconnect()
+  compressor?.disconnect()
+  highpass?.disconnect()
 
   if (rawMicStream) {
     rawMicStream.getTracks().forEach(t => t.stop())
@@ -42,8 +49,8 @@ export async function initMicStream(params: {
         ? { exact: micId }
         : undefined,
       echoCancellation: true,
-      noiseSuppression: !useRnnoise,
-      autoGainControl: true,
+      noiseSuppression: false,
+      autoGainControl: false,
     },
   }
 
@@ -67,15 +74,9 @@ export async function initMicStream(params: {
   }
 
   const source = audioCtx.createMediaStreamSource(rawMicStream)
-  const compressor = audioCtx.createDynamicsCompressor()
-  compressor.threshold.value = -24 // Начинаем поджимать всё, что громче -24 дБ
-  compressor.knee.value = 12 // Мягкий переход
-  compressor.ratio.value = 4 // Степень сжатия 4:1
-  compressor.attack.value = 0.003 // Быстрая атака (3 мс)
-  compressor.release.value = 0.15 // Плавный отпуск (150 мс)
 
   gainNode = audioCtx.createGain()
-  gainNode.gain.value = micGain * 3 // mic-gain
+  gainNode.gain.value = micGain * 1.5 // mic-gain
 
   analyser = audioCtx.createAnalyser()
   analyser.fftSize = 256
@@ -83,15 +84,11 @@ export async function initMicStream(params: {
   destinationNode = audioCtx.createMediaStreamDestination()
 
   let lastNode: AudioNode = source
-  lastNode.connect(compressor)
-  // compressor.connect(gainNode)
-  gainNode.connect(analyser)
-  gainNode.connect(destinationNode)
+
   if (useRnnoise) {
     try {
       const baseUrl = import.meta.env.BASE_URL
       if (!isWorkletRegistered) {
-        // Грузим статичный JS напрямую из public/rnnoise/
         await audioCtx.audioWorklet.addModule(`${baseUrl}rnnoise/rnnoise-worklet.js`)
         isWorkletRegistered = true
       }
@@ -116,11 +113,35 @@ export async function initMicStream(params: {
     }
   }
 
+  highpass = audioCtx.createBiquadFilter()
+  highpass.type = 'highpass'
+  highpass.frequency.value = 85
+  lastNode.connect(highpass)
+  lastNode = highpass
+
   lastNode.connect(gainNode)
-  gainNode.connect(analyser)
-  gainNode.connect(destinationNode)
+  lastNode = gainNode
+
+  if (useCompressor) {
+    compressor = audioCtx.createDynamicsCompressor()
+    compressor.threshold.value = -18
+    compressor.knee.value = 12
+    compressor.ratio.value = 4
+    compressor.attack.value = 0.005
+    compressor.release.value = 0.15
+
+    lastNode.connect(compressor)
+    lastNode = compressor
+  }
+  else {
+    compressor = null
+  }
+
+  lastNode.connect(analyser)
+  lastNode.connect(destinationNode)
 
   processedStream = destinationNode.stream
+
   if (onLevel) {
     startMeter(onLevel)
   }
@@ -144,7 +165,7 @@ export function getMicMixerDestination(): MediaStreamAudioDestinationNode | null
 
 export function setMicGain(value: number): void {
   if (gainNode) {
-    gainNode.gain.value = value * 3 // mic-gain
+    gainNode.gain.value = value * 1.5 // mic-gain
   }
 }
 
@@ -296,4 +317,67 @@ export async function playRecordedSample(
 
   await audioEl.play()
   return audioEl
+}
+
+export function playJoinSound(): void {
+  try {
+    const ctx = getAudioContext()
+    if (ctx.state === 'suspended') {
+      void ctx.resume()
+    }
+
+    const now = ctx.currentTime
+    const notes = [440, 587.33] // A4 -> D5
+
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freq, now + idx * 0.09)
+
+      gain.gain.setValueAtTime(0.001, now + idx * 0.09)
+      gain.gain.exponentialRampToValueAtTime(0.12, now + idx * 0.09 + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.22)
+
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+
+      osc.start(now + idx * 0.09)
+      osc.stop(now + idx * 0.09 + 0.24)
+    })
+  }
+  catch {
+    // Игнорируем, если аудиоконтекст еще не разблокирован жестом пользователя
+  }
+}
+
+export function playMessageSound(): void {
+  try {
+    const ctx = getAudioContext()
+    if (ctx.state === 'suspended') {
+      void ctx.resume()
+    }
+
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(780, now)
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.08)
+
+    gain.gain.setValueAtTime(0.001, now)
+    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.015)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14)
+
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+
+    osc.start(now)
+    osc.stop(now + 0.15)
+  }
+  catch {
+    // Игнорируем блокировку автоплея
+  }
 }

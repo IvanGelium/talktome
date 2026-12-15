@@ -27,7 +27,7 @@ const { profile } = useUserStore()
         <p>{{ profile?.nickname }}</p>
         <AppIcon v-if="!profile?.avatarId" name="user" :size="32" />
         <div v-else class="user-avatar">
-          <IdbImage :file-key="profile.avatarId" />
+          <IdbImage :file-key="profile.avatarId" store-type="assets" />
         </div>
       </div>
       <div class="header-icons">

@@ -1,28 +1,42 @@
 import { computed, ref } from 'vue'
 
-export type ActiveScreen = 'call' | 'settings' | 'create-room'
+export type ActiveScreen = 'call' | 'chat' | 'dm' | 'settings' | 'group-settings'
 
 const currentScreen = ref<ActiveScreen>('call')
+const editingGroupId = ref<string | null>(null)
 
 export function useNavigationStore() {
   const screen = computed(() => currentScreen.value)
+  const targetGroupId = computed(() => editingGroupId.value)
 
   function openCall() {
     currentScreen.value = 'call'
+  }
+
+  function openChat() {
+    currentScreen.value = 'chat'
+  }
+
+  function openDm() {
+    currentScreen.value = 'dm'
   }
 
   function openSettings() {
     currentScreen.value = 'settings'
   }
 
-  function openCreateRoom() {
-    currentScreen.value = 'create-room'
+  function openGroupSettings(groupId: string | null = null) {
+    editingGroupId.value = groupId
+    currentScreen.value = 'group-settings'
   }
 
   return {
     screen,
+    targetGroupId,
     openCall,
+    openChat,
+    openDm,
     openSettings,
-    openCreateRoom,
+    openGroupSettings,
   }
 }

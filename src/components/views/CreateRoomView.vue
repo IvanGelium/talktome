@@ -1,180 +1,273 @@
-<script setup vapor lang="ts">
-import { ref } from 'vue'
+<script setup lang="ts" vapor>
+import { onMounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { useImageInput } from '@/composables/useImageInput'
+import { useGroupSession } from '@/services/groupSession'
 import { dbService } from '@/services/indexDb'
 import { useCallStore } from '@/store/useCallStore'
+import { useChatStore } from '@/store/useChatStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
-const { upsertRoom } = useUserStore()
-const { joinRoomCall } = useCallStore()
-const { openCall } = useNavigationStore()
-const { imageBlob, previewUrl, openFilePicker, handlePaste, handleDrop, clear }
-  = useImageInput('avatar')
+const userStore = useUserStore()
+const groupSession = useGroupSession()
+const callStore = useCallStore()
+const chatStore = useChatStore()
+const { defaultGroupIdForRoom, openCall, openChat, openGroupSettings } = useNavigationStore()
 
-const roomName = ref('')
-const password = ref('')
-const isJoining = ref(false)
+const selectedGroupId = ref<string>('')
+const kind = ref<'voice' | 'text'>('voice')
+const name = ref('')
+const coverFile = ref<File | null>(null)
+const coverPreviewUrl = ref<string | null>(null)
 
-async function createRoom() {
-  if (isJoining.value)
+onMounted(() => {
+  selectedGroupId.value
+    = defaultGroupIdForRoom.value
+      || userStore.state.activeGroupId
+      || userStore.groups.value[0]?.id
+      || ''
+})
+
+function handleCoverChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file)
     return
-  isJoining.value = true
 
-  try {
-    const roomId = crypto.randomUUID()
-    const finalName = roomName.value.trim() || 'Комната друзей'
-    let coverKey: string | undefined
+  if (coverPreviewUrl.value) {
+    URL.revokeObjectURL(coverPreviewUrl.value)
+  }
+  coverFile.value = file
+  coverPreviewUrl.value = URL.createObjectURL(file)
+}
 
-    if (imageBlob.value) {
-      coverKey = crypto.randomUUID()
-      await dbService.saveAsset(coverKey, 'room-cover', 'room-cover', imageBlob.value)
+async function handleCreateRoom() {
+  if (!selectedGroupId.value)
+    return
+
+  const cleanName = name.value.trim() || (kind.value === 'voice'
+    ? 'Голосовая'
+    : 'Новый чат')
+  let coverKey: string | undefined
+
+  if (coverFile.value) {
+    coverKey = `room-cover-${crypto.randomUUID()}`
+    await dbService.saveAsset(coverKey, cleanName, 'room-cover', coverFile.value)
+  }
+
+  // Если целевая группа уже активна в сессии — создаем и рассылаем пирам по P2P
+  let created = null
+  if (groupSession.state.activeGroupId === selectedGroupId.value) {
+    created = await groupSession.createGroupChannel(cleanName, kind.value)
+    if (created && coverKey) {
+      created.coverKey = coverKey
+      const grp = userStore.groups.value.find(g => g.id === selectedGroupId.value)
+      if (grp)
+        await userStore.upsertGroup(grp)
     }
-
-    await upsertRoom({
-      id: roomId,
-      name: finalName,
+  }
+  else {
+    created = await userStore.addChannelToGroup(selectedGroupId.value, {
+      name: cleanName,
+      kind: kind.value,
       coverKey,
-      lastJoined: Date.now(),
     })
+  }
 
-    // Сразу подключаемся к звонку
-    await joinRoomCall({
-      roomId,
-      roomName: finalName,
-      password: password.value.trim() || undefined,
+  if (!created)
+    return
+
+  if (created.kind === 'voice') {
+    await callStore.joinRoomCall({
+      groupId: selectedGroupId.value,
+      roomId: created.id,
+      roomName: created.name,
     })
-
     openCall()
   }
-  finally {
-    isJoining.value = false
+  else {
+    await chatStore.openGroupTextChannel(selectedGroupId.value, created.id)
+    openChat()
   }
 }
 </script>
 
 <template>
-  <div class="create-room-view" @paste="handlePaste" @dragover.prevent @drop.prevent="handleDrop">
-    <header class="create-room__header">
-      <h2>Новая встреча</h2>
-      <UiButton variant="ghost" size="sm" @click="openCall">
-        <AppIcon name="x" size="16" />
-      </UiButton>
-    </header>
-
-    <label class="field">
-      <span class="field__label">Название комнаты</span>
-      <input
-        v-model="roomName"
-        type="text"
-        class="field__input"
-        placeholder="Например: Вечерний созвон"
-        @keyup.enter="createRoom"
-      >
-    </label>
-
-    <label class="field">
-      <span class="field__label">Пароль комнаты (необязательно)</span>
-      <input
-        v-model="password"
-        type="password"
-        class="field__input"
-        placeholder="Оставь пустым для входа по ссылке"
-        @keyup.enter="createRoom"
-      >
-    </label>
-
-    <div class="cover-picker">
-      <span class="field__label">Обложка (можно вставить через Ctrl+V)</span>
-      <div v-if="previewUrl" class="cover-preview">
-        <img :src="previewUrl" alt="cover">
-        <button type="button" class="cover-preview__remove" @click="clear">
-          <AppIcon name="x" size="12" />
-        </button>
-      </div>
-      <UiButton v-else size="sm" @click="openFilePicker()">
-        <AppIcon name="image" size="14" />
-        Выбрать картинку
+  <div class="create-room">
+    <div v-if="!userStore.groups.value.length" class="create-room__card">
+      <h2 class="create-room__title">
+        Сначала создайте группу
+      </h2>
+      <p class="create-room__hint">
+        Комнаты и чаты создаются внутри групп. Создайте первую группу для общения.
+      </p>
+      <UiButton variant="primary" @click="openGroupSettings(null)">
+        <AppIcon name="plus" :size="16" />
+        Создать группу
       </UiButton>
     </div>
 
-    <footer class="actions">
-      <UiButton variant="ghost" @click="openCall">
-        Отмена
-      </UiButton>
-      <UiButton variant="primary" :disabled="isJoining" @click="createRoom">
-        {{ isJoining ? 'Подключение...' : 'Создать и войти' }}
-      </UiButton>
-    </footer>
+    <div v-else class="create-room__card">
+      <h2 class="create-room__title">
+        Создать комнату
+      </h2>
+
+      <div class="form-group">
+        <label class="form-label">Группа</label>
+        <select v-model="selectedGroupId" class="form-select">
+          <option v-for="grp in userStore.groups.value" :key="grp.id" :value="grp.id">
+            {{ grp.name }}
+          </option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Тип комнаты</label>
+        <div class="radio-row">
+          <button
+            type="button"
+            class="segment-btn"
+            :class="{ active: kind === 'voice' }"
+            @click="kind = 'voice'"
+          >
+            <AppIcon name="volume-2" :size="15" />
+            Звонок (Голос и экран)
+          </button>
+          <button
+            type="button"
+            class="segment-btn"
+            :class="{ active: kind === 'text' }"
+            @click="kind = 'text'"
+          >
+            <AppIcon name="hash" :size="15" />
+            Чат (Переписка)
+          </button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Название комнаты</label>
+        <input
+          v-model="name"
+          type="text"
+          class="form-input"
+          placeholder="Например: Игровая или Мемы"
+          @keyup.enter="handleCreateRoom"
+        >
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Обложка (опционально)</label>
+        <div class="cover-upload">
+          <div v-if="coverPreviewUrl" class="cover-preview">
+            <img :src="coverPreviewUrl" alt="Обложка">
+          </div>
+          <label class="cover-upload__btn">
+            <AppIcon name="image" :size="16" />
+            <span>{{ coverFile ? 'Заменить обложку' : 'Выбрать изображение' }}</span>
+            <input type="file" accept="image/*" hidden @change="handleCoverChange">
+          </label>
+        </div>
+      </div>
+
+      <div class="create-room__actions">
+        <UiButton variant="primary" @click="handleCreateRoom">
+          Создать комнату
+        </UiButton>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.create-room-view {
-  max-width: 440px;
+.create-room {
+  padding: var(--space-lg);
+  max-width: 520px;
   width: 100%;
-  margin: auto;
+  margin: 0 auto;
+}
+
+.create-room__card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
   padding: var(--space-lg);
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
-  border-radius: var(--radius-lg);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
 }
 
-.create-room__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.create-room__header h2 {
-  font-size: var(--text-lg);
+.create-room__title {
+  font-size: var(--text-xl);
   font-weight: 600;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field__label {
+.create-room__hint {
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 
-.field__input {
-  padding: 9px 12px;
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.form-label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.form-input,
+.form-select {
+  padding: 8px 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
   background-color: var(--bg-input);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
-  outline: none;
-  transition: border-color var(--transition-fast);
 }
 
-.field__input:focus {
-  border-color: var(--border-focus);
-}
-
-.cover-picker {
+.radio-row {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
   gap: var(--space-sm);
 }
 
+.segment-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-page);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.segment-btn.active {
+  background-color: var(--primary-subtle);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.cover-upload {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+
 .cover-preview {
-  position: relative;
-  width: 88px;
-  height: 88px;
+  width: 56px;
+  height: 56px;
   border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid var(--border-color);
@@ -186,26 +279,26 @@ async function createRoom() {
   object-fit: cover;
 }
 
-.cover-preview__remove {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-full);
-  border: none;
-  background-color: rgba(15, 23, 36, 0.75);
-  color: #ffffff;
-  display: flex;
+.cover-upload__btn {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-color);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
-.actions {
+.cover-upload__btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.create-room__actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-sm);
-  margin-top: var(--space-sm);
+  padding-top: var(--space-sm);
 }
 </style>

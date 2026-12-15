@@ -57,7 +57,7 @@ export const AVATARS = [
 
 export const DEFAULT_AVATARS = Array.from(
   { length: AVATARS.length },
-  (_, i) => `/defaults/avatars/${AVATARS[i + 1]}.webp`,
+  (_, i) => `/defaults/avatars/${AVATARS[i]}.webp`,
 )
 
 function pickRandom<T>(list: T[]): T | null {
@@ -68,17 +68,22 @@ export function generateRandomNickname(): string {
   return `${pickRandom(ADJECTIVES)}${pickRandom(NOUNS)}`
 }
 
-export function generateDefaultProfile(): UserProfile {
+export function generateDefaultProfile(cryptoUserId: string): UserProfile {
   const avt = pickRandom(DEFAULT_AVATARS) ?? '/defaults/avatars/dog.webp'
   return {
-    id: crypto.randomUUID(),
+    id: cryptoUserId,
     nickname: generateRandomNickname(),
     avatarId: avt,
+    cache: {
+      cacheChatImages: true,
+      maxCachedImages: 100,
+    },
     audio: {
       inputDeviceId: 'default',
       outputDeviceId: 'default',
       micVolume: 100,
       soundpadVolume: 80,
+      useCompressor: true,
       noiseSuppression: true,
     },
   }
@@ -100,8 +105,11 @@ export function getDefaultAvatarUrl(key: string): string {
   return `${import.meta.env.BASE_URL}avatars/${name}.webp`
 }
 
-export function normalizeUserProfile(saved?: Partial<UserProfile> | null): UserProfile {
-  const fallback = generateDefaultProfile()
+export function normalizeUserProfile(
+  cryptoUserId: string,
+  saved?: Partial<UserProfile> | null,
+): UserProfile {
+  const fallback = generateDefaultProfile(cryptoUserId)
   if (!saved)
     return fallback
 
@@ -110,9 +118,13 @@ export function normalizeUserProfile(saved?: Partial<UserProfile> | null): UserP
     : null
 
   return {
-    id: saved.id || fallback.id,
+    id: cryptoUserId,
     nickname: saved.nickname?.trim() || fallback.nickname,
     avatarId: extractedName || saved.avatarId || fallback.avatarId,
+    cache: {
+      ...fallback.cache,
+      ...(saved.cache || {}),
+    },
     audio: {
       ...fallback.audio,
       ...(saved.audio || {}),

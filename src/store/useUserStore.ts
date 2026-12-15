@@ -1,25 +1,37 @@
+// import type { UserIdentity } from '@/core/crypto'
+import type { GroupTransportConfig } from '@/types/network'
 import type {
   AudioSettings,
+  CacheSettings,
+  GroupChannel,
+  GroupRecord,
+  GroupScaleMode,
   PeerRecord,
-  RoomRecord,
   UserContextState,
   UserProfile,
 } from '@/types/user'
 import { computed, reactive, readonly } from 'vue'
+import { PacketCodec } from '@/core/codec'
+import { CryptoEngine } from '@/core/crypto'
 import { dbService } from '@/services/indexDb'
 import { normalizeUserProfile } from '@/utils/defaultUser'
 
 const state = reactive<UserContextState>({
+  identity: null,
   profile: null,
   peers: [],
-  rooms: [],
+  groups: [],
+  activeGroupId: null,
+  activeTextChannelId: null,
   isInitialized: false,
 })
 
 export function useUserStore() {
+  const identity = computed(() => state.identity)
   const profile = computed(() => state.profile)
   const peers = computed(() => state.peers)
-  const rooms = computed(() => state.rooms)
+  const groups = computed(() => state.groups)
+  const activeGroup = computed(() => state.groups.find(g => g.id === state.activeGroupId) ?? null)
   const isReady = computed(() => state.isInitialized)
 
   async function initUserStore() {
@@ -28,13 +40,23 @@ export function useUserStore() {
 
     await dbService.ensureReady()
 
-    const [rawProfile, savedPeers, savedRooms] = await Promise.all([
+    // 1. Инициализируем или загружаем криптопаспорт (Ed25519)
+    let currentIdentity = await dbService.getIdentity()
+    if (!currentIdentity) {
+      currentIdentity = await CryptoEngine.generateIdentity()
+      await dbService.saveIdentity(currentIdentity)
+    }
+    state.identity = currentIdentity
+    const cryptoUserId = PacketCodec.toHex(currentIdentity.publicKeyRaw)
+
+    // 2. Загружаем профиль, глобальные контакты и группы
+    const [rawProfile, savedPeers, savedGroups] = await Promise.all([
       dbService.getProfile(),
       dbService.getAllPeers(),
-      dbService.getAllRooms(),
+      dbService.getAllGroups(),
     ])
-    const validProfile = normalizeUserProfile(rawProfile)
 
+    const validProfile = normalizeUserProfile(cryptoUserId, rawProfile)
     if (!rawProfile || JSON.stringify(rawProfile) !== JSON.stringify(validProfile)) {
       await dbService.saveProfile(validProfile)
     }
@@ -43,11 +65,32 @@ export function useUserStore() {
     state.peers = Array.isArray(savedPeers)
       ? savedPeers.sort((a, b) => b.lastSeen - a.lastSeen)
       : []
-    state.rooms = Array.isArray(savedRooms)
-      ? savedRooms.sort((a, b) => b.lastJoined - a.lastJoined)
+    state.groups = Array.isArray(savedGroups)
+      ? savedGroups.sort((a, b) => b.lastJoined - a.lastJoined)
       : []
 
+    // Выбираем последнюю активную группу, если есть
+    const firstGroup = state.groups[0]
+    if (firstGroup) {
+      selectGroup(firstGroup.id)
+    }
+
     state.isInitialized = true
+  }
+
+  function selectGroup(groupId: string | null) {
+    state.activeGroupId = groupId
+    if (!groupId) {
+      state.activeTextChannelId = null
+      return
+    }
+    const group = state.groups.find(g => g.id === groupId)
+    const firstTextChannel = group?.channels.find(c => c.kind === 'text')
+    state.activeTextChannelId = firstTextChannel?.id ?? null
+  }
+
+  function selectTextChannel(channelId: string | null) {
+    state.activeTextChannelId = channelId
   }
 
   async function updateProfile(patch: Partial<Omit<UserProfile, 'id' | 'audio'>>) {
@@ -64,6 +107,18 @@ export function useUserStore() {
     await dbService.saveProfile(state.profile)
   }
 
+  async function updateCacheSettings(patch: Partial<CacheSettings>) {
+    if (!state.profile)
+      return
+    if (!state.profile.cache) {
+      state.profile.cache = { cacheChatImages: true, maxCachedImages: 100 }
+    }
+    Object.assign(state.profile.cache, patch)
+    await dbService.saveProfile(state.profile)
+  }
+
+  // --- Глобальные контакты ---
+
   async function upsertPeer(peer: PeerRecord) {
     const index = state.peers.findIndex(p => p.id === peer.id)
     if (index !== -1) {
@@ -78,48 +133,205 @@ export function useUserStore() {
     await dbService.savePeer(peer)
   }
 
-  async function upsertRoom(room: RoomRecord) {
-    const index = state.rooms.findIndex(r => r.id === room.id)
-    if (index !== -1) {
-      state.rooms[index] = {
-        ...state.rooms[index],
-        ...room,
-      }
-    }
-    else {
-      state.rooms.unshift(room)
-    }
-    await dbService.saveRoom(room)
-  }
-
-  async function removeRoom(roomId: string) {
-    const target = state.rooms.find(r => r.id === roomId)
-    state.rooms = state.rooms.filter(r => r.id !== roomId)
-
-    await dbService.deleteRoom(roomId)
-    if (target?.coverKey) {
-      await dbService.deleteAsset(target.coverKey)
-    }
-  }
-
   async function removePeer(peerId: string) {
     state.peers = state.peers.filter(p => p.id !== peerId)
     await dbService.deletePeer(peerId)
   }
 
+  // --- Управление Группами ---
+
+  async function createGroup(params: {
+    name: string
+    coverKey?: string
+    scaleMode?: GroupScaleMode
+    transport?: GroupTransportConfig
+  }): Promise<GroupRecord> {
+    const groupId = PacketCodec.toHex(PacketCodec.generateUuidV7())
+    const { rawBase64Url } = await CryptoEngine.generateGroupKey()
+    const now = Date.now()
+    const defaultChannels = await deriveDefaultChannels(groupId, now)
+
+    const newGroup: GroupRecord = {
+      id: groupId,
+      name: params.name.trim() || 'Новая группа',
+      coverKey: params.coverKey,
+      secretKeyBase64: rawBase64Url,
+      scaleMode: params.scaleMode ?? 'small',
+      transport: params.transport ?? {
+        mode: 'custom',
+        signalingUrl: 'wss://natone.ru/talktome/ws',
+        iceServers: [
+          { urls: 'stun:natone.ru:3478' },
+        ],
+      },
+      channels: defaultChannels,
+      memberIds: state.profile
+        ? [state.profile.id]
+        : [],
+      lastJoined: now,
+      updatedAt: now,
+    }
+
+    await upsertGroup(newGroup)
+    selectGroup(newGroup.id)
+    return newGroup
+  }
+
+  async function applyRemoteGroupMeta(
+    groupId: string,
+    meta: { name: string, coverKey?: string, channels: GroupChannel[], updatedAt: number },
+  ): Promise<void> {
+    const group = state.groups.find(g => g.id === groupId)
+    if (!group)
+      return
+
+    const localUpdated = group.updatedAt || 0
+    if (localUpdated > 0 && meta.updatedAt <= localUpdated)
+      return
+
+    const updated: GroupRecord = {
+      ...JSON.parse(JSON.stringify(group)),
+      name: meta.name,
+      coverKey: meta.coverKey,
+      channels: meta.channels,
+      updatedAt: meta.updatedAt || Date.now(),
+    }
+    await upsertGroup(updated)
+  }
+
+  async function upsertGroup(group: GroupRecord) {
+    const plainGroup: GroupRecord = JSON.parse(JSON.stringify(group))
+    const index = state.groups.findIndex(g => g.id === plainGroup.id)
+    if (index !== -1 && state.groups[index]) {
+      Object.assign(state.groups[index], plainGroup)
+    }
+    else {
+      state.groups.unshift(plainGroup)
+    }
+    await dbService.saveGroup(plainGroup)
+  }
+
+  async function removeGroup(groupId: string) {
+    const target = state.groups.find(g => g.id === groupId)
+    state.groups = state.groups.filter(g => g.id !== groupId)
+    await dbService.deleteGroup(groupId)
+
+    if (target) {
+      for (const ch of target.channels) {
+        if (ch.coverKey) {
+          await dbService.deleteAsset(ch.coverKey)
+        }
+      }
+    }
+
+    if (state.activeGroupId === groupId) {
+      selectGroup(state.groups[0]?.id ?? null)
+    }
+  }
+
+  /** Добавить текстовую или голосовую комнату внутрь группы */
+  async function addChannelToGroup(
+    groupId: string,
+    channel: Omit<GroupChannel, 'id' | 'createdAt'> & { id?: string },
+  ): Promise<GroupChannel | null> {
+    const group = state.groups.find(g => g.id === groupId)
+    if (!group)
+      return null
+
+    const newChannel: GroupChannel = {
+      id: channel.id ?? PacketCodec.toHex(PacketCodec.generateUuidV7()),
+      name: channel.name.trim(),
+      kind: channel.kind,
+      coverKey: channel.coverKey,
+      createdAt: Date.now(),
+    }
+
+    if (!group.channels.some(c => c.id === newChannel.id)) {
+      group.channels.push(newChannel)
+      await dbService.saveGroup(group)
+    }
+    return newChannel
+  }
+
+  /** Зарегистрировать участника в списке членов группы */
+  async function addMemberToGroup(groupId: string, memberId: string) {
+    const group = state.groups.find(g => g.id === groupId)
+    if (!group || group.memberIds.includes(memberId))
+      return
+
+    group.memberIds.push(memberId)
+    await dbService.saveGroup(group)
+  }
+
+  /** Сгенерировать инвайт-ссылку для текущей группы */
+  function buildGroupInviteUrl(group: GroupRecord): string {
+    const base = `${window.location.origin}${window.location.pathname}`
+    // Если используется кастомный сервер (не дефолтный), добавляем его в ссылку
+    const serverParam = group.transport.mode === 'custom' && group.transport.signalingUrl
+      ? `:${encodeURIComponent(group.transport.signalingUrl)}`
+      : ''
+    return `${base}#g:${group.id}:${group.secretKeyBase64}${serverParam}`
+  }
+
+  async function removeMemberFromGroup(groupId: string, memberId: string) {
+    const group = state.groups.find(g => g.id === groupId)
+    if (!group || !group.memberIds.includes(memberId))
+      return
+
+    group.memberIds = group.memberIds.filter(id => id !== memberId)
+    await dbService.saveGroup(JSON.parse(JSON.stringify(group)))
+  }
+
   return {
     state: readonly(state),
+    identity,
     profile,
     peers,
-    rooms,
+    groups,
+    activeGroup,
     isReady,
 
     initUserStore,
+    selectGroup,
+    selectTextChannel,
     updateProfile,
-    removeRoom,
-    removePeer,
     updateAudioSettings,
     upsertPeer,
-    upsertRoom,
+    removePeer,
+    createGroup,
+    upsertGroup,
+    removeGroup,
+    addChannelToGroup,
+    addMemberToGroup,
+    buildGroupInviteUrl,
+    applyRemoteGroupMeta,
+    updateCacheSettings,
+    removeMemberFromGroup,
   }
+}
+
+export async function deriveDefaultChannels(groupId: string, createdAt: number): Promise<GroupChannel[]> {
+  const enc = new TextEncoder()
+  const [textHash, voiceHash] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(`${groupId}:default-text`)),
+    crypto.subtle.digest('SHA-256', enc.encode(`${groupId}:default-voice`)),
+  ])
+
+  const textId = PacketCodec.toHex(new Uint8Array(textHash).slice(0, 16))
+  const voiceId = PacketCodec.toHex(new Uint8Array(voiceHash).slice(0, 16))
+
+  return [
+    {
+      id: textId,
+      name: 'Общий чат',
+      kind: 'text',
+      createdAt,
+    },
+    {
+      id: voiceId,
+      name: 'Голосовая',
+      kind: 'voice',
+      createdAt,
+    },
+  ]
 }

@@ -1,11 +1,21 @@
+import type { UserIdentity } from '@/core/crypto'
+import type { GroupTransportConfig } from '@/types/network'
+
 export interface AudioSettings {
   inputDeviceId: string
   outputDeviceId: string
   micVolume: number // 0..200 (%)
   noiseSuppression: boolean
+  useCompressor: boolean // Компрессор динамического диапазона
   soundpadVolume: number // 0..100 (%)
 }
 
+export interface CacheSettings {
+  cacheChatImages: boolean
+  maxCachedImages: number // Лимит файлов до ротации (например, 100)
+}
+
+/** Глобальная адресная книга пиров (не привязана к конкретной группе) */
 export interface PeerRecord {
   id: string
   nickname: string
@@ -14,6 +24,30 @@ export interface PeerRecord {
   customVolume: number
 }
 
+/** Канал/комната внутри конкретной группы */
+export interface GroupChannel {
+  id: string
+  name: string
+  kind: 'voice' | 'text'
+  coverKey?: string
+  createdAt: number
+}
+
+export type GroupScaleMode = 'small' | 'community'
+
+export interface GroupRecord {
+  id: string
+  name: string
+  coverKey?: string
+  secretKeyBase64: string
+  scaleMode: GroupScaleMode
+  transport: GroupTransportConfig
+  channels: GroupChannel[]
+  memberIds: string[]
+  lastJoined: number
+  updatedAt: number
+}
+/** Старая RoomRecord (можно оставить как deprecated для мягкой миграции) */
 export interface RoomRecord {
   id: string
   name: string
@@ -26,11 +60,15 @@ export interface UserProfile {
   nickname: string
   avatarId: string
   audio: AudioSettings
+  cache: CacheSettings
 }
 
 export interface UserContextState {
+  identity: UserIdentity | null
   profile: UserProfile | null
-  peers: PeerRecord[]
-  rooms: RoomRecord[]
+  peers: PeerRecord[] // Глобальные контакты
+  groups: GroupRecord[] // Группы пользователя
+  activeGroupId: string | null // Текущая открытая группа
+  activeTextChannelId: string | null // Текущий открытый текстовый чат
   isInitialized: boolean
 }

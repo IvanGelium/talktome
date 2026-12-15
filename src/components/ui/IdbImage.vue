@@ -1,6 +1,6 @@
 <script setup lang="ts" vapor>
 import { onUnmounted, ref, watch } from 'vue'
-import { dbService } from '@/services/indexDb'
+import { assetVersions, dbService } from '@/services/indexDb'
 import { getDefaultAvatarUrl, isDefaultAvatar } from '@/utils/defaultUser'
 
 const props = defineProps<{
@@ -21,8 +21,13 @@ function cleanup() {
 }
 
 watch(
-  () => props.fileKey,
-  async (newKey) => {
+  [
+    () => props.fileKey,
+    () => (props.fileKey
+      ? assetVersions[props.fileKey] ?? 0
+      : 0),
+  ],
+  async ([newKey]) => {
     cleanup()
     if (!newKey)
       return
@@ -33,10 +38,17 @@ watch(
       return
     }
 
-    const blob
-      = props.storeType === 'assets'
-        ? await dbService.getAssetBlob(newKey)
-        : await dbService.getMediaBlob(newKey)
+    // Если storeType не указан (как в Header.vue), по умолчанию ищем в 'assets'
+    const primaryStore = props.storeType ?? 'assets'
+    let blob = primaryStore === 'assets'
+      ? await dbService.getAssetBlob(newKey)
+      : await dbService.getMediaBlob(newKey)
+
+    if (!blob) {
+      blob = primaryStore === 'assets'
+        ? await dbService.getMediaBlob(newKey)
+        : await dbService.getAssetBlob(newKey)
+    }
 
     if (blob) {
       src.value = URL.createObjectURL(blob)
@@ -56,6 +68,12 @@ onUnmounted(cleanup)
 </template>
 
 <style scoped>
+.idb-image-wrapper {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .idb-image {
   display: block;
   width: 100%;

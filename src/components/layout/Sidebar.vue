@@ -1,82 +1,279 @@
 <script setup lang="ts" vapor>
-import type { PeerRecord } from '@/types/user'
+import type { GroupChannel, GroupRecord, PeerRecord } from '@/types/user'
+import { reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { useGroupSession } from '@/services/groupSession'
 import { useCallStore } from '@/store/useCallStore'
+import { useChatStore } from '@/store/useChatStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
 const userStore = useUserStore()
 const callStore = useCallStore()
-const { openCall, openCreateRoom } = useNavigationStore()
+const chatStore = useChatStore()
+const groupSession = useGroupSession()
+const { screen, openCall, openChat, openDm, openGroupSettings } = useNavigationStore()
 
-async function handleSelectRoom(room: { id: string, name: string }) {
-  await callStore.joinRoomCall({ roomId: room.id, roomName: room.name })
+// Состояние открытых аккордеонов групп
+const expandedGroups = reactive<Record<string, boolean>>({})
+const copiedGroupId = ref<string | null>(null)
+
+// Автоматически раскрываем активную группу
+watch(
+  () => userStore.state.activeGroupId,
+  (id) => {
+    if (id) {
+      expandedGroups[id] = true
+    }
+  },
+  { immediate: true },
+)
+
+async function toggleGroupAccordion(group: GroupRecord) {
+  const isCurrentlyOpen = Boolean(expandedGroups[group.id])
+  expandedGroups[group.id] = !isCurrentlyOpen
+
+  // Если раскрыли группу и она еще не подключена — подключаем её P2P-лобби
+  if (!isCurrentlyOpen && groupSession.state.activeGroupId !== group.id) {
+    userStore.selectGroup(group.id)
+    await groupSession.joinGroupSession(group)
+  }
+}
+
+async function handleCopyInvite(group: GroupRecord) {
+  const inviteUrl = userStore.buildGroupInviteUrl(group)
+  await navigator.clipboard.writeText(inviteUrl)
+  copiedGroupId.value = group.id
+  window.setTimeout(() => {
+    if (copiedGroupId.value === group.id) {
+      copiedGroupId.value = null
+    }
+  }, 1500)
+}
+
+async function handleSelectTextChannel(group: GroupRecord, channel: GroupChannel) {
+  await chatStore.openGroupTextChannel(group.id, channel.id)
+  openChat()
+}
+
+async function handleSelectVoiceChannel(group: GroupRecord, channel: GroupChannel) {
+  await callStore.joinRoomCall({
+    groupId: group.id,
+    roomId: channel.id,
+    roomName: channel.name,
+  })
   openCall()
 }
 
-async function handleDeleteRoom(roomId: string) {
-  if (callStore.state.roomId === roomId) {
-    callStore.leaveCall()
-  }
-  await userStore.removeRoom(roomId)
+async function handleOpenDirect(peerId: string) {
+  if (peerId === userStore.profile.value?.id)
+    return
+  await chatStore.openDirectChat(peerId)
+  openDm()
 }
-async function handleDeletePeer(friend: PeerRecord) {
-  userStore.removePeer(friend.id)
+
+function handleDeletePeer(friend: PeerRecord) {
+  void userStore.removePeer(friend.id)
+}
+
+function getVoiceOccupants(groupId: string, channelId: string) {
+  if (groupSession.state.activeGroupId !== groupId)
+    return []
+  const list = []
+  for (const member of groupSession.state.onlineMembers.values()) {
+    if (member.activeVoiceChannelId === channelId) {
+      list.push(member)
+    }
+  }
+  return list
+}
+
+function getGroupMembersDisplay(group: GroupRecord) {
+  const isCurrentGroup = groupSession.state.activeGroupId === group.id
+  return group.memberIds.map((memberId) => {
+    const onlineInfo = isCurrentGroup
+      ? groupSession.state.onlineMembers.get(memberId)
+      : undefined
+    const savedInfo = userStore.peers.value.find(p => p.id === memberId)
+    const isMe = memberId === userStore.profile.value?.id
+
+    return {
+      id: memberId,
+      nickname: isMe
+        ? `${userStore.profile.value?.nickname} (Вы)`
+        : (onlineInfo?.nickname || savedInfo?.nickname || `User_${memberId.slice(0, 6)}`),
+      avatarId: isMe
+        ? (userStore.profile.value?.avatarId || 'dog')
+        : (onlineInfo?.avatarId || savedInfo?.avatarId || 'dog'),
+      isOnline: Boolean(onlineInfo) || isMe,
+      isMe,
+    }
+  })
 }
 </script>
 
 <template>
   <aside class="main-sidebar">
-    <UiButton variant="primary" block @click="openCreateRoom">
+    <UiButton variant="primary" block @click="openGroupSettings(null)">
       <AppIcon name="plus" size="16" />
-      Новая встреча
+      Новая группа
     </UiButton>
 
-    <div v-if="userStore.rooms.value.length" class="sidebar-section">
-      <span class="sidebar-section__title">Комнаты</span>
-      <div
-        v-for="room in userStore.rooms.value"
-        :key="room.id"
-        class="sidebar-item"
-        :class="{ active: callStore.state.roomId === room.id }"
-        @click="handleSelectRoom(room)"
-      >
-        <div class="sidebar-item__avatar">
-          <IdbImage v-if="room.coverKey" :file-key="room.coverKey" store-type="assets" />
-          <AppIcon v-else name="hash" size="16" />
-        </div>
-        <span class="sidebar-item__name">{{ room.name }}</span>
+    <!-- Секция Групп (Аккордеоны) -->
+    <div v-if="userStore.groups.value.length" class="sidebar-section">
+      <span class="sidebar-section__title">Группы</span>
 
-        <div class="icon-button" @click.stop="handleDeleteRoom(room.id)">
-          <AppIcon name="x" :size="16" />
+      <div v-for="group in userStore.groups.value" :key="group.id" class="group-accordion">
+        <div
+          class="group-header"
+          :class="{ active: userStore.state.activeGroupId === group.id }"
+          @click="toggleGroupAccordion(group)"
+        >
+          <div class="group-header__left">
+            <AppIcon
+              :name="expandedGroups[group.id] ? 'chevron-down' : 'chevron-right'"
+              :size="14"
+            />
+            <div class="group-header__cover">
+              <IdbImage v-if="group.coverKey" :file-key="group.coverKey" store-type="assets" />
+            </div>
+
+            <span class="group-header__name">{{ group.name }}</span>
+          </div>
+
+          <div class="group-header__actions">
+            <div
+              class="icon-button"
+              @click.stop="handleCopyInvite(group)"
+            >
+              <AppIcon :name="copiedGroupId === group.id ? 'check' : 'link'" :size="14" />
+            </div>
+            <div
+              class="icon-button"
+              @click.stop="openGroupSettings(group.id)"
+            >
+              <AppIcon name="settings" :size="14" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Внутренности раскрытой группы -->
+        <div v-if="expandedGroups[group.id]" class="group-body">
+          <!-- Подраздел: Чаты -->
+          <div class="group-sub">
+            <span class="group-sub__label">Чаты</span>
+            <div
+              v-for="ch in group.channels.filter(c => c.kind === 'text')"
+              :key="ch.id"
+              class="sidebar-item"
+              :class="{
+                active: screen === 'chat' && chatStore.state.activeChannelId === ch.id,
+              }"
+              @click="handleSelectTextChannel(group, ch)"
+            >
+              <AppIcon name="hash" :size="15" />
+              <span class="sidebar-item__name">{{ ch.name }}</span>
+            </div>
+          </div>
+
+          <!-- Подраздел: Звонки -->
+          <div class="group-sub">
+            <span class="group-sub__label">Звонки</span>
+            <div
+              v-for="ch in group.channels.filter(c => c.kind === 'voice')"
+              :key="ch.id"
+              class="voice-channel-wrap"
+            >
+              <div
+                class="sidebar-item"
+                :class="{
+                  active: screen === 'call' && callStore.state.roomId === ch.id,
+                }"
+                @click="handleSelectVoiceChannel(group, ch)"
+              >
+                <AppIcon name="volume-2" :size="15" />
+                <span class="sidebar-item__name">{{ ch.name }}</span>
+              </div>
+
+              <!-- Мини-список тех, кто сейчас в голосовой комнате -->
+              <div
+                v-if="getVoiceOccupants(group.id, ch.id).length"
+                class="voice-occupants"
+              >
+                <div
+                  v-for="occ in getVoiceOccupants(group.id, ch.id)"
+                  :key="occ.peerId"
+                  class="voice-occupant"
+                >
+                  <div class="voice-occupant__avatar">
+                    <IdbImage :file-key="occ.avatarId" store-type="assets" />
+                  </div>
+                  <span class="voice-occupant__name">{{ occ.nickname }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Подраздел: Участники группы -->
+          <div class="group-sub">
+            <span class="group-sub__label">Участники</span>
+            <div
+              v-for="member in getGroupMembersDisplay(group)"
+              :key="member.id"
+              class="sidebar-item"
+              :class="{ 'sidebar-item--static': member.isMe }"
+              @click="!member.isMe && handleOpenDirect(member.id)"
+            >
+              <div class="sidebar-item__avatar">
+                <IdbImage :file-key="member.avatarId" store-type="assets" />
+                <span
+                  class="status-dot"
+                  :class="member.isOnline ? 'status-dot--online' : 'status-dot--offline'"
+                />
+              </div>
+              <span class="sidebar-item__name">{{ member.nickname }}</span>
+              <div
+                v-if="!member.isMe && groupSession.state.activeGroupId === group.id"
+                class="icon-button"
+                @click.stop="groupSession.removeGroupMember(member.id)"
+              >
+                <AppIcon name="x" :size="14" />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
+    <!-- Библиотека сохраненных пиров -->
     <div v-if="userStore.peers.value.length" class="sidebar-section">
-      <span class="sidebar-section__title">Друзья</span>
+      <span class="sidebar-section__title">Библиотека пиров</span>
       <div
         v-for="friend in userStore.peers.value"
         :key="friend.id"
-        class="sidebar-item sidebar-item--static"
+        class="sidebar-item"
+        :class="{
+          active: screen === 'dm' && chatStore.state.activeFriendId === friend.id,
+        }"
+        @click="handleOpenDirect(friend.id)"
       >
         <div class="sidebar-item__avatar">
           <IdbImage :file-key="friend.avatarId" store-type="assets" />
         </div>
         <span class="sidebar-item__name">{{ friend.nickname }}</span>
         <div class="icon-button" @click.stop="handleDeletePeer(friend)">
-          <AppIcon name="x" :size="16" />
+          <AppIcon name="x" :size="14" />
         </div>
       </div>
     </div>
   </aside>
 </template>
 
-<style scoped>
+<style>
 .main-sidebar {
-  width: 240px;
+  width: 260px;
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
@@ -85,13 +282,11 @@ async function handleDeletePeer(friend: PeerRecord) {
   border-right: 1px solid var(--border-color);
   overflow-y: auto;
 }
-
 .sidebar-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
 }
-
 .sidebar-section__title {
   font-size: var(--text-xs);
   font-weight: 600;
@@ -100,54 +295,161 @@ async function handleDeletePeer(friend: PeerRecord) {
   padding: 0 var(--space-xs);
   margin-bottom: 2px;
 }
+.group-accordion {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background-color: var(--bg-page);
+}
+.group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background-color: var(--bg-surface);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--transition-fast);
+}
+.group-header:hover {
+  background-color: var(--bg-surface-hover);
+}
+.group-header.active {
+  color: var(--primary);
+  font-weight: 600;
+}
+.group-header__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
 
+.group-header__cover {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-page);
+}
+
+.group-header__name {
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.group-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.group-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: 8px;
+  border-top: 1px solid var(--border-color);
+}
+.group-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.group-sub__label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 0 6px;
+}
 .sidebar-item {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
-  padding: 6px 8px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
-  font-family: var(--font-sans);
   font-size: var(--text-sm);
-  text-align: left;
   cursor: pointer;
   transition: background-color var(--transition-fast);
 }
-
 .sidebar-item:hover:not(.sidebar-item--static) {
   background-color: var(--bg-surface-hover);
 }
-
 .sidebar-item.active {
   background-color: var(--primary-subtle);
   color: var(--primary);
   font-weight: 500;
 }
-
 .sidebar-item--static {
   cursor: default;
 }
-
 .sidebar-item__avatar {
-  width: 28px;
-  height: 28px;
+  position: relative;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-full);
-  overflow: hidden;
-  background-color: var(--bg-page);
+  overflow: visible;
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--text-secondary);
 }
-
+.sidebar-item__avatar :deep(img) {
+  border-radius: var(--radius-full);
+}
+.status-dot {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--bg-surface);
+}
+.status-dot--online {
+  background-color: var(--status-success);
+}
+.status-dot--offline {
+  background-color: var(--text-muted);
+}
 .sidebar-item__name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.voice-occupants {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 24px;
+  margin-top: 2px;
+}
+.voice-occupant {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.voice-occupant__avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
 }
 </style>

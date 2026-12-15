@@ -9,13 +9,14 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { useImageInput } from '@/composables/useImageInput'
 import { playRecordedSample, recordMicSample } from '@/services/audio'
+import { useGroupSession } from '@/services/groupSession'
 import { dbService } from '@/services/indexDb'
 import { useCallStore } from '@/store/useCallStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
-import { AVATARS } from '@/utils/defaultUser'
+import { AVATARS, isDefaultAvatar } from '@/utils/defaultUser'
 
-const { profile, updateProfile, updateAudioSettings } = useUserStore()
+const { profile, updateProfile, updateAudioSettings, updateCacheSettings } = useUserStore()
 const { syncAudioSettings, syncProfileState } = useCallStore()
 const { openCall } = useNavigationStore()
 const { imageBlob, previewUrl, clear: clearUploadedImage } = useImageInput('avatar')
@@ -26,7 +27,33 @@ const inputDevice = ref(profile.value?.audio.inputDeviceId ?? 'default')
 const outputDevice = ref(profile.value?.audio.outputDeviceId ?? 'default')
 const micVolume = ref(profile.value?.audio.micVolume ?? 100)
 const noiseSuppression = ref(profile.value?.audio.noiseSuppression ?? true)
+const useCompressor = ref(profile.value?.audio.useCompressor ?? true)
+const cacheChatImages = ref(profile.value?.cache?.cacheChatImages ?? true)
+const maxCachedImages = ref(profile.value?.cache?.maxCachedImages ?? 100)
+const groupSession = useGroupSession()
+
 const isSaving = ref(false)
+const restoreInputRef = ref<HTMLInputElement | null>(null)
+
+const avatarInputRef = ref<HTMLInputElement | null>(null)
+
+function triggerAvatarUpload() {
+  avatarInputRef.value?.click()
+}
+
+function handleAvatarFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file)
+    return
+
+  if (previewUrl.value) {
+    URL.revokeObjectURL(previewUrl.value)
+  }
+  previewUrl.value = URL.createObjectURL(file)
+  imageBlob.value = file
+  input.value = ''
+}
 
 const inputOptions = ref<SelectOption[]>([
   { value: 'default', label: 'По умолчанию' },
@@ -84,17 +111,60 @@ async function handleSave() {
       outputDeviceId: outputDevice.value,
       micVolume: micVolume.value,
       noiseSuppression: noiseSuppression.value,
+      useCompressor: useCompressor.value,
     })
 
-    // Применяем изменения к активному аудиопотоку и рассылаем новый ник/аватар в комнату
+    await updateCacheSettings({
+      cacheChatImages: cacheChatImages.value,
+      maxCachedImages: Math.max(10, Math.min(1000, Number(maxCachedImages.value) || 100)),
+    })
     await syncAudioSettings()
     syncProfileState()
+    if (profile.value && groupSession.state.activeGroupId) {
+      await groupSession.broadcastPresence(profile.value)
+    }
 
     openCall()
   }
   finally {
     isSaving.value = false
   }
+}
+
+async function handleDownloadBackup() {
+  await dbService.downloadBackupFile()
+}
+
+function triggerRestoreFile() {
+  restoreInputRef.value?.click()
+}
+
+async function handleRestoreFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file)
+    return
+
+  try {
+    const text = await file.text()
+    await dbService.importBackup(JSON.parse(text))
+    window.location.reload()
+  }
+  catch (err) {
+    console.warn(`Ошибка восстановления резервной копии: ${String(err)}`)
+  }
+}
+
+async function handleWipeDatabase() {
+  // eslint-disable-next-line no-alert
+  const confirmed = window.confirm('Удалить все локальные данные, группы, историю и криптопаспорт?')
+  if (!confirmed)
+    return
+
+  await dbService.wipeDatabase()
+  localStorage.removeItem('talktome:files:stopped')
+  localStorage.removeItem('talktome:files:completed')
+  window.location.reload()
 }
 
 const isRecordingTest = ref(false)
@@ -181,18 +251,30 @@ async function handlePlayTest() {
             <IdbImage :file-key="name" />
           </button>
 
-          <!-- Кнопка загрузки или превью загруженной своей аватарки -->
-          <!-- <button
+          <!-- Кнопка загрузки своей аватарки или превью текущей кастомной -->
+          <button
             type="button"
-            class="avatar-upload"
-            :class="{ active: Boolean(previewUrl) }"
+            class="avatar-item avatar-upload"
+            :class="{ active: Boolean(previewUrl) || (!isDefaultAvatar(selectedAvatar) && Boolean(selectedAvatar)) }"
             title="Загрузить свою картинку"
-            @click="openFilePicker()"
+            @click="triggerAvatarUpload"
           >
             <img v-if="previewUrl" :src="previewUrl" alt="custom" class="avatar-upload__img">
+            <IdbImage
+              v-else-if="selectedAvatar && !isDefaultAvatar(selectedAvatar)"
+              :file-key="selectedAvatar"
+              store-type="assets"
+            />
             <AppIcon v-else name="upload" size="18" />
           </button>
-        </div> -->
+
+          <input
+            ref="avatarInputRef"
+            type="file"
+            accept="image/*"
+            hidden
+            @change="handleAvatarFileChange"
+          >
         </div>
       </div>
     </section>
@@ -211,6 +293,12 @@ async function handlePlayTest() {
         v-model="noiseSuppression"
         label="Шумоподавление (RNNoise)"
         description="Фильтрует фоновый шум и стук клавиатуры в реальном времени"
+      />
+
+      <UiToggle
+        v-model="useCompressor"
+        label="Подключать компрессор для звонков"
+        description="Выравнивает громкость голоса: усиливает тихую речь и сглаживает крики"
       />
 
       <div class="mic-test">
@@ -241,6 +329,51 @@ async function handlePlayTest() {
             :style="{ width: `${isRecordingTest ? testMicLevel : 0}%` }"
           />
         </div>
+      </div>
+    </section>
+
+    <!-- Новая секция: Кэш медиа и резервное копирование БД -->
+    <section class="settings-section">
+      <h3 class="settings-section__title">
+        Кэш и хранилище
+      </h3>
+
+      <UiToggle
+        v-model="cacheChatImages"
+        label="Кэшировать изображения в чатах"
+        description="Сохраняет входящие и отправленные картинки в IndexedDB для просмотра после обновления страницы"
+      />
+
+      <UiSlider
+        v-if="cacheChatImages"
+        v-model="maxCachedImages"
+        label="Максимум изображений в кэше (ротация старых)"
+        :min="10"
+        :max="500"
+      />
+
+      <div class="backup-actions" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;">
+        <UiButton variant="secondary" size="sm" @click="handleDownloadBackup">
+          <AppIcon name="download" :size="14" />
+          Скачать паспорт (.json)
+        </UiButton>
+
+        <UiButton variant="secondary" size="sm" @click="triggerRestoreFile">
+          <AppIcon name="upload" :size="14" />
+          Восстановить из файла
+        </UiButton>
+        <input
+          ref="restoreInputRef"
+          type="file"
+          accept=".json"
+          hidden
+          @change="handleRestoreFile"
+        >
+
+        <UiButton variant="danger" size="sm" @click="handleWipeDatabase">
+          <AppIcon name="trash" :size="14" />
+          Сбросить все данные
+        </UiButton>
       </div>
     </section>
 

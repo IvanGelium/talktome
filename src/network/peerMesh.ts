@@ -1,0 +1,404 @@
+// src/network/peerMesh.ts
+import type { Bytes } from '@/core/crypto'
+import type { RoomNetwork, SignalingTransport, SignalMessage } from '@/types/network'
+
+interface PeerContext {
+  pc: RTCPeerConnection
+  reliable?: RTCDataChannel
+  unreliable?: RTCDataChannel
+  makingOffer: boolean
+  ignoreOffer: boolean
+  polite: boolean
+  connected: boolean
+}
+
+export class PeerMesh implements RoomNetwork {
+  private readonly CHUNK_LIMIT = 16384
+  private incomingChunks = new Map<string, { total: number, received: number, parts: Uint8Array[] }>()
+
+  private peers = new Map<string, PeerContext>()
+  private activeStreams = new Set<MediaStream>()
+  private readonly iceServers: RTCIceServer[]
+
+  onPeerJoin?: (peerId: string) => void
+  onPeerLeave?: (peerId: string) => void
+  onPacket?: (peerId: string, data: Bytes) => void
+  onRemoteStream?: (peerId: string, stream: MediaStream) => void
+
+  constructor(
+    private readonly signaling: SignalingTransport,
+    private readonly topicHash: string,
+    private readonly myPeerId: string,
+    options?: {
+      iceServers?: RTCIceServer[]
+      sdpTransformer?: (sdp: string) => string
+    },
+  ) {
+    this.iceServers = options?.iceServers ?? [
+      { urls: 'stun:natone.ru:3478' },
+    ]
+    this.sdpTransformer = options?.sdpTransformer
+  }
+
+  private readonly sdpTransformer?: (sdp: string) => string
+
+  async connect(): Promise<void> {
+    this.signaling.onMessage((msg) => {
+      void this.handleSignal(msg)
+    })
+    await this.signaling.connect(this.topicHash, this.myPeerId)
+  }
+
+  disconnect(): void {
+    this.signaling.disconnect()
+    for (const [peerId] of this.peers) {
+      this.removePeer(peerId)
+    }
+    this.activeStreams.clear()
+  }
+
+  setLocalStream(stream: MediaStream | null): void {
+    for (const old of this.activeStreams) {
+      this.removeStream(old)
+    }
+    if (stream) {
+      this.addStream(stream)
+    }
+  }
+
+  addStream(stream: MediaStream): void {
+    if (this.activeStreams.has(stream))
+      return
+    this.activeStreams.add(stream)
+
+    for (const ctx of this.peers.values()) {
+      for (const track of stream.getTracks()) {
+        const transceiver = ctx.pc
+          .getTransceivers()
+          .find(t => t.sender.track === null && t.receiver.track?.kind === track.kind)
+
+        if (transceiver) {
+          void transceiver.sender.replaceTrack(track)
+        }
+        else {
+          ctx.pc.addTrack(track, stream)
+        }
+      }
+    }
+  }
+
+  removeStream(stream: MediaStream): void {
+    if (!this.activeStreams.has(stream))
+      return
+    this.activeStreams.delete(stream)
+
+    const trackIds = new Set(stream.getTracks().map(t => t.id))
+    for (const ctx of this.peers.values()) {
+      for (const sender of ctx.pc.getSenders()) {
+        if (sender.track && trackIds.has(sender.track.id)) {
+          void sender.replaceTrack(null)
+        }
+      }
+    }
+  }
+
+  private writeToPeer(ctx: PeerContext, data: Bytes, reliable: boolean): void {
+    const channel = reliable ? ctx.reliable : ctx.unreliable
+    if (!channel || channel.readyState !== 'open')
+      return
+
+    if (data.length <= this.CHUNK_LIMIT) {
+      const frame = new Uint8Array(1 + data.length)
+      frame[0] = 0
+      frame.set(data, 1)
+      channel.send(frame)
+      return
+    }
+
+    const msgId = crypto.getRandomValues(new Uint8Array(8))
+    const totalChunks = Math.ceil(data.length / this.CHUNK_LIMIT)
+
+    for (let i = 0; i < totalChunks; i++) {
+      const slice = data.subarray(i * this.CHUNK_LIMIT, (i + 1) * this.CHUNK_LIMIT)
+      const frame = new Uint8Array(13 + slice.length)
+      const view = new DataView(frame.buffer)
+      frame[0] = 1
+      frame.set(msgId, 1)
+      view.setUint16(9, i, false)
+      view.setUint16(11, totalChunks, false)
+      frame.set(slice, 13)
+      channel.send(frame)
+    }
+  }
+
+  sendPacket(data: Bytes, options?: { toPeerId?: string, reliable?: boolean }): void {
+    const isReliable = options?.reliable ?? true
+
+    if (options?.toPeerId) {
+      const ctx = this.peers.get(options.toPeerId)
+      if (ctx)
+        this.writeToPeer(ctx, data, isReliable)
+      return
+    }
+
+    for (const ctx of this.peers.values()) {
+      this.writeToPeer(ctx, data, isReliable)
+    }
+  }
+
+  private transformSdp(desc: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+    if (!this.sdpTransformer || !desc.sdp)
+      return desc
+    return {
+      type: desc.type,
+      sdp: this.sdpTransformer(desc.sdp),
+    }
+  }
+
+  private async handleSignal(msg: SignalMessage): Promise<void> {
+    const remoteId = msg.from
+
+    if (msg.kind === 'hello') {
+      if (!this.peers.has(remoteId)) {
+        this.signaling.send({ kind: 'hello', from: this.myPeerId, to: remoteId })
+      }
+      const ctx = this.getOrCreatePeer(remoteId)
+      if (!ctx.polite) {
+        await this.createAndSendOffer(remoteId, ctx)
+      }
+      return
+    }
+
+    const ctx = this.getOrCreatePeer(remoteId)
+
+    try {
+      if (msg.kind === 'offer' && msg.sdp) {
+        const offerCollision = ctx.makingOffer || ctx.pc.signalingState !== 'stable'
+        ctx.ignoreOffer = !ctx.polite && offerCollision
+        if (ctx.ignoreOffer)
+          return
+
+        await ctx.pc.setRemoteDescription(this.transformSdp(msg.sdp))
+        const answer = await ctx.pc.createAnswer()
+        const transformedAnswer = this.transformSdp(answer)
+        await ctx.pc.setLocalDescription(transformedAnswer)
+
+        if (ctx.pc.localDescription) {
+          this.signaling.send({
+            kind: 'answer',
+            from: this.myPeerId,
+            to: remoteId,
+            sdp: ctx.pc.localDescription,
+          })
+        }
+      }
+      else if (msg.kind === 'answer' && msg.sdp) {
+        await ctx.pc.setRemoteDescription(this.transformSdp(msg.sdp))
+      }
+      else if (msg.kind === 'ice' && msg.candidate) {
+        try {
+          await ctx.pc.addIceCandidate(msg.candidate)
+        }
+        catch (err) {
+          if (!ctx.ignoreOffer)
+            throw err
+        }
+      }
+    }
+    catch (err) {
+      console.error(`[PeerMesh] Ошибка сигналинга с ${remoteId}:`, err)
+    }
+  }
+
+  private getOrCreatePeer(remoteId: string): PeerContext {
+    const existing = this.peers.get(remoteId)
+    if (existing)
+      return existing
+
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers })
+    const polite = this.myPeerId < remoteId
+
+    const ctx: PeerContext = {
+      pc,
+      makingOffer: false,
+      ignoreOffer: false,
+      polite,
+      connected: false,
+    }
+
+    this.peers.set(remoteId, ctx)
+
+    if (!polite) {
+      const reliable = pc.createDataChannel('reliable', { ordered: true })
+      const unreliable = pc.createDataChannel('unreliable', { ordered: false, maxRetransmits: 0 })
+      this.setupDataChannel(remoteId, ctx, reliable, true)
+      this.setupDataChannel(remoteId, ctx, unreliable, false)
+    }
+    else {
+      pc.ondatachannel = (event) => {
+        const isReliable = event.channel.label === 'reliable'
+        this.setupDataChannel(remoteId, ctx, event.channel, isReliable)
+      }
+    }
+
+    // Прикрепляем все текущие локальные потоки (микрофон + экран, если активен)
+    for (const stream of this.activeStreams) {
+      for (const track of stream.getTracks()) {
+        pc.addTrack(track, stream)
+      }
+    }
+
+    pc.onicecandidate = ({ candidate }) => {
+      if (candidate) {
+        this.signaling.send({
+          kind: 'ice',
+          from: this.myPeerId,
+          to: remoteId,
+          candidate: candidate.toJSON(),
+        })
+      }
+    }
+
+    pc.onnegotiationneeded = () => {
+      if (!ctx.polite) {
+        void this.createAndSendOffer(remoteId, ctx)
+      }
+    }
+
+    pc.ontrack = (event) => {
+      const stream = event.streams[0]
+      if (stream) {
+        this.onRemoteStream?.(remoteId, stream)
+      }
+    }
+
+    pc.onconnectionstatechange = () => {
+      const state = pc.connectionState
+      if (state === 'failed' || state === 'closed' || state === 'disconnected') {
+        this.removePeer(remoteId)
+      }
+    }
+
+    return ctx
+  }
+
+  private async createAndSendOffer(remoteId: string, ctx: PeerContext): Promise<void> {
+    try {
+      ctx.makingOffer = true
+      const offer = await ctx.pc.createOffer()
+      const transformed = this.transformSdp(offer)
+      await ctx.pc.setLocalDescription(transformed)
+
+      if (ctx.pc.localDescription) {
+        this.signaling.send({
+          kind: 'offer',
+          from: this.myPeerId,
+          to: remoteId,
+          sdp: ctx.pc.localDescription,
+        })
+      }
+    }
+    finally {
+      ctx.makingOffer = false
+    }
+  }
+
+  private setupDataChannel(
+    remoteId: string,
+    ctx: PeerContext,
+    channel: RTCDataChannel,
+    isReliable: boolean,
+  ): void {
+    channel.binaryType = 'arraybuffer'
+
+    if (isReliable) {
+      ctx.reliable = channel
+    }
+    else {
+      ctx.unreliable = channel
+    }
+
+    channel.onopen = () => {
+      if (isReliable && !ctx.connected) {
+        ctx.connected = true
+        this.onPeerJoin?.(remoteId)
+      }
+    }
+
+    channel.onmessage = (event) => {
+      if (!(event.data instanceof ArrayBuffer))
+        return
+      const frame = new Uint8Array(event.data)
+      if (frame.length < 2)
+        return
+
+      const packetKind = frame[0]
+
+      if (packetKind === 0) {
+        this.onPacket?.(remoteId, frame.slice(1))
+        return
+      }
+
+      if (packetKind === 1 && frame.length > 13) {
+        const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength)
+        let idHex = ''
+        for (let i = 1; i < 9; i++) {
+          idHex += (frame[i] ?? 0).toString(16).padStart(2, '0')
+        }
+        const index = view.getUint16(9, false)
+        const total = view.getUint16(11, false)
+        const chunkData = frame.slice(13)
+
+        let entry = this.incomingChunks.get(idHex)
+        if (!entry) {
+          entry = { total, received: 0, parts: [] }
+          this.incomingChunks.set(idHex, entry)
+        }
+
+        if (!entry.parts[index]) {
+          entry.parts[index] = chunkData
+          entry.received++
+        }
+
+        if (entry.received === entry.total) {
+          this.incomingChunks.delete(idHex)
+          let totalLen = 0
+          for (const p of entry.parts) {
+            if (p)
+              totalLen += p.length
+          }
+          const full = new Uint8Array(totalLen)
+          let offset = 0
+          for (const p of entry.parts) {
+            if (p) {
+              full.set(p, offset)
+              offset += p.length
+            }
+          }
+          this.onPacket?.(remoteId, full)
+        }
+      }
+    }
+
+    channel.onclose = () => {
+      if (isReliable) {
+        this.removePeer(remoteId)
+      }
+    }
+  }
+
+  private removePeer(remoteId: string): void {
+    const ctx = this.peers.get(remoteId)
+    if (!ctx)
+      return
+
+    this.peers.delete(remoteId)
+    ctx.reliable?.close()
+    ctx.unreliable?.close()
+    ctx.pc.close()
+
+    if (ctx.connected) {
+      this.onPeerLeave?.(remoteId)
+    }
+  }
+}

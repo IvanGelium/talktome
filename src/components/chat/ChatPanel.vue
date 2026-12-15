@@ -1,19 +1,58 @@
 <script setup vapor lang="ts">
 import type { ChatMessage, ChatReplyRef } from '@/types/chat'
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import ImageLightbox from '@/components/chat/ImageLightbox.vue'
 import RichInput from '@/components/chat/RichInput.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import { getProcessedStream, initMicStream } from '@/services/audio'
+import { useDirectSession } from '@/services/directSession'
+import { formatFileSize, useFileShare } from '@/services/fileShare'
+import { useGroupSession } from '@/services/groupSession'
 import { useCallStore } from '@/store/useCallStore'
+import { useChatStore } from '@/store/useChatStore'
+import { useUserStore } from '@/store/useUserStore'
+
+const props = withDefaults(defineProps<{
+  mode?: 'main' | 'sidebar'
+}>(), {
+  mode: 'sidebar',
+})
+
+const userStore = useUserStore()
+const { state: callState, postChatMessage } = useCallStore()
+const chatStore = useChatStore()
+const directSession = useDirectSession()
 
 const previewImageUrl = ref<string | null>(null)
-const { state: callState, postChatMessage } = useCallStore()
-
 const listRef = ref<HTMLDivElement | null>(null)
 const replyingTo = ref<ChatReplyRef | null>(null)
+const remoteScreenVideo = ref<HTMLVideoElement | null>(null)
 
-// Безопасная очистка входящего HTML через нативный DOMParser + автоссылки
+const isMainMode = computed(() => props.mode === 'main')
+const isDmMode = computed(() => isMainMode.value && chatStore.state.mode === 'dm')
+
+const activeMessages = computed<readonly ChatMessage[]>(() =>
+  isMainMode.value ? chatStore.messages.value : callState.messages,
+)
+
+const headerTitle = computed<string>(() =>
+  isMainMode.value
+    ? (chatStore.chatTitle.value || 'Чат')
+    : 'Чат комнаты',
+)
+
+// Привязка потока экрана собеседника в ЛС-звонке
+watch(
+  () => directSession.state.remoteScreenStream,
+  (stream) => {
+    if (remoteScreenVideo.value) {
+      remoteScreenVideo.value.srcObject = stream
+    }
+  },
+)
+
 function sanitizeAndLinkify(rawHtml: string): string {
   const parser = new DOMParser()
   const doc = parser.parseFromString(rawHtml, 'text/html')
@@ -25,7 +64,6 @@ function sanitizeAndLinkify(rawHtml: string): string {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
 
-      // Превращаем URL в кликабельные ссылки
       return escaped.replace(
         /(https?:\/\/[^\s<]+)/g,
         '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>',
@@ -60,13 +98,22 @@ function sanitizeAndLinkify(rawHtml: string): string {
   return result.replace(/^(<br>)+/, '')
 }
 
-function handleSend(payload: { html: string, plainText: string, imageBlob?: Blob }) {
-  postChatMessage({
-    html: sanitizeAndLinkify(payload.html),
-    plainText: payload.plainText,
-    replyTo: replyingTo.value ?? undefined,
-    imageBlob: payload.imageBlob,
-  })
+async function handleSend(payload: { html: string, plainText: string, imageBlob?: Blob }) {
+  const cleanHtml = sanitizeAndLinkify(payload.html)
+
+  if (isMainMode.value) {
+    chatStore.setReplyTo(replyingTo.value)
+    await chatStore.sendTextMessage(payload.plainText, cleanHtml, payload.imageBlob)
+  }
+  else {
+    await postChatMessage({
+      html: cleanHtml,
+      plainText: payload.plainText,
+      replyTo: replyingTo.value ?? undefined,
+      imageBlob: payload.imageBlob,
+    })
+  }
+
   replyingTo.value = null
 }
 
@@ -82,32 +129,136 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-// Автопрокрутка ленты вниз при появлении нового сообщения
+async function ensureLocalMic(): Promise<MediaStream | null> {
+  if (!getProcessedStream()) {
+    const cfg = userStore.profile.value?.audio
+    await initMicStream({
+      micId: cfg?.inputDeviceId,
+      micGain: (cfg?.micVolume ?? 100) / 100,
+      useRnnoise: cfg?.noiseSuppression ?? true,
+    })
+  }
+  return getProcessedStream()
+}
+
+async function handleStartDmCall() {
+  const stream = await ensureLocalMic()
+  if (stream) {
+    await directSession.startDirectCall(stream)
+  }
+}
+
+async function handleAcceptDmCall() {
+  const stream = await ensureLocalMic()
+  if (stream) {
+    await directSession.acceptDirectCall(stream)
+  }
+}
+
 watch(
-  () => callState.messages.length,
+  () => activeMessages.value.length,
   async () => {
     await nextTick()
     if (listRef.value) {
       listRef.value.scrollTop = listRef.value.scrollHeight
     }
   },
+  { immediate: true },
 )
+
+const fileShare = useFileShare()
+const groupSession = useGroupSession()
+async function handleShareFile(file: File) {
+  const offer = fileShare.registerSharedFile(file)
+  await chatStore.sendTextMessage(`Файл: ${offer.fileName}`, '', undefined, offer)
+}
+function isFileOwnerOnline(ownerId: string): boolean {
+  if (isDmMode.value) {
+    return directSession.state.isFriendOnline
+  }
+  return groupSession.state.onlineMembers.has(ownerId)
+}
+
+async function handleDownloadFile(msg: ChatMessage) {
+  if (!msg.fileOffer)
+    return
+  await fileShare.startDownload(msg.fileOffer, msg.senderPeerId, async (type, fields, toPeerId) => {
+    if (isDmMode.value) {
+      await directSession.sendDirectFilePacket(type, fields, toPeerId)
+    }
+    else {
+      await groupSession.sendGroupFilePacket(type, fields, toPeerId)
+    }
+  })
+}
 </script>
 
 <template>
-  <aside class="chat-panel">
+  <aside class="chat-panel" :class="{ 'chat-panel--main': isMainMode }">
     <header class="chat-panel__header">
-      <AppIcon name="messageSquare" size="16" />
-      <span>Чат комнаты</span>
+      <div class="chat-panel__header-left">
+        <AppIcon :name="isDmMode ? 'user' : 'messageSquare'" size="16" />
+        <span>{{ headerTitle }}</span>
+        <span
+          v-if="isDmMode"
+          class="dm-status-badge"
+          :class="{ online: directSession.state.isFriendOnline }"
+        >
+          {{ directSession.state.isFriendOnline ? 'В сети' : 'Оффлайн' }}
+        </span>
+      </div>
+
+      <!-- Кнопки звонка 1-на-1, если открыт личный диалог -->
+      <div v-if="isDmMode" class="chat-panel__dm-controls">
+        <UiButton
+          v-if="directSession.state.callStatus === 'idle'"
+          variant="primary"
+          size="sm"
+          :disabled="!directSession.state.isFriendOnline"
+          @click="handleStartDmCall"
+        >
+          <AppIcon name="phone" size="14" />
+          Позвонить
+        </UiButton>
+
+        <template v-else-if="directSession.state.callStatus === 'ringing'">
+          <UiButton variant="primary" size="sm" @click="handleAcceptDmCall">
+            Принять
+          </UiButton>
+          <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
+            Отклонить
+          </UiButton>
+        </template>
+
+        <template v-else>
+          <UiButton
+            v-if="directSession.state.callStatus === 'in-call'"
+            variant="secondary"
+            size="sm"
+            @click="directSession.toggleDirectScreenShare"
+          >
+            <AppIcon name="monitor" size="14" />
+            Экран
+          </UiButton>
+          <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
+            <AppIcon name="phone-off" size="14" />
+          </UiButton>
+        </template>
+      </div>
     </header>
 
+    <!-- Стрим экрана собеседника в ЛС -->
+    <div v-if="isDmMode && directSession.state.remoteScreenStream" class="dm-screen-box">
+      <video ref="remoteScreenVideo" autoplay playsinline class="dm-screen-video" />
+    </div>
+
     <div ref="listRef" class="chat-panel__messages">
-      <div v-if="!callState.messages.length" class="chat-panel__empty">
+      <div v-if="!activeMessages.length" class="chat-panel__empty">
         Сообщений пока нет. Напиши первым!
       </div>
 
       <div
-        v-for="msg in callState.messages"
+        v-for="msg in activeMessages"
         :key="msg.id"
         class="chat-msg"
       >
@@ -116,7 +267,6 @@ watch(
         </div>
 
         <div class="chat-msg__body">
-          <!-- Блок цитаты, если это ответ -->
           <div v-if="msg.replyTo" class="chat-msg__reply">
             <AppIcon name="cornerUpLeft" size="12" />
             <strong>{{ msg.replyTo.authorName }}:</strong>
@@ -135,7 +285,103 @@ watch(
             </div>
           </div>
 
-          <!-- Отформатированный текст сообщения -->
+          <div v-if="msg.fileOffer" class="file-card">
+            <div class="file-card__header">
+              <div class="file-card__info">
+                <div class="file-card__name">
+                  <AppIcon name="file" :size="20" />   {{ msg.fileOffer.fileName }}
+                </div>
+                <div class="file-card__size">
+                  {{ formatFileSize(msg.fileOffer.fileSize) }}
+                </div>
+              </div>
+            </div>
+
+            <div v-if="msg.senderPeerId === userStore.profile.value?.id" class="file-card__actions">
+              <template v-if="fileShare.state.sharedIds[msg.fileOffer.fileId]">
+                <span class="file-card__badge file-card__badge--active">Раздаётся с диска</span>
+                &nbsp;
+                <UiButton
+                  variant="danger"
+                  size="sm"
+                  @click="groupSession.stopSharingGroupFile(msg.fileOffer.fileId)"
+                >
+                  Остановить раздачу
+                </UiButton>
+              </template>
+              <span
+                v-else-if="
+                  msg.fileOffer.isStopped
+                    || fileShare.state.stoppedIds[msg.fileOffer.fileId]
+                    || fileShare.state.downloads[msg.fileOffer.fileId]?.status === 'stopped'
+                "
+                class="file-card__badge"
+              >
+                Раздача закрыта
+              </span>
+            </div>
+
+            <!-- Если файл раздаёт собеседник -->
+            <div v-else class="file-card__actions">
+              <template v-if="fileShare.state.downloads[msg.fileOffer.fileId]?.status === 'downloading'">
+                <div class="file-progress">
+                  <div
+                    class="file-progress__bar"
+                    :style="{
+                      width: `${Math.round((fileShare.state.downloads[msg.fileOffer.fileId]!.bytesReceived / msg.fileOffer.fileSize) * 100)}%`,
+                    }"
+                  />
+                </div>
+                <div class="file-card__meta-row">
+                  <span>
+                    {{ Math.round((fileShare.state.downloads[msg.fileOffer.fileId]!.bytesReceived / msg.fileOffer.fileSize) * 100) }}%
+                    ({{ formatFileSize(fileShare.state.downloads[msg.fileOffer.fileId]!.speedBytesPerSec) }}/с)
+                  </span>
+                  <button
+                    type="button"
+                    class="icon-button"
+                    @click="fileShare.cancelDownload(msg.fileOffer.fileId)"
+                  >
+                    <AppIcon name="x" :size="14" />
+                  </button>
+                </div>
+              </template>
+
+              <span
+                v-else-if="
+                  fileShare.state.completedIds[msg.fileOffer.fileId]
+                    || fileShare.state.downloads[msg.fileOffer.fileId]?.status === 'completed'
+                "
+                class="file-card__badge file-card__badge--done"
+              >
+                Скачано на диск
+              </span>
+
+              <span
+                v-else-if="
+                  msg.fileOffer.isStopped
+                    || fileShare.state.stoppedIds[msg.fileOffer.fileId]
+                    || fileShare.state.downloads[msg.fileOffer.fileId]?.status === 'stopped'
+                "
+                class="file-card__badge"
+              >
+                Раздача закрыта
+              </span>
+
+              <template v-else>
+                <UiButton
+                  variant="primary"
+                  size="sm"
+                  :disabled="!isFileOwnerOnline(msg.senderPeerId)"
+                  @click="handleDownloadFile(msg)"
+                >
+                  <AppIcon name="download" :size="14" />
+                  {{ isFileOwnerOnline(msg.senderPeerId) ? 'Скачать' : 'Раздающий оффлайн' }}
+                </UiButton>
+              </template>
+            </div>
+          </div>
+
           <div v-if="msg.html" class="chat-msg__content" v-html="sanitizeAndLinkify(msg.html)" />
           <img
             v-if="msg.imageUrl"
@@ -145,14 +391,20 @@ watch(
             loading="lazy"
             @click="previewImageUrl = msg.imageUrl"
           >
+          <div v-else-if="msg.hasImage" class="chat-msg__missing-image">
+            <AppIcon name="image-off" :size="15" />
+            <span>Изображение недоступно (не сохранено в локальном кэше)</span>
+          </div>
         </div>
       </div>
     </div>
 
     <RichInput
       :reply-to="replyingTo"
+      :allow-files="isMainMode"
       @send="handleSend"
       @cancel-reply="replyingTo = null"
+      @share-file="handleShareFile"
     />
     <ImageLightbox v-model="previewImageUrl" />
   </aside>
@@ -315,5 +567,138 @@ watch(
 
 .chat-msg__image:hover {
   opacity: 0.92;
+}
+
+.chat-panel--main {
+  width: 100%;
+  flex: 1;
+  border-left: none;
+  background-color: var(--bg-page);
+}
+
+.chat-panel__header {
+  justify-content: space-between;
+}
+
+.chat-panel__header-left,
+.chat-panel__dm-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.dm-status-badge {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.dm-status-badge.online {
+  color: var(--status-success);
+}
+
+.dm-screen-box {
+  background: #000;
+  max-height: 340px;
+  display: flex;
+  justify-content: center;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.dm-screen-video {
+  max-width: 100%;
+  max-height: 340px;
+}
+
+.chat-msg__missing-image {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-page);
+  border: 1px dashed var(--border-color);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  margin-top: 4px;
+}
+
+.file-card {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 240px;
+  max-width: 340px;
+}
+
+.file-card__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.file-card__info {
+  min-width: 0;
+  flex: 1;
+}
+
+.file-card__name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-card__size {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.file-card__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.file-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--border-color);
+  overflow: hidden;
+}
+
+.file-progress__bar {
+  height: 100%;
+  background-color: var(--primary);
+  transition: width 150ms ease;
+}
+
+.file-card__meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.file-card__badge {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.file-card__badge--active {
+  color: var(--primary);
+}
+
+.file-card__badge--done {
+  color: var(--status-success);
 }
 </style>

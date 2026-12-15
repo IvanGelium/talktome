@@ -6,16 +6,32 @@ import UiButton from '@/components/ui/UiButton.vue'
 import { useImageInput } from '@/composables/useImageInput'
 
 const props = defineProps<{
-  replyTo: ChatReplyRef | null
+  replyTo?: ChatReplyRef | null
+  allowFiles?: boolean
 }>()
 
 const emit = defineEmits<{
   send: [payload: { html: string, plainText: string, imageBlob?: Blob }]
   cancelReply: []
   pasteImage: [file: File]
+  shareFile: [File: File]
 }>()
 
 const editorRef = ref<HTMLDivElement | null>(null)
+const shareFileInputRef = ref<HTMLInputElement | null>(null)
+function triggerShareFile() {
+  shareFileInputRef.value?.click()
+}
+
+function handleShareFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file)
+    return
+
+  input.value = ''
+  emit('shareFile', file)
+}
 
 const { imageBlob, previewUrl, openFilePicker, handlePaste: handleImagePaste, clear: clearImage } = useImageInput('chat')
 
@@ -163,34 +179,61 @@ function submit() {
     <!-- Мини-тулбар форматирования -->
     <div class="rich-input__toolbar-wrapper">
       <div class="rich-input__toolbar">
-        <button type="button" class="fmt-btn" title="Жирный (Ctrl+B)" @click="wrapSelection('strong')">
-          <strong>B</strong>
-        </button>
-        <button type="button" class="fmt-btn" title="Курсив (Ctrl+I)" @click="wrapSelection('em')">
-          <em>I</em>
-        </button>
-        <button type="button" class="fmt-btn" title="Моноширинный текст" @click="wrapSelection('code')">
-          <code>&lt;/&gt;</code>
-        </button>
-      </div>
-      <div class="fmt icon-button" @click="openFilePicker()">
-        <AppIcon name="image" :size="14" />
-      </div>
-    </div>
+        <div
+          class="icon-button"
+          @click="wrapSelection('strong')"
+        >
+          <AppIcon name="letter-b" :size="14" />
+        </div>
+        <div
+          class="icon-button"
+          @click="wrapSelection('em')"
+        >
+          <AppIcon name="italic" :size="14" />
+        </div>
+        <div
+          class="icon-button"
+          @click="wrapSelection('code')"
+        >
+          <AppIcon name="code" :size="14" />
+        </div>
 
-    <!-- Поле ввода -->
-    <div class="rich-input__box">
-      <div
-        ref="editorRef"
-        contenteditable="true"
-        class="rich-input__editor"
-        data-placeholder="Написать сообщение..."
-        @paste="onPaste"
-        @keydown="onKeyDown"
-      />
-      <UiButton variant="primary" size="sm" @click="submit">
-        <AppIcon name="send-horizontal" size="14" />
-      </UiButton>
+        <div
+          class="icon-button"
+          @click="openFilePicker()"
+        >
+          <AppIcon name="image" :size="14" />
+        </div>
+
+        <div
+          v-if="props.allowFiles"
+          class="icon-button"
+          @click="triggerShareFile"
+        >
+          <AppIcon name="paperclip" :size="14" />
+        </div>
+
+        <input
+          ref="shareFileInputRef"
+          type="file"
+          hidden
+          @change="handleShareFileChange"
+        >
+      </div>
+
+      <div class="rich-input__box">
+        <div
+          ref="editorRef"
+          contenteditable="true"
+          class="rich-input__editor"
+          data-placeholder="Написать сообщение..."
+          @paste="onPaste"
+          @keydown="onKeyDown"
+        />
+        <UiButton variant="primary" size="sm" @click="submit">
+          <AppIcon name="send-horizontal" size="14" />
+        </UiButton>
+      </div>
     </div>
   </div>
 </template>
@@ -247,12 +290,14 @@ function submit() {
   padding: 2px;
 }
 
-.rich-input__toolbar {
+.rich-input__toolbar,
+.rich-input__media-actions {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
 }
 
-.fmt-btn {
+/* .fmt-btn {
   width: 26px;
   height: 24px;
   display: flex;
@@ -267,7 +312,7 @@ function submit() {
   transition:
     background-color var(--transition-fast),
     color var(--transition-fast);
-}
+} */
 
 .fmt-btn:hover {
   background-color: var(--bg-surface-hover);
@@ -317,7 +362,8 @@ function submit() {
 
 .rich-input__toolbar-wrapper {
   display: flex;
-  gap: 20px;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .rich-input__attachment {

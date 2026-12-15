@@ -33,9 +33,8 @@ const {
   toggleWatchPartyMinimized,
   // toggleTabletopMinimized,
 } = useCallStore()
-const { openCreateRoom } = useNavigationStore()
 
-const linkCopied = ref(false)
+// const linkCopied = ref(false)
 const isCarouselCollapsed = ref(false)
 const videoElRef = ref<HTMLVideoElement | null>(null)
 const soundpadOpen = ref(false)
@@ -110,18 +109,18 @@ async function rememberPeer() {
   })
 }
 
-async function copyInviteLink() {
-  if (!callState.roomId)
-    return
-  const url = new URL(`${window.location.origin}${window.location.pathname}`)
-  url.searchParams.set('room', callState.roomId)
-  if (callState.roomName) {
-    url.searchParams.set('name', callState.roomName)
-  }
-  await navigator.clipboard.writeText(url.toString())
-  linkCopied.value = true
-  setTimeout(() => (linkCopied.value = false), 2000)
-}
+// async function copyInviteLink() {
+//   if (!callState.roomId)
+//     return
+//   const url = new URL(`${window.location.origin}${window.location.pathname}`)
+//   url.searchParams.set('room', callState.roomId)
+//   if (callState.roomName) {
+//     url.searchParams.set('name', callState.roomName)
+//   }
+//   await navigator.clipboard.writeText(url.toString())
+//   linkCopied.value = true
+//   setTimeout(() => (linkCopied.value = false), 2000)
+// }
 
 function toggleFullscreen() {
   if (!videoElRef.value)
@@ -141,9 +140,6 @@ function toggleFullscreen() {
     <div v-if="!isInCall" class="empty-stage">
       <h2>Нет активного звонка</h2>
       <p>Выбери комнату слева или создай новую, чтобы позвать друзей</p>
-      <UiButton variant="primary" @click="openCreateRoom">
-        Создать встречу
-      </UiButton>
     </div>
 
     <!-- Активный звонок -->
@@ -157,11 +153,11 @@ function toggleFullscreen() {
           <span class="call-topbar__badge">{{ allParticipants.length }} в сети</span>
         </div>
 
-        <UiButton size="sm" @click="copyInviteLink">
+        <!-- <UiButton size="sm" @click="copyInviteLink">
           <AppIcon v-if="linkCopied" name="check" size="14" />
           <AppIcon v-else name="link" size="14" />
           {{ linkCopied ? 'Ссылка скопирована' : 'Пригласить' }}
-        </UiButton>
+        </UiButton> -->
       </header>
 
       <div v-if="callState.errorMsg" class="call-error">

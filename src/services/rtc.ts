@@ -1,8 +1,15 @@
-import type { Room } from 'trystero'
+import type { PacketTypeValue } from '@/core/codec'
+import type { Bytes, UserIdentity } from '@/core/crypto'
+// src/services/rtc.ts
 import type { WatchPartySyncState } from '@/services/videoProviders'
 import type { ChatMessage } from '@/types/chat'
+import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
+import { CryptoEngine } from '@/core/crypto'
+import { PeerMesh } from '@/network/peerMesh'
+import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
+import { WsSignaling } from '@/network/wsSignaling'
 import { getAudioContext } from '@/services/audio'
-import { joinRoom } from '@/thirdParty/vendor-trystero'
+import { dbService } from '@/services/indexDb'
 
 export interface PeerStatePayload {
   senderId?: string
@@ -34,15 +41,12 @@ export interface RtcCallbacks {
   onTabletopUpdate?: (state: TabletopSyncState | null) => void
 }
 
-let room: Room | null = null
+let mesh: PeerMesh | null = null
 let myPeerId: string | null = null
-let sendStateAction: ((stateObj: PeerStatePayload, targetPeerId?: string) => void) | null = null
-let sendChatAction: ((msg: ChatMessage, targetPeerId?: string) => void) | null = null
+let activeIdentity: UserIdentity | null = null
+let activeRoomKey: CryptoKey | null = null
 let screenStream: MediaStream | null = null
 let currentLocalAudioStream: MediaStream | null = null
-let sendImageAction: ((buffer: ArrayBuffer, target?: any, meta?: { messageId: string, mime: string }) => Promise<any>) | null = null
-let sendWatchPartyAction: ((state: WatchPartySyncState | null, targetPeerId?: string) => void) | null = null
-let sendTabletopAction: ((state: TabletopSyncState | null, targetPeerId?: string) => void) | null = null
 
 const remoteAudioEls = new Map<string, HTMLAudioElement>()
 const remoteGainNodes = new Map<string, GainNode>()
@@ -51,114 +55,313 @@ export function getMyPeerId(): string | null {
   return myPeerId
 }
 
+function optimizeOpusSdp(sdp: string): string {
+  const opusMatch = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i)
+  if (!opusMatch)
+    return sdp
+
+  const pt = opusMatch[1]
+  const fmtpRegex = new RegExp(`(a=fmtp:${pt} .*)`, 'g')
+
+  return sdp.replace(fmtpRegex, (match) => {
+    let line = match
+    if (!line.includes('maxaveragebitrate')) {
+      line += ';maxaveragebitrate=64000'
+    }
+    if (!line.includes('useinbandfec')) {
+      line += ';useinbandfec=1'
+    }
+    if (!line.includes('usedtx')) {
+      line += ';usedtx=0'
+    }
+    return line
+  })
+}
+
+// Вспомогательная функция упаковки и отправки любого события в бинарном виде
+async function sendBinaryEvent(
+  type: PacketTypeValue,
+  fields: Map<number, Bytes>,
+  targetPeerId?: string,
+  reliable = true,
+): Promise<void> {
+  if (!mesh || !activeIdentity || !activeRoomKey)
+    return
+
+  const packet = await PacketCodec.pack({
+    type,
+    identity: activeIdentity,
+    groupKey: activeRoomKey,
+    fields,
+  })
+
+  mesh.sendPacket(packet, { toPeerId: targetPeerId, reliable })
+}
+
 export async function connectToRoom(params: {
   roomId: string
-  password?: string
+  identity: UserIdentity
+  roomKey: CryptoKey
+  transportMode?: 'custom' | 'public'
+  signalingUrl?: string
+  stunUrls?: string[]
+  nostrRelays?: string[]
+  iceServers?: RTCIceServer[]
   localAudioStream: MediaStream | null
   getMyState: () => PeerStatePayload
   getWatchPartyState?: () => WatchPartySyncState | null
-  getTabletopState?: () => TabletopSyncState | null // <-- добавить
+  getTabletopState?: () => TabletopSyncState | null
   callbacks: RtcCallbacks
 }): Promise<string> {
-  const { roomId, password, localAudioStream, getMyState, getWatchPartyState, getTabletopState, callbacks } = params
+  const {
+    roomId,
+    identity,
+    roomKey,
+    // signalingUrl = 'wss://natone.ru/talktome/ws',
+    // stunUrls = ['stun:natone.ru:3478'],
+    localAudioStream,
+    getMyState,
+    getWatchPartyState,
+    getTabletopState,
+    callbacks,
+  } = params
 
-  if (room) {
+  if (mesh) {
     disconnectFromRoom()
   }
 
-  const currentRoom: Room = joinRoom(
-    {
-      appId: 'talktome-p2p-voice-v1',
-      ...(password
-        ? { password }
-        : {}),
-    },
-    `room-${roomId}`,
-  )
-
-  room = currentRoom
+  activeIdentity = identity
+  activeRoomKey = roomKey
   currentLocalAudioStream = localAudioStream
 
-  const selfInfo = await (currentRoom as any).getSelf?.()
-  const resolvedPeerId: string = selfInfo?.peerId ?? (currentRoom as any).selfId ?? ''
+  const resolvedPeerId = PacketCodec.toHex(identity.publicKeyRaw)
   myPeerId = resolvedPeerId
 
-  const stateAction = (currentRoom as any).makeAction('peerState')
-  const chatAction = (currentRoom as any).makeAction('chat')
+  const topicHash = await CryptoEngine.hashTopic(`room-${roomId}`)
 
-  chatAction.onMessage((msg: ChatMessage, meta: any) => {
-    const peerId = meta?.peerId || msg?.senderPeerId
-    if (!peerId || peerId === resolvedPeerId || !msg)
-      return
-    callbacks.onChatMessage?.(msg)
+  const signaling = params.transportMode === 'public'
+    ? new PublicTrackerSignaling(roomKey, params.nostrRelays)
+    : new WsSignaling(params.signalingUrl ?? 'wss://natone.ru/talktome/ws')
+
+  const currentMesh = new PeerMesh(signaling, topicHash, resolvedPeerId, {
+    iceServers: params.iceServers ?? [
+      { urls: 'stun:natone.ru:3478' },
+    ],
+    sdpTransformer: optimizeOpusSdp,
   })
 
-  const imageAction = (currentRoom as any).makeAction('chatImage')
+  mesh = currentMesh
 
-  imageAction.onMessage((buffer: ArrayBuffer, meta: any) => {
-    const info = meta?.metadata || meta
-    if (!info?.messageId || !buffer)
+  if (localAudioStream) {
+    currentMesh.addStream(localAudioStream)
+  }
+
+  let hasRequestedCallDelta = false
+  const pendingCallSyncClaims = new Map<string, number>()
+
+  async function requestCallDeltaSync(targetRoomId: string) {
+    if (!mesh || !activeIdentity || !activeRoomKey)
       return
-    const blob = new Blob([buffer], { type: info.mime || 'image/webp' })
-    callbacks.onChatImage?.(info.messageId, blob)
-  })
+    const existing = await dbService.getGroupMessages(`call:${targetRoomId}`)
+    const lastTs = existing.reduce((max, r) => Math.max(max, r.timestamp), 0)
 
-  sendImageAction = (buffer, target, metadata) => {
-    return imageAction.send(buffer, target, metadata)
+    const req = await PacketCodec.pack({
+      type: PacketType.SYNC_REQ,
+      identity: activeIdentity,
+      groupKey: activeRoomKey,
+      fields: new Map([
+        [
+          TlvTag.TEXT,
+          PacketCodec.encodeText(String(lastTs)),
+        ],
+      ]),
+    })
+    mesh.sendPacket(req)
   }
 
-  sendChatAction = (msg: ChatMessage, targetPeerId?: string) => {
-    return targetPeerId
-      ? chatAction.send(msg, { target: targetPeerId })
-      : chatAction.send(msg)
-  }
-  stateAction.onMessage((data: PeerStatePayload, meta: any) => {
-    const peerId = meta?.peerId || data?.senderId
-    if (!peerId || peerId === resolvedPeerId || !data)
+  // Обработка всех входящих бинарных пакетов
+  currentMesh.onPacket = async (peerId: string, rawBytes: Bytes) => {
+    if (!activeRoomKey)
       return
-    callbacks.onPeerStateUpdate(peerId, data)
-  })
+    try {
+      const decoded = await PacketCodec.unpack(rawBytes, activeRoomKey)
+      // Сверяем, что криптоподпись пакета принадлежит именно тому пиру, от которого он пришел
+      const signerHex = PacketCodec.toHex(decoded.authorPubKey)
+      if (signerHex !== peerId)
+        return
 
-  sendStateAction = (stateObj: PeerStatePayload, targetPeerId?: string) => {
-    const payload: PeerStatePayload = { ...stateObj, senderId: resolvedPeerId }
-    return targetPeerId
-      ? stateAction.send(payload, { target: targetPeerId })
-      : stateAction.send(payload)
+      switch (decoded.type) {
+        case PacketType.SYNC_DATA: {
+          const compressed = decoded.fields.get(TlvTag.RAW_BYTES)
+          if (!compressed || !activeRoomKey)
+            break
+
+          const ds = new DecompressionStream('gzip')
+          const writer = ds.writable.getWriter()
+          void writer.write(compressed)
+          void writer.close()
+          const rawBundle = new Uint8Array(await new Response(ds.readable).arrayBuffer())
+          const view = new DataView(rawBundle.buffer)
+
+          let offset = 0
+          while (offset + 4 <= rawBundle.length) {
+            const len = view.getUint32(offset, false)
+            offset += 4
+            if (offset + len > rawBundle.length)
+              break
+            const pktBytes = rawBundle.slice(offset, offset + len)
+            offset += len
+
+            try {
+              const unpacked = await PacketCodec.unpack(pktBytes, activeRoomKey)
+              if (unpacked.type !== PacketType.MSG)
+                continue
+
+              const idHex = PacketCodec.toHex(unpacked.packetId)
+              const ts = PacketCodec.extractTimestamp(unpacked.packetId)
+              const json = PacketCodec.decodeText(unpacked.fields.get(TlvTag.TEXT))
+              if (!json)
+                continue
+
+              const msg = JSON.parse(json) as ChatMessage
+              await dbService.saveMessagePacket({
+                packetIdHex: idHex,
+                groupId: `call:${roomId}`,
+                channelIdHex: roomId,
+                timestamp: ts,
+                rawPacket: pktBytes,
+              })
+              callbacks.onChatMessage?.(msg)
+            }
+            catch {}
+          }
+          break
+        }
+
+        case PacketType.SYNC_CLAIM: {
+          const claimKey = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          const timer = pendingCallSyncClaims.get(claimKey)
+          if (timer !== undefined) {
+            clearTimeout(timer)
+            pendingCallSyncClaims.delete(claimKey)
+          }
+          break
+        }
+
+        case PacketType.SYNC_REQ: {
+          const sinceTs = Number(PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))) || 0
+          const delta = await dbService.getMessagesSince(`call:${roomId}`, sinceTs)
+          if (delta.length === 0)
+            break
+
+          const claimKey = `${peerId}:${sinceTs}`
+          if (pendingCallSyncClaims.has(claimKey))
+            break
+
+          const timer = window.setTimeout(async () => {
+            pendingCallSyncClaims.delete(claimKey)
+            if (!mesh || !activeIdentity || !activeRoomKey)
+              return
+
+            // Отправляем SYNC_CLAIM
+            const claimPkt = await PacketCodec.pack({
+              type: PacketType.SYNC_CLAIM,
+              identity: activeIdentity,
+              groupKey: activeRoomKey,
+              fields: new Map([
+                [
+                  TlvTag.TEXT,
+                  PacketCodec.encodeText(claimKey),
+                ],
+              ]),
+            })
+            mesh.sendPacket(claimPkt)
+
+            // Упаковываем пакеты дельты в gzip
+            let totalSize = 0
+            for (const p of delta) totalSize += 4 + p.length
+            const rawBundle = new Uint8Array(totalSize)
+            const view = new DataView(rawBundle.buffer)
+            let offset = 0
+            for (const p of delta) {
+              view.setUint32(offset, p.length, false)
+              offset += 4
+              rawBundle.set(p, offset)
+              offset += p.length
+            }
+
+            const cs = new CompressionStream('gzip')
+            const writer = cs.writable.getWriter()
+            void writer.write(rawBundle)
+            void writer.close()
+            const compressed = new Uint8Array(await new Response(cs.readable).arrayBuffer())
+
+            const dataPkt = await PacketCodec.pack({
+              type: PacketType.SYNC_DATA,
+              identity: activeIdentity,
+              groupKey: activeRoomKey,
+              fields: new Map([
+                [TlvTag.RAW_BYTES, compressed],
+              ]),
+            })
+            mesh.sendPacket(dataPkt, { toPeerId: peerId })
+          }, 50 + Math.floor(Math.random() * 350))
+
+          pendingCallSyncClaims.set(claimKey, timer)
+          break
+        }
+        case PacketType.PEER_STATE: {
+          const json = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          if (json) {
+            const state = JSON.parse(json) as PeerStatePayload
+            callbacks.onPeerStateUpdate(peerId, state)
+          }
+          break
+        }
+        case PacketType.MSG: {
+          const json = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          if (json) {
+            const msg = JSON.parse(json) as ChatMessage
+            callbacks.onChatMessage?.(msg)
+          }
+          break
+        }
+        case PacketType.CHAT_IMAGE: {
+          const messageId = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          const mime = PacketCodec.decodeText(decoded.fields.get(TlvTag.MIME_TYPE)) || 'image/webp'
+          const imgBytes = decoded.fields.get(TlvTag.RAW_BYTES)
+          if (messageId && imgBytes) {
+            callbacks.onChatImage?.(messageId, new Blob([imgBytes], { type: mime }))
+          }
+          break
+        }
+        case PacketType.WATCH_PARTY: {
+          const json = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          const wpState = json
+            ? (JSON.parse(json) as WatchPartySyncState | null)
+            : null
+          callbacks.onWatchPartyUpdate?.(wpState)
+          break
+        }
+        case PacketType.TABLETOP: {
+          const json = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          const ttState = json
+            ? (JSON.parse(json) as TabletopSyncState | null)
+            : null
+          callbacks.onTabletopUpdate?.(ttState)
+          break
+        }
+        default:
+          // Неизвестные типы пакетов молча игнорируем (Forward Compatibility)
+          break
+      }
+    }
+    catch (err) {
+      console.warn(`[RTC] Отброшен невалидный пакет от ${peerId}:`, err)
+    }
   }
-  const wpAction = (currentRoom as any).makeAction('watchParty')
 
-  wpAction.onMessage((wpState: WatchPartySyncState | null, meta: any) => {
-    const peerId = meta?.peerId
-    if (!peerId || peerId === resolvedPeerId)
-      return
-    callbacks.onWatchPartyUpdate?.(wpState)
-  })
-
-  sendWatchPartyAction = (wpState, targetPeerId) => {
-    return targetPeerId
-      ? wpAction.send(wpState, { target: targetPeerId })
-      : wpAction.send(wpState)
-  }
-
-  const tabletopAction = (currentRoom as any).makeAction('tabletop')
-
-  tabletopAction.onMessage((ttState: TabletopSyncState | null, meta: any) => {
-    const peerId = meta?.peerId
-    if (!peerId || peerId === resolvedPeerId)
-      return
-    callbacks.onTabletopUpdate?.(ttState)
-  })
-
-  sendTabletopAction = (ttState, targetPeerId) => {
-    return targetPeerId
-      ? tabletopAction.send(ttState, { target: targetPeerId })
-      : tabletopAction.send(ttState)
-  }
-
-  currentRoom.onPeerJoin((event: any) => {
-    const peerId = typeof event === 'string'
-      ? event
-      : event?.peerId
+  currentMesh.onPeerJoin = (peerId: string) => {
     if (!peerId || peerId === resolvedPeerId)
       return
 
@@ -169,36 +372,26 @@ export async function connectToRoom(params: {
 
     callbacks.onPeerJoin(peerId)
 
-    if (currentLocalAudioStream) {
-      ;(currentRoom as any).addStream(currentLocalAudioStream, { to: peerId })
-    }
-    if (screenStream) {
-      ;(currentRoom as any).addStream(screenStream, { to: peerId })
-    }
-
     const currentWp = getWatchPartyState?.()
     if (currentWp) {
       sendWatchPartyState(currentWp, peerId)
     }
 
-    sendStateAction?.(getMyState(), peerId)
-  })
+    broadcastMyState(getMyState(), peerId)
+    if (!hasRequestedCallDelta) {
+      hasRequestedCallDelta = true
+      void requestCallDeltaSync(roomId)
+    }
+  }
 
-  currentRoom.onPeerLeave((event: any) => {
-    const peerId = typeof event === 'string'
-      ? event
-      : event?.peerId
+  currentMesh.onPeerLeave = (peerId: string) => {
     if (!peerId)
       return
-
     removePeerAudio(peerId)
     callbacks.onPeerLeave(peerId)
-  })
+  }
 
-  currentRoom.onPeerStream((stream: MediaStream, meta: any) => {
-    const peerId = typeof meta === 'string'
-      ? meta
-      : meta?.peerId
+  currentMesh.onRemoteStream = (peerId: string, stream: MediaStream) => {
     if (!peerId || peerId === resolvedPeerId)
       return
 
@@ -224,7 +417,7 @@ export async function connectToRoom(params: {
         const ctx = getAudioContext()
         const source = ctx.createMediaStreamSource(stream)
         const peerGain = ctx.createGain()
-        peerGain.gain.value = 1.5 // Базовое усиление входящего голоса +50%
+        peerGain.gain.value = 1.5
         source.connect(peerGain)
         peerGain.connect(ctx.destination)
         remoteGainNodes.set(peerId, peerGain)
@@ -233,21 +426,19 @@ export async function connectToRoom(params: {
       callbacks.onAudioElementCreated?.(peerId, audioEl)
       callbacks.onAudioStream?.(peerId, stream)
     }
-  })
+  }
 
+  await currentMesh.connect()
   return resolvedPeerId
 }
 
-// Управление громкостью конкретного участника (0..200%)
 export function setPeerVolume(peerId: string, volumePercent: number): void {
   const peerGain = remoteGainNodes.get(peerId)
   if (peerGain) {
-    // 100% на ползунке = 1.5x громкости, 200% = 3.0x громкости
     peerGain.gain.value = (volumePercent / 100) * 1.5
   }
 }
 
-// Переключение устройства вывода (наушники/колонки) для всех активных аудиопотоков
 export async function setOutputDevice(deviceId: string): Promise<void> {
   for (const audioEl of remoteAudioEls.values()) {
     if ('setSinkId' in audioEl && typeof (audioEl as any).setSinkId === 'function') {
@@ -276,14 +467,21 @@ function removePeerAudio(peerId: string): void {
   }
 }
 
-export function broadcastMyState(stateObj: PeerStatePayload): void {
-  if (sendStateAction) {
-    sendStateAction(stateObj)
-  }
+export function broadcastMyState(stateObj: PeerStatePayload, targetPeerId?: string): void {
+  if (!myPeerId)
+    return
+  const payload: PeerStatePayload = { ...stateObj, senderId: myPeerId }
+  const fields = new Map<number, Bytes>([
+    [
+      TlvTag.TEXT,
+      PacketCodec.encodeText(JSON.stringify(payload)),
+    ],
+  ])
+  void sendBinaryEvent(PacketType.PEER_STATE, fields, targetPeerId)
 }
 
 export async function startScreenShare(onStoppedCallback?: () => void): Promise<MediaStream | null> {
-  if (!room)
+  if (!mesh)
     return null
 
   screenStream = await navigator.mediaDevices.getDisplayMedia({
@@ -293,7 +491,7 @@ export async function startScreenShare(onStoppedCallback?: () => void): Promise<
     audio: true,
   })
 
-  ;(room as any).addStream(screenStream)
+  mesh.addStream(screenStream)
 
   const videoTrack = screenStream.getVideoTracks()[0]
   if (videoTrack) {
@@ -309,61 +507,80 @@ export async function startScreenShare(onStoppedCallback?: () => void): Promise<
 export function stopScreenShare(): void {
   if (!screenStream)
     return
-  if (room) {
-    ;(room as any).removeStream(screenStream)
+  if (mesh) {
+    mesh.removeStream(screenStream)
   }
   screenStream.getTracks().forEach(t => t.stop())
   screenStream = null
 }
-
 export function disconnectFromRoom(): void {
   stopScreenShare()
   remoteAudioEls.forEach((el) => {
     el.srcObject = null
   })
   remoteAudioEls.clear()
-  if (room) {
-    room.leave()
-    room = null
+  remoteGainNodes.forEach((node) => {
+    node.disconnect()
+  })
+  remoteGainNodes.clear()
+  if (mesh) {
+    mesh.disconnect()
+    mesh = null
   }
   myPeerId = null
-  sendStateAction = null
+  activeIdentity = null
+  activeRoomKey = null
   currentLocalAudioStream = null
-  sendChatAction = null
-  sendTabletopAction = null
 }
-
 export function replaceLocalAudioStream(newStream: MediaStream): void {
-  if (room && currentLocalAudioStream) {
-    ;(room as any).removeStream(currentLocalAudioStream)
+  if (mesh && currentLocalAudioStream) {
+    mesh.removeStream(currentLocalAudioStream)
   }
   currentLocalAudioStream = newStream
-  if (room) {
-    ;(room as any).addStream(newStream)
+  if (mesh) {
+    mesh.addStream(newStream)
   }
 }
-
-export function sendChatMessage(msg: ChatMessage): void {
-  if (sendChatAction) {
-    sendChatAction(msg)
-  }
+export function sendChatMessage(msg: ChatMessage, targetPeerId?: string): void {
+  const fields = new Map<number, Bytes>([
+    [
+      TlvTag.TEXT,
+      PacketCodec.encodeText(JSON.stringify(msg)),
+    ],
+  ])
+  void sendBinaryEvent(PacketType.MSG, fields, targetPeerId)
 }
-
 export async function sendChatImage(messageId: string, blob: Blob): Promise<void> {
-  if (!sendImageAction)
-    return
-  const buffer = await blob.arrayBuffer()
-  await sendImageAction(buffer, null, { messageId, mime: blob.type })
+  const rawBytes = new Uint8Array(await blob.arrayBuffer())
+  const fields = new Map<number, Bytes>([
+    [
+      TlvTag.TEXT,
+      PacketCodec.encodeText(messageId),
+    ],
+    [
+      TlvTag.MIME_TYPE,
+      PacketCodec.encodeText(blob.type || 'image/webp'),
+    ],
+    [TlvTag.RAW_BYTES, rawBytes],
+  ])
+  await sendBinaryEvent(PacketType.CHAT_IMAGE, fields)
 }
 
 export function sendWatchPartyState(wpState: WatchPartySyncState | null, targetPeerId?: string): void {
-  if (sendWatchPartyAction) {
-    sendWatchPartyAction(wpState, targetPeerId)
-  }
+  const fields = new Map<number, Bytes>([
+    [
+      TlvTag.TEXT,
+      PacketCodec.encodeText(JSON.stringify(wpState)),
+    ],
+  ])
+  void sendBinaryEvent(PacketType.WATCH_PARTY, fields, targetPeerId)
 }
-
 export function sendTabletopState(ttState: TabletopSyncState | null, targetPeerId?: string): void {
-  if (sendTabletopAction) {
-    sendTabletopAction(ttState, targetPeerId)
-  }
+  const fields = new Map<number, Bytes>([
+    [
+      TlvTag.TEXT,
+      PacketCodec.encodeText(JSON.stringify(ttState)),
+    ],
+  ])
+  void sendBinaryEvent(PacketType.TABLETOP, fields, targetPeerId)
 }

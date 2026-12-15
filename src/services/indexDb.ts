@@ -1,16 +1,44 @@
 import type { DBSchema, IDBPDatabase } from 'idb'
-import type { PeerRecord, RoomRecord, UserProfile } from '@/types/user'
+import type { Bytes, UserIdentity } from '@/core/crypto'
+import type { GroupRecord, PeerRecord, RoomRecord, UserProfile } from '@/types/user'
 import { openDB } from 'idb'
-import { toRaw } from 'vue'
+import { reactive, toRaw } from 'vue'
+
+export const assetVersions = reactive<Record<string, number>>({})
 
 const DB_NAME = 'talktome-db-v1'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const MAX_MEDIA_FILES = 100
+const MAX_MESSAGES_PER_GROUP = 10_000
+
+export interface BackupDump {
+  version: number
+  exportedAt: number
+  identity?: {
+    publicKeyJwk: JsonWebKey
+    privateKeyJwk: JsonWebKey
+    publicKeyRawBase64: string
+  }
+  profile?: UserProfile
+  peers: PeerRecord[]
+  groups: GroupRecord[]
+}
+export interface StoredMessageRecord {
+  packetIdHex: string // Ключ: 16 байт UUIDv7 в hex (32 символа)
+  groupId: string // ID группы
+  channelIdHex: string // ID канала внутри группы
+  timestamp: number // Извлечен из UUIDv7 для быстрой выборки дельты
+  rawPacket: Bytes // Полный подписанный бинарный пакет (для P2P-синка)
+}
 
 interface TalkToMeDB extends DBSchema {
   profile: {
     key: string
     value: UserProfile
+  }
+  identity: {
+    key: string
+    value: UserIdentity
   }
   peers: {
     key: string
@@ -22,7 +50,18 @@ interface TalkToMeDB extends DBSchema {
     value: RoomRecord
     indexes: { 'by-lastJoined': number }
   }
-
+  groups: {
+    key: string
+    value: GroupRecord
+    indexes: { 'by-lastJoined': number }
+  }
+  messages: {
+    key: string
+    value: StoredMessageRecord
+    indexes: {
+      'by-group-ts': [string, number]
+    }
+  }
   media: {
     key: string
     value: {
@@ -33,7 +72,6 @@ interface TalkToMeDB extends DBSchema {
     }
     indexes: { 'by-timestamp': number }
   }
-
   assets: {
     key: string
     value: {
@@ -54,6 +92,7 @@ class IndexedDbService {
   private dbPromise: Promise<IDBPDatabase<TalkToMeDB>>
   private isFallbackMemory = false
   private memoryStorage = new Map<string, any>()
+
   constructor() {
     this.dbPromise = this.initDb()
   }
@@ -64,6 +103,9 @@ class IndexedDbService {
         if (!db.objectStoreNames.contains('profile')) {
           db.createObjectStore('profile')
         }
+        if (!db.objectStoreNames.contains('identity')) {
+          db.createObjectStore('identity')
+        }
         if (!db.objectStoreNames.contains('peers')) {
           const peerStore = db.createObjectStore('peers', { keyPath: 'id' })
           peerStore.createIndex('by-lastSeen', 'lastSeen')
@@ -71,6 +113,14 @@ class IndexedDbService {
         if (!db.objectStoreNames.contains('rooms')) {
           const roomStore = db.createObjectStore('rooms', { keyPath: 'id' })
           roomStore.createIndex('by-lastJoined', 'lastJoined')
+        }
+        if (!db.objectStoreNames.contains('groups')) {
+          const groupStore = db.createObjectStore('groups', { keyPath: 'id' })
+          groupStore.createIndex('by-lastJoined', 'lastJoined')
+        }
+        if (!db.objectStoreNames.contains('messages')) {
+          const msgStore = db.createObjectStore('messages', { keyPath: 'packetIdHex' })
+          msgStore.createIndex('by-group-ts', ['groupId', 'timestamp'])
         }
         if (!db.objectStoreNames.contains('media')) {
           const mediaStore = db.createObjectStore('media', { keyPath: 'key' })
@@ -83,6 +133,21 @@ class IndexedDbService {
     })
   }
 
+  // --- Криптопаспорт пользователя (Ed25519) ---
+
+  async getIdentity(): Promise<UserIdentity | undefined> {
+    const db = await this.dbPromise
+    return db.get('identity', 'current')
+  }
+
+  async saveIdentity(identity: UserIdentity): Promise<void> {
+    const db = await this.dbPromise
+    // CryptoKey и Uint8Array нативно поддерживают Structured Clone без toRaw
+    await db.put('identity', identity, 'current')
+  }
+
+  // --- Профиль (ник, аватар, настройки) ---
+
   async getProfile(): Promise<UserProfile | undefined> {
     const db = await this.dbPromise
     return db.get('profile', 'current')
@@ -92,6 +157,8 @@ class IndexedDbService {
     const db = await this.dbPromise
     await db.put('profile', clonePlain(profile), 'current')
   }
+
+  // --- Адресная книга контактов ---
 
   async getAllPeers(): Promise<PeerRecord[]> {
     const db = await this.dbPromise
@@ -108,6 +175,86 @@ class IndexedDbService {
     await db.delete('peers', id)
   }
 
+  // --- Группы и их настройки транспорта ---
+
+  async getAllGroups(): Promise<GroupRecord[]> {
+    const db = await this.dbPromise
+    return db.getAll('groups')
+  }
+
+  async getGroup(id: string): Promise<GroupRecord | undefined> {
+    const db = await this.dbPromise
+    return db.get('groups', id)
+  }
+
+  async saveGroup(group: GroupRecord): Promise<void> {
+    const db = await this.dbPromise
+    await db.put('groups', clonePlain(group))
+  }
+
+  async deleteGroup(id: string): Promise<void> {
+    const db = await this.dbPromise
+    await db.delete('groups', id)
+  }
+
+  // --- Кольцевой буфер истории сообщений (до 10 000 на группу) ---
+
+  async saveMessagePacket(record: StoredMessageRecord): Promise<void> {
+    const db = await this.dbPromise
+    const tx = db.transaction('messages', 'readwrite')
+    const store = tx.objectStore('messages')
+
+    await store.put({
+      packetIdHex: record.packetIdHex,
+      groupId: record.groupId,
+      channelIdHex: record.channelIdHex,
+      timestamp: record.timestamp,
+      rawPacket: new Uint8Array(record.rawPacket),
+    })
+
+    // Проверяем лимит в 10 000 сообщений для данной группы
+    const index = store.index('by-group-ts')
+    const range = IDBKeyRange.bound([record.groupId, 0], [record.groupId, Number.MAX_SAFE_INTEGER])
+    const count = await index.count(range)
+
+    if (count > MAX_MESSAGES_PER_GROUP) {
+      let cursor = await index.openCursor(range)
+      let toDelete = count - MAX_MESSAGES_PER_GROUP
+
+      while (cursor && toDelete > 0) {
+        await cursor.delete()
+        toDelete--
+        cursor = await cursor.continue()
+      }
+    }
+
+    await tx.done
+  }
+
+  /** Получить все сохраненные пакеты группы (для рендера при входе) */
+  async getGroupMessages(groupId: string): Promise<StoredMessageRecord[]> {
+    const db = await this.dbPromise
+    const index = db.transaction('messages', 'readonly').store.index('by-group-ts')
+    const range = IDBKeyRange.bound([groupId, 0], [groupId, Number.MAX_SAFE_INTEGER])
+    return index.getAll(range)
+  }
+
+  /** Получить дельту пакетов новее заданного timestamp (для раздачи при P2P-синке) */
+  async getMessagesSince(groupId: string, sinceTimestamp: number): Promise<Bytes[]> {
+    const db = await this.dbPromise
+    const index = db.transaction('messages', 'readonly').store.index('by-group-ts')
+    const range = IDBKeyRange.bound(
+      [groupId, sinceTimestamp],
+      [groupId, Number.MAX_SAFE_INTEGER],
+      true, // Исключаем сам sinceTimestamp, берем строго новее
+      false,
+    )
+    const records = await index.getAll(range)
+    return records.map(r => r.rawPacket)
+  }
+
+  // --- Комнаты (текущая обратная совместимость) ---
+
   async getAllRooms(): Promise<RoomRecord[]> {
     const db = await this.dbPromise
     return db.getAll('rooms')
@@ -123,7 +270,12 @@ class IndexedDbService {
     await db.delete('rooms', id)
   }
 
-  async saveMedia(key: string, blob: Blob): Promise<void> {
+  // --- Временный медиа-кэш ---
+
+  async saveMedia(key: string, blob: Blob, maxFiles = MAX_MEDIA_FILES): Promise<void> {
+    if (maxFiles <= 0)
+      return
+
     const db = await this.dbPromise
 
     await db.put('media', {
@@ -137,10 +289,10 @@ class IndexedDbService {
     const store = tx.objectStore('media')
     const count = await store.count()
 
-    if (count > MAX_MEDIA_FILES) {
+    if (count > maxFiles) {
       const index = store.index('by-timestamp')
       let cursor = await index.openCursor()
-      let toDelete = count - MAX_MEDIA_FILES
+      let toDelete = count - maxFiles
 
       while (cursor && toDelete > 0) {
         await cursor.delete()
@@ -159,6 +311,7 @@ class IndexedDbService {
   }
 
   // --- Постоянные ассеты (стикеры, звуки саундпада, обложки) ---
+
   async saveAsset(
     key: string,
     name: string,
@@ -167,6 +320,7 @@ class IndexedDbService {
   ): Promise<void> {
     const db = await this.dbPromise
     await db.put('assets', { key, name, type, blob })
+    assetVersions[key] = (assetVersions[key] ?? 0) + 1
   }
 
   async getAssetBlob(key: string): Promise<Blob | undefined> {
@@ -191,21 +345,21 @@ class IndexedDbService {
       const db = await this.dbPromise
       const requiredStores = [
         'profile',
+        'identity',
         'peers',
         'rooms',
+        'groups',
+        'messages',
         'media',
         'assets',
       ] as const
       const missing = requiredStores.some(name => !db.objectStoreNames.contains(name))
-
       if (missing) {
         db.close()
         await this.resetDatabase()
       }
-
       const tx = (await this.dbPromise).transaction('profile', 'readonly')
       await tx.done
-
       return true
     }
     catch (err) {
@@ -223,6 +377,140 @@ class IndexedDbService {
       req.onblocked = () => resolve()
     })
     this.dbPromise = this.initDb()
+  }
+
+  async wipeDatabase(): Promise<void> {
+    try {
+      const db = await this.dbPromise
+      db.close()
+    }
+    catch {
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase(DB_NAME)
+      req.onsuccess = () => resolve()
+      req.onerror = () => reject(req.error)
+      req.onblocked = () => {
+        console.warn('[IndexedDB] Удаление заблокировано другой вкладкой')
+        resolve()
+      }
+    })
+
+    this.dbPromise = this.initDb()
+  }
+
+  /**
+   * 2. Сделать полный дамп паспорта (JWK), профиля, контактов и групп в объект/файл
+   * (Тяжелые медиа-кэши и буфер сообщений в файл-паспорт не включаются)
+   */
+  async exportBackup(): Promise<BackupDump> {
+    const [identity, profile, peers, groups] = await Promise.all([
+      this.getIdentity(),
+      this.getProfile(),
+      this.getAllPeers(),
+      this.getAllGroups(),
+    ])
+
+    let exportedIdentity: BackupDump['identity']
+    if (identity) {
+      const [publicKeyJwk, privateKeyJwk] = await Promise.all([
+        crypto.subtle.exportKey('jwk', identity.publicKey),
+        crypto.subtle.exportKey('jwk', identity.privateKey),
+      ])
+
+      // Кодируем 32 сырых байта публичного ключа в base64
+      let binary = ''
+      for (const b of identity.publicKeyRaw) {
+        binary += String.fromCharCode(b)
+      }
+
+      exportedIdentity = {
+        publicKeyJwk,
+        privateKeyJwk,
+        publicKeyRawBase64: btoa(binary),
+      }
+    }
+
+    return {
+      version: 1,
+      exportedAt: Date.now(),
+      identity: exportedIdentity,
+      profile,
+      peers,
+      groups,
+    }
+  }
+
+  /**
+   * Вспомогательный метод: скачать дамп как файл talktome-backup-YYYY-MM-DD.json
+   */
+  async downloadBackupFile(): Promise<void> {
+    const dump = await this.exportBackup()
+    const json = JSON.stringify(dump, null, 2)
+    const blob = new Blob([json], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+
+    const dateStr = new Date().toISOString().slice(0, 10)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `talktome-passport-${dateStr}.json`
+    a.click()
+
+    URL.revokeObjectURL(url)
+  }
+
+  /**
+   * 3. Восстановить базу данных из дампа (с перезаписью текущих данных)
+   */
+  async importBackup(dump: BackupDump): Promise<void> {
+    if (!dump || dump.version !== 1) {
+      throw new Error('Неподдерживаемый формат или версия файла резервной копии')
+    }
+
+    // Сначала проверяем валидность криптоключей до очистки текущей БД
+    let restoredIdentity: UserIdentity | undefined
+    if (dump.identity) {
+      const [publicKey, privateKey] = await Promise.all([
+        crypto.subtle.importKey(
+          'jwk',
+          dump.identity.publicKeyJwk,
+          { name: 'Ed25519' },
+          true,
+          ['verify'],
+        ),
+        crypto.subtle.importKey(
+          'jwk',
+          dump.identity.privateKeyJwk,
+          { name: 'Ed25519' },
+          true,
+          ['sign'],
+        ),
+      ])
+
+      const binary = atob(dump.identity.publicKeyRawBase64)
+      const publicKeyRaw = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i++) {
+        publicKeyRaw[i] = binary.charCodeAt(i)
+      }
+
+      restoredIdentity = { publicKey, privateKey, publicKeyRaw }
+    }
+
+    await this.wipeDatabase()
+
+    if (restoredIdentity) {
+      await this.saveIdentity(restoredIdentity)
+    }
+    if (dump.profile) {
+      await this.saveProfile(dump.profile)
+    }
+    for (const peer of dump.peers ?? []) {
+      await this.savePeer(peer)
+    }
+    for (const group of dump.groups ?? []) {
+      await this.saveGroup(group)
+    }
   }
 }
 

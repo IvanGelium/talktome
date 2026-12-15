@@ -1,9 +1,10 @@
 // src/core/crypto.ts
+export type Bytes = Uint8Array<ArrayBuffer>
 
 export interface UserIdentity {
   publicKey: CryptoKey
   privateKey: CryptoKey
-  publicKeyRaw: Uint8Array // 32 байта — идет в заголовок пакета и служит ID юзера
+  publicKeyRaw: Bytes
 }
 
 export class CryptoEngine {
@@ -30,7 +31,7 @@ export class CryptoEngine {
   /**
    * Импорт публичного ключа собеседника из 32 сырых байт (из заголовка входящего пакета)
    */
-  static async importPublicKey(rawBytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  static async importPublicKey(rawBytes: Bytes): Promise<CryptoKey> {
     return crypto.subtle.importKey(
       'raw',
       rawBytes,
@@ -43,7 +44,7 @@ export class CryptoEngine {
   /**
    * Подпись массива байтов приватным ключом автора -> возвращает 64 байта подписи
    */
-  static async sign(privateKey: CryptoKey, data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  static async sign(privateKey: CryptoKey, data: Bytes): Promise<Uint8Array> {
     const signature = await crypto.subtle.sign(
       { name: 'Ed25519' },
       privateKey,
@@ -57,8 +58,8 @@ export class CryptoEngine {
    */
   static async verify(
     publicKey: CryptoKey,
-    signature: Uint8Array<ArrayBuffer>,
-    data: Uint8Array<ArrayBuffer>,
+    signature: Bytes,
+    data: Bytes,
   ): Promise<boolean> {
     return crypto.subtle.verify(
       { name: 'Ed25519' },
@@ -103,7 +104,7 @@ export class CryptoEngine {
    * Шифрование полезной нагрузки (TLV-байтов) ключом группы.
    * Возвращает единый массив: [12 байт случайный IV] + [Зашифрованные данные + 16 байт GCM тег]
    */
-  static async encryptPayload(groupKey: CryptoKey, plainBytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  static async encryptPayload(groupKey: CryptoKey, plainBytes: Bytes): Promise<Bytes> {
     const iv = crypto.getRandomValues(new Uint8Array(12))
     const encryptedBuffer = await crypto.subtle.encrypt(
       { name: 'AES-GCM', iv },
@@ -123,7 +124,7 @@ export class CryptoEngine {
    * Расшифровка полезной нагрузки.
    * Если ключ не подходит или данные битые — выбросит ошибку (DOMException).
    */
-  static async decryptPayload(groupKey: CryptoKey, cipherWithIv: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  static async decryptPayload(groupKey: CryptoKey, cipherWithIv: Bytes): Promise<Bytes> {
     if (cipherWithIv.length < 28) { // 12 байт IV + минимум 16 байт GCM-тега
       throw new Error('Encrypted payload is too short')
     }
@@ -151,7 +152,7 @@ export class CryptoEngine {
 
   // --- Утилиты для безопасной кодировки байтов в URL (без +, / и =) ---
 
-  static toBase64Url(bytes: Uint8Array<ArrayBuffer>): string {
+  static toBase64Url(bytes: Bytes): string {
     let binary = ''
     for (const byte of bytes) {
       binary += String.fromCharCode(byte)
@@ -162,7 +163,7 @@ export class CryptoEngine {
       .replace(/=+$/, '')
   }
 
-  static fromBase64Url(str: string): Uint8Array<ArrayBuffer> {
+  static fromBase64Url(str: string): Bytes {
     const base64 = str.replace(/-/g, '+').replace(/_/g, '/')
     const binary = atob(base64)
     const bytes = new Uint8Array(binary.length)

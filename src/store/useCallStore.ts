@@ -4,26 +4,45 @@ import type { ParsedVideoInfo, WatchPartySyncState } from '@/services/videoProvi
 import type { ChatMessage, ChatReplyRef } from '@/types/chat'
 import { useTitle } from '@vueuse/core'
 import { computed, reactive, readonly } from 'vue'
-import { useCallTimer } from '@/composables/useCallTimer' // укажи свой путь до файла
+import { useCallTimer } from '@/composables/useCallTimer'
+import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
+import { CryptoEngine } from '@/core/crypto'
 import {
   applySpeakerToElement,
   getProcessedStream,
   initMicStream,
+  playJoinSound,
+  playMessageSound,
   setMicGain,
   setMuted,
   watchStreamVolume,
 } from '@/services/audio'
-import { broadcastMyState, connectToRoom, disconnectFromRoom, replaceLocalAudioStream, sendChatImage, sendChatMessage, sendTabletopState, sendWatchPartyState, setOutputDevice, setPeerVolume, startScreenShare, stopScreenShare } from '@/services/rtc'
+import { useGroupSession } from '@/services/groupSession'
+import { dbService } from '@/services/indexDb'
+import {
+  broadcastMyState,
+  connectToRoom,
+  disconnectFromRoom,
+  replaceLocalAudioStream,
+  sendChatImage,
+  sendChatMessage,
+  sendTabletopState,
+  sendWatchPartyState,
+  setOutputDevice,
+  setPeerVolume,
+  startScreenShare,
+  stopScreenShare,
+} from '@/services/rtc'
 import { preloadYouTubeApi } from '@/services/videoplayers/youtubeAdapter'
 import { useUserStore } from '@/store/useUserStore'
 
 const peerStopWatchers = new Map<string, () => void>()
 
 const state = reactive({
+  groupId: null as string | null,
   roomId: null as string | null,
   roomName: '',
   messages: [] as ChatMessage[],
-  password: '',
   myPeerId: null as string | null,
   isWatchPartyMinimized: false,
   isMuted: false,
@@ -47,17 +66,22 @@ const pageTitle = computed(() =>
 )
 useTitle(pageTitle)
 
-export function useCallStore() {
-  const { profile, peers: savedPeers, upsertRoom } = useUserStore()
+let activeCallRoomKey: CryptoKey | null = null
 
-  // Геттеры
+export function useCallStore() {
+  const userStore = useUserStore()
+  const { profile, identity, peers: savedPeers, groups } = userStore
+  const groupSession = useGroupSession()
+
   const isInCall = computed(() => Boolean(state.roomId))
   const amISpeaking = computed(() => !state.isMuted && state.micLevel > 8)
+
   const syncProfileState = () => {
     if (state.roomId) {
       broadcastMyState(getMyPublicState())
     }
   }
+
   const allParticipants = computed<CallParticipant[]>(() => {
     const list: CallParticipant[] = []
 
@@ -88,19 +112,24 @@ export function useCallStore() {
     }
     return state.peers[state.activeSharerId]?.nickname || 'Участник'
   })
+
   let appliedMicId: string | undefined
   let appliedRnnoise: boolean | undefined
-  // Инициализация или перезапуск микрофона с настройками из useUserStore
+  let appliedCompressor: boolean | undefined
+
   async function setupAudio() {
     state.errorMsg = ''
     const audioCfg = profile.value?.audio
     appliedMicId = audioCfg?.inputDeviceId
     appliedRnnoise = audioCfg?.noiseSuppression
+    appliedCompressor = audioCfg?.useCompressor
+
     try {
       await initMicStream({
         micId: audioCfg?.inputDeviceId,
         micGain: (audioCfg?.micVolume ?? 100) / 100,
         useRnnoise: audioCfg?.noiseSuppression ?? true,
+        useCompressor: audioCfg?.useCompressor ?? true,
         onLevel: (lvl) => {
           state.micLevel = lvl
         },
@@ -131,8 +160,60 @@ export function useCallStore() {
     }
   }
 
-  // Вход в комнату
-  async function joinRoomCall(params: { roomId: string, roomName?: string, password?: string }) {
+  // Загрузка последних сообщений правого чата комнаты из IndexedDB
+  async function loadCallChatHistory(roomId: string, roomKey: CryptoKey) {
+    const records = await dbService.getGroupMessages(`call:${roomId}`)
+    const list: ChatMessage[] = []
+    for (const rec of records) {
+      try {
+        const pkt = await PacketCodec.unpack(rec.rawPacket, roomKey)
+        const json = PacketCodec.decodeText(pkt.fields.get(TlvTag.TEXT))
+        if (json)
+          list.push(JSON.parse(json) as ChatMessage)
+      }
+      catch {}
+    }
+    state.messages = list.sort((a, b) => a.timestamp - b.timestamp)
+  }
+
+  async function persistCallChatMessage(roomId: string, msg: ChatMessage) {
+    if (!identity.value || !activeCallRoomKey)
+      return
+    const packetId = PacketCodec.generateUuidV7(msg.timestamp)
+    const packetIdHex = PacketCodec.toHex(packetId)
+
+    // Сохраняем копию без временного blob-URL картинки
+    const cleanMsg: ChatMessage = { ...msg, imageUrl: undefined }
+    const rawPacket = await PacketCodec.pack({
+      type: PacketType.MSG,
+      identity: identity.value,
+      groupKey: activeCallRoomKey,
+      packetId,
+      fields: new Map([
+        [
+          TlvTag.TEXT,
+          PacketCodec.encodeText(JSON.stringify(cleanMsg)),
+        ],
+      ]),
+    })
+
+    await dbService.saveMessagePacket({
+      packetIdHex,
+      groupId: `call:${roomId}`,
+      channelIdHex: roomId,
+      timestamp: msg.timestamp,
+      rawPacket,
+    })
+  }
+
+  // Вход в голосовую комнату внутри группы
+  async function joinRoomCall(params: { groupId: string, roomId: string, roomName?: string }) {
+    const targetGroup = groups.value.find(g => g.id === params.groupId)
+    if (!targetGroup || !identity.value) {
+      state.errorMsg = 'Группа или криптопаспорт не найдены'
+      return
+    }
+
     startTimer()
     preloadYouTubeApi().catch(() => {})
     if (!getProcessedStream()) {
@@ -141,24 +222,36 @@ export function useCallStore() {
         return
     }
 
-    leaveCall() // На всякий случай чистим старую сессию
+    leaveCall()
 
+    const channel = targetGroup.channels.find(c => c.id === params.roomId)
+    state.groupId = targetGroup.id
     state.roomId = params.roomId
-    state.roomName = params.roomName || `Комната #${params.roomId.slice(0, 6)}`
-    state.password = params.password || ''
+    state.roomName = params.roomName || channel?.name || `Комната #${params.roomId.slice(0, 6)}`
     state.isMuted = false
     setMuted(false)
 
-    // Сохраняем комнату в историю IndexedDB
-    await upsertRoom({
-      id: params.roomId,
-      name: state.roomName,
-      lastJoined: Date.now(),
-    })
+    // Убеждаемся, что подключены к P2P-лобби этой группы и отмечаем, в какой комнате сидим
+    userStore.selectGroup(targetGroup.id)
+    if (groupSession.state.activeGroupId !== targetGroup.id) {
+      await groupSession.joinGroupSession(targetGroup)
+    }
+    await groupSession.setActiveVoiceChannel(params.roomId)
+
+    const roomKey = await CryptoEngine.importGroupKey(targetGroup.secretKeyBase64)
+    activeCallRoomKey = roomKey
+
+    // Подгружаем историю правого чата этой голосовой комнаты
+    await loadCallChatHistory(params.roomId, roomKey)
 
     state.myPeerId = await connectToRoom({
       roomId: params.roomId,
-      password: params.password,
+      identity: identity.value,
+      roomKey,
+      transportMode: targetGroup.transport.mode,
+      signalingUrl: targetGroup.transport.signalingUrl,
+      nostrRelays: targetGroup.transport.nostrRelays,
+      iceServers: targetGroup.transport.iceServers,
       localAudioStream: getProcessedStream(),
       getMyState: () => getMyPublicState(),
       getWatchPartyState: () => state.watchParty,
@@ -168,7 +261,7 @@ export function useCallStore() {
           if (!state.peers[peerId]) {
             state.peers[peerId] = {
               peerId,
-              userId: '',
+              userId: peerId,
               nickname: 'Подключение...',
               avatarId: 'dog',
               isSpeaking: false,
@@ -176,6 +269,7 @@ export function useCallStore() {
               volume: 100,
             }
           }
+          playJoinSound()
         },
         onPeerLeave: (peerId) => {
           if (peerStopWatchers.has(peerId)) {
@@ -201,18 +295,10 @@ export function useCallStore() {
             isSpeaking: state.peers[peerId]?.isSpeaking ?? false,
             volume: initialVolume,
           }
-          if (data.roomName && state.roomName.startsWith('Комната #') && state.roomId) {
-            state.roomName = data.roomName
-            upsertRoom({
-              id: state.roomId,
-              name: data.roomName,
-              lastJoined: Date.now(),
-            })
-          }
 
           setPeerVolume(peerId, initialVolume)
 
-          if ((data as any).isSharingScreen) {
+          if (data.isSharingScreen) {
             state.activeSharerId = peerId
           }
           else if (state.activeSharerId === peerId) {
@@ -231,6 +317,7 @@ export function useCallStore() {
           if (peerStopWatchers.has(peerId)) {
             peerStopWatchers.get(peerId)!()
           }
+
           const stop = watchStreamVolume(stream, (isSpeaking) => {
             if (state.peers[peerId]) {
               state.peers[peerId].isSpeaking = isSpeaking
@@ -241,6 +328,11 @@ export function useCallStore() {
         onChatMessage: (msg) => {
           if (!state.messages.some(m => m.id === msg.id)) {
             state.messages.push(msg)
+            playMessageSound()
+            state.messages.sort((a, b) => a.timestamp - b.timestamp)
+            if (state.roomId) {
+              void persistCallChatMessage(state.roomId, msg)
+            }
           }
         },
         onChatImage: (messageId, blob) => {
@@ -264,13 +356,11 @@ export function useCallStore() {
         },
       },
     })
+    playJoinSound()
   }
-
   function startTabletop(title = 'Игровой стол') {
     if (!state.roomId)
       return
-
-    // Выключаем стрим экрана, если он был активен
     if (state.isSharingScreen) {
       stopScreenShare()
       state.isSharingScreen = false
@@ -278,31 +368,24 @@ export function useCallStore() {
       state.activeScreenStream = null
       broadcastMyState(getMyPublicState())
     }
-
-    // Если включено видео/музыка — сворачиваем её в фон, чтобы музыка играла, а стол был на главном экране
     if (state.watchParty) {
       state.isWatchPartyMinimized = true
     }
-
     const ttState: TabletopSyncState = {
       isActive: true,
       hostPeerId: state.myPeerId || 'local',
       title,
     }
-
     state.tabletop = ttState
     state.isTabletopMinimized = false
     sendTabletopState(ttState)
   }
-
   function toggleTabletopMinimized() {
     state.isTabletopMinimized = !state.isTabletopMinimized
-    // Если разворачиваем стол обратно — сворачиваем плеер
     if (!state.isTabletopMinimized && state.watchParty) {
       state.isWatchPartyMinimized = true
     }
   }
-
   function stopTabletop() {
     if (!state.tabletop)
       return
@@ -310,7 +393,6 @@ export function useCallStore() {
     state.isTabletopMinimized = false
     sendTabletopState(null)
   }
-
   function toggleMute() {
     state.isMuted = !state.isMuted
     setMuted(state.isMuted)
@@ -318,19 +400,16 @@ export function useCallStore() {
       broadcastMyState(getMyPublicState())
     }
   }
-
   async function toggleScreenShare() {
     if (state.tabletop)
       stopTabletop()
     if (state.activeSharerId && state.activeSharerId !== state.myPeerId)
       return
-
     if (state.watchParty) {
       stopWatchParty()
     }
     if (state.activeSharerId && state.activeSharerId !== state.myPeerId)
       return
-
     if (state.isSharingScreen) {
       stopScreenShare()
       state.isSharingScreen = false
@@ -356,33 +435,30 @@ export function useCallStore() {
       }
     }
   }
-
   function changePeerVolume(peerId: string, volume: number) {
     if (state.peers[peerId]) {
       state.peers[peerId].volume = volume
     }
     setPeerVolume(peerId, volume)
   }
-
   async function syncAudioSettings() {
     const audioCfg = profile.value?.audio
     if (!audioCfg)
       return
-
-    // 1. Громкость микрофона и выбор динамиков применяются мгновенно без пересборки потока
     setMicGain(audioCfg.micVolume / 100)
     await setOutputDevice(audioCfg.outputDeviceId)
-
-    // 2. Переинициализируем микрофон только если реально изменили устройство или шумодав
     const isDeviceChanged
       = appliedMicId !== undefined && appliedMicId !== audioCfg.inputDeviceId
     const isRnnoiseChanged
       = appliedRnnoise !== undefined && appliedRnnoise !== audioCfg.noiseSuppression
+    const isCompressorChanged
+      = appliedCompressor !== undefined && appliedCompressor !== audioCfg.useCompressor
 
     appliedMicId = audioCfg.inputDeviceId
     appliedRnnoise = audioCfg.noiseSuppression
+    appliedCompressor = audioCfg.useCompressor
 
-    if ((isDeviceChanged || isRnnoiseChanged) && getProcessedStream()) {
+    if ((isDeviceChanged || isRnnoiseChanged || isCompressorChanged) && getProcessedStream()) {
       await setupAudio()
       const freshStream = getProcessedStream()
       if (state.roomId && freshStream) {
@@ -390,11 +466,9 @@ export function useCallStore() {
       }
     }
   }
-
   function startWatchParty(info: ParsedVideoInfo) {
     if (!state.roomId)
       return
-
     if (state.isSharingScreen) {
       stopScreenShare()
       state.isSharingScreen = false
@@ -402,7 +476,6 @@ export function useCallStore() {
       state.activeScreenStream = null
       broadcastMyState(getMyPublicState())
     }
-
     const wpState: WatchPartySyncState = {
       isActive: true,
       platform: info.platform,
@@ -414,17 +487,14 @@ export function useCallStore() {
       playbackRate: 1,
       updatedAt: Date.now(),
     }
-
     state.watchParty = wpState
     state.isWatchPartyMinimized = false
     sendWatchPartyState(wpState)
   }
-
   function updateWatchPartyState(nextState: WatchPartySyncState) {
     state.watchParty = nextState
     sendWatchPartyState(nextState)
   }
-
   function stopWatchParty() {
     if (!state.watchParty)
       return
@@ -432,30 +502,32 @@ export function useCallStore() {
     state.isWatchPartyMinimized = false
     sendWatchPartyState(null)
   }
-
   function leaveCall() {
     resetTimer()
     peerStopWatchers.forEach(stop => stop())
     peerStopWatchers.clear()
     disconnectFromRoom()
+    if (state.roomId) {
+      void groupSession.setActiveVoiceChannel(null)
+    }
+    for (const msg of state.messages) {
+      if (msg.imageUrl)
+        URL.revokeObjectURL(msg.imageUrl)
+    }
     state.peers = {}
+    state.groupId = null
     state.roomId = null
     state.myPeerId = null
     state.messages = []
     state.isSharingScreen = false
     state.activeSharerId = null
     state.activeScreenStream = null
-    for (const msg of state.messages) {
-      if (msg.imageUrl)
-        URL.revokeObjectURL(msg.imageUrl)
-    }
-    state.messages = []
     state.watchParty = null
     state.isWatchPartyMinimized = false
     state.tabletop = null
     state.isTabletopMinimized = false
+    activeCallRoomKey = null
   }
-
   async function postChatMessage(params: {
     html: string
     plainText: string
@@ -464,16 +536,14 @@ export function useCallStore() {
   }) {
     if (!state.roomId || !profile.value)
       return
-
-    const messageId = crypto.randomUUID()
+    const messageId = PacketCodec.toHex(PacketCodec.generateUuidV7())
     const localImageUrl = params.imageBlob
       ? URL.createObjectURL(params.imageBlob)
       : undefined
-
     const msg: ChatMessage = {
       id: messageId,
+      contextId: state.roomId,
       senderPeerId: state.myPeerId || 'local',
-      senderUserId: profile.value.id,
       authorName: profile.value.nickname,
       avatarId: profile.value.avatarId,
       html: params.html,
@@ -482,15 +552,13 @@ export function useCallStore() {
       replyTo: params.replyTo,
       imageUrl: localImageUrl,
     }
-
     state.messages.push(msg)
     sendChatMessage(msg)
-
+    void persistCallChatMessage(state.roomId, msg)
     if (params.imageBlob) {
       await sendChatImage(messageId, params.imageBlob)
     }
   }
-
   return {
     state: readonly(state),
     isInCall,

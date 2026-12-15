@@ -4,15 +4,26 @@ export interface ChatReplyRef {
   previewText: string
 }
 
+export interface ChatFileOffer {
+  fileId: string
+  fileName: string
+  fileSize: number
+  mimeType: string
+  isStopped?: boolean
+}
+
 export interface ChatMessage {
   id: string
+  contextId: string
   senderPeerId: string
-  senderUserId: string
+
   authorName: string
   avatarId: string
   html: string
   plainText: string
   timestamp: number
   replyTo?: ChatReplyRef
+  hasImage?: boolean
   imageUrl?: string
+  fileOffer?: ChatFileOffer
 }
