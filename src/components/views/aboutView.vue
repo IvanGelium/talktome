@@ -38,13 +38,9 @@ const isTauri = '__TAURI_INTERNALS__' in window
       <section v-if="!isTauri" class="about-section">
         <h3>Десктоп-приложение (с работой в трее)</h3>
         <div class="about-links">
-          <a href="/talktome/downloads/TalkToMe-win.exe" download class="about-btn">
+          <a href="https://github.com/ivanGelium/talktome/releases/latest" download class="about-btn">
             <AppIcon name="download" :size="16" />
-            Скачать для Windows (.exe)
-          </a>
-          <a href="/talktome/downloads/TalkToMe-mac.dmg" download class="about-btn">
-            <AppIcon name="download" :size="16" />
-            Скачать для macOS (.dmg)
+            Скачать для Windows (.exe) и macOS (.dmg)
           </a>
         </div>
       </section>
