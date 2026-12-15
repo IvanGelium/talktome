@@ -343,13 +343,16 @@ export function useDirectSession() {
       return null
     }
 
+    const isMac = navigator.userAgent.includes('Mac')
     localScreenStream = await navigator.mediaDevices.getDisplayMedia({
       video: {
         frameRate: { ideal: 60, max: 60 },
       },
-      audio: true,
+      audio: !isMac,
     })
+
     dmMesh.addStream(localScreenStream)
+
     const track = localScreenStream.getVideoTracks()[0]
     if (track) {
       track.onended = () => {
@@ -359,6 +362,7 @@ export function useDirectSession() {
         localScreenStream = null
       }
     }
+
     return localScreenStream
   }
   async function sendCallSignal(action: 'ring' | 'accept' | 'hangup'): Promise<void> {

@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "TalkToMe",
   "version": "0.1.0",
-  "identifier": "natone.ru",
+  "identifier": "ru.natone.talktome",
   "build": {
     "frontendDist": "../dist-native",
     "devUrl": "http://localhost:5173",

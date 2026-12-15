@@ -394,6 +394,8 @@ export function stopMicStream(): void {
   if (processedStream) {
     processedStream.getTracks().forEach(track => track.stop())
     processedStream = null
+    rnnoiseNode.destroy?.()
+    rnnoiseNode = null
   }
 
   // Если у тебя в модуле хранится исходный поток с getUserMedia (например rawStream / micStream) —

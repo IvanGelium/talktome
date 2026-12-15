@@ -5,7 +5,7 @@ import IdbImage from '@/components/ui/IdbImage.vue'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
-const { openSettings } = useNavigationStore()
+const { openSettings, openAbout } = useNavigationStore()
 const isDark = useDark({
   selector: 'html',
   attribute: 'data-theme',
@@ -23,7 +23,7 @@ const { profile } = useUserStore()
       TalkToMe
     </div>
     <div class="user-block">
-      <div class="user-data" @click="() => console.log(profile)">
+      <div class="user-data">
         <p>{{ profile?.nickname }}</p>
         <AppIcon v-if="!profile?.avatarId" name="user" :size="32" />
         <div v-else class="user-avatar">
@@ -33,6 +33,9 @@ const { profile } = useUserStore()
       <div class="header-icons">
         <div class="icon-button" @click="() => openSettings()">
           <AppIcon name="settings" :size="32" />
+        </div>
+        <div class="icon-button" @click="() => openAbout()">
+          <AppIcon name="circle-question-mark" :size="32" />
         </div>
         <div class="icon-button" @click="() => toggleDark()">
           <AppIcon :name="isDark ? 'sun' : 'moon'" :size="32" />

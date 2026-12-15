@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AddVideoModal from '@/components/call/AddVideoModal.vue'
 import ParticipantCard from '@/components/call/ParticipantCard.vue'
 import SoundpadModal from '@/components/call/SoundpadModal.vue'
@@ -132,14 +132,27 @@ function toggleFullscreen() {
     videoElRef.value.requestFullscreen()
   }
 }
+
+watch(
+  [
+    () => callState.activeScreenStream,
+    videoElRef,
+  ],
+  ([stream, el]: any[]) => {
+    if (el && el.srcObject !== stream) {
+      el.srcObject = stream ?? null
+    }
+  },
+  { immediate: true, flush: 'post' },
+)
 </script>
 
 <template>
   <div class="call-view">
     <!-- Пустое состояние -->
     <div v-if="!isInCall" class="empty-stage">
-      <h2>Нет активного звонка</h2>
-      <p>Выбери комнату слева или создай новую, чтобы позвать друзей</p>
+      <h2>Нет активного звонка или чата</h2>
+      <p>Выбери комнату слева или создай группу, чтобы позвать друзей</p>
     </div>
 
     <!-- Активный звонок -->
@@ -164,7 +177,6 @@ function toggleFullscreen() {
         {{ callState.errorMsg }}
       </div>
 
-      <!-- 1. Живой плеер WatchParty (при сворачивании уходит в фон 1x1px, не обрывая звук) -->
       <div
         v-if="callState.watchParty"
         :class="callState.isWatchPartyMinimized ? 'wp-background-host' : 'screen-stage'"
@@ -217,7 +229,7 @@ function toggleFullscreen() {
               <span>Стрим: <strong>{{ activeSharerName }}</strong></span>
               <div class="screen-player__actions">
                 <UiButton size="sm" variant="ghost" @click="isCarouselCollapsed = !isCarouselCollapsed">
-                  <AppIcon :name="isCarouselCollapsed ? 'chevronDown' : 'chevronUp'" :size="14" />
+                  <AppIcon :name="isCarouselCollapsed ? 'chevron-down' : 'chevron-up'" :size="14" />
                   {{ isCarouselCollapsed ? 'Показать участников' : 'Свернуть участников' }}
                 </UiButton>
                 <UiButton size="sm" variant="ghost" @click="toggleFullscreen">
@@ -232,8 +244,8 @@ function toggleFullscreen() {
               autoplay
               playsinline
               :muted="callState.activeSharerId === callState.myPeerId"
-              :srcObject.prop="callState.activeScreenStream"
             />
+            <!-- :srcObject.prop="callState.activeScreenStream" -->
           </div>
         </div>
 
@@ -252,7 +264,7 @@ function toggleFullscreen() {
           </div>
         </template>
 
-        <div v-else class="call-grid" :class="gridClass">
+        <div v-else-if="!callState.activeScreenStream" class="call-grid" :class="gridClass">
           <ParticipantCard
             v-for="person in allParticipants"
             :key="person.peerId"
@@ -264,7 +276,6 @@ function toggleFullscreen() {
         </div>
       </template>
 
-      <!-- Нижняя панель управления -->
       <footer class="call-controls">
         <UiButton
           :variant="callState.isMuted ? 'danger' : 'secondary'"
@@ -312,7 +323,6 @@ function toggleFullscreen() {
       </footer>
     </template>
 
-    <!-- Контекстный попап по правому клику на участника -->
     <UiDialog
       v-model="contextMenuOpen"
       mode="popup"

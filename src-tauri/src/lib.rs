@@ -14,9 +14,11 @@ pub fn run() {
             let show_i = MenuItem::with_id(app, "show", "Открыть TalkToMe", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
-
+            let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/logo-tray.png"))
+                .expect("failed to load tray icon");
             let _tray = TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(tray_icon)
+                .icon_as_template(true)
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {

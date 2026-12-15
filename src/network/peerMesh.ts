@@ -78,6 +78,7 @@ export class PeerMesh implements RoomNetwork {
           .find(t => t.sender.track === null && t.receiver.track?.kind === track.kind)
 
         if (transceiver) {
+          transceiver.direction = 'sendrecv'
           void transceiver.sender.replaceTrack(track)
         }
         else {
@@ -285,10 +286,7 @@ export class PeerMesh implements RoomNetwork {
   private async createAndSendOffer(remoteId: string, ctx: PeerContext): Promise<void> {
     try {
       ctx.makingOffer = true
-      const offer = await ctx.pc.createOffer()
-      const transformed = this.transformSdp(offer)
-      await ctx.pc.setLocalDescription(transformed)
-
+      await ctx.pc.setLocalDescription()
       if (ctx.pc.localDescription) {
         this.signaling.send({
           kind: 'offer',
@@ -297,6 +295,9 @@ export class PeerMesh implements RoomNetwork {
           sdp: ctx.pc.localDescription,
         })
       }
+    }
+    catch (err) {
+      console.warn(`[PeerMesh] Offer retry with ${remoteId}:`, err)
     }
     finally {
       ctx.makingOffer = false

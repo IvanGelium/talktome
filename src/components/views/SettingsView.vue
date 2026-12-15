@@ -154,13 +154,16 @@ async function handleRestoreFile(event: Event) {
     console.warn(`Ошибка восстановления резервной копии: ${String(err)}`)
   }
 }
+const confirmWipeStep = ref(false)
 
 async function handleWipeDatabase() {
-  // eslint-disable-next-line no-alert
-  const confirmed = window.confirm('Удалить все локальные данные, группы, историю и криптопаспорт?')
-  if (!confirmed)
+  if (!confirmWipeStep.value) {
+    confirmWipeStep.value = true
+    window.setTimeout(() => {
+      confirmWipeStep.value = false
+    }, 4000)
     return
-
+  }
   await dbService.wipeDatabase()
   localStorage.removeItem('talktome:files:stopped')
   localStorage.removeItem('talktome:files:completed')
@@ -372,7 +375,7 @@ async function handlePlayTest() {
 
         <UiButton variant="danger" size="sm" @click="handleWipeDatabase">
           <AppIcon name="trash" :size="14" />
-          Сбросить все данные
+          {{ confirmWipeStep ? 'Нажмите ещё раз для подтверждения!' : 'Сбросить все данные' }}
         </UiButton>
       </div>
     </section>

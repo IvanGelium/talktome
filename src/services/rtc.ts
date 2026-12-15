@@ -484,11 +484,12 @@ export async function startScreenShare(onStoppedCallback?: () => void): Promise<
   if (!mesh)
     return null
 
+  const isMac = navigator.userAgent.includes('Mac')
   screenStream = await navigator.mediaDevices.getDisplayMedia({
     video: {
       frameRate: { ideal: 60, max: 60 },
     },
-    audio: true,
+    audio: !isMac,
   })
 
   mesh.addStream(screenStream)

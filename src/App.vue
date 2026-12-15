@@ -3,6 +3,7 @@ import { onMounted } from 'vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
 import Header from '@/components/layout/Header.vue'
 import Sidebar from '@/components/layout/Sidebar.vue'
+import AboutView from '@/components/views/aboutView.vue'
 import CallView from '@/components/views/CallView.vue'
 import GroupSettingsView from '@/components/views/GroupSettingsView.vue'
 import SettingsView from '@/components/views/SettingsView.vue'
@@ -136,6 +137,7 @@ onMounted(async () => {
         <ChatPanel v-else-if="screen === 'chat' || screen === 'dm'" mode="main" />
         <GroupSettingsView v-else-if="screen === 'group-settings'" />
         <SettingsView v-else-if="screen === 'settings'" />
+        <AboutView v-else-if="screen === 'about'" />
       </main>
       <ChatPanel v-if="callStore.isInCall.value" mode="sidebar" />
     </div>

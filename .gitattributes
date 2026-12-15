@@ -1,0 +1,4 @@
+src/thirdParty/** linguist-vendored
+server/vendor/** linguist-vendored
+src-tauri/** linguist-vendored
+

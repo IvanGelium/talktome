@@ -214,6 +214,7 @@ export function useCallStore() {
       state.errorMsg = 'Группа или криптопаспорт не найдены'
       return
     }
+    leaveCall()
 
     startTimer()
     preloadYouTubeApi().catch(() => {})
@@ -222,8 +223,6 @@ export function useCallStore() {
       if (!getProcessedStream())
         return
     }
-
-    leaveCall()
 
     const channel = targetGroup.channels.find(c => c.id === params.roomId)
     state.groupId = targetGroup.id
@@ -401,7 +400,12 @@ export function useCallStore() {
       broadcastMyState(getMyPublicState())
     }
   }
+  let isStartingScreenShare = false
+
   async function toggleScreenShare() {
+    if (isStartingScreenShare)
+      return
+
     if (state.tabletop)
       stopTabletop()
     if (state.activeSharerId && state.activeSharerId !== state.myPeerId)
@@ -419,6 +423,8 @@ export function useCallStore() {
       broadcastMyState(getMyPublicState())
     }
     else {
+      isStartingScreenShare = true
+
       try {
         const stream = await startScreenShare(() => {
           state.isSharingScreen = false
@@ -427,12 +433,15 @@ export function useCallStore() {
           broadcastMyState(getMyPublicState())
         })
         state.isSharingScreen = true
-        state.activeSharerId = state.myPeerId
+        state.activeSharerId = state.myPeerId || profile.value?.id || 'local'
         state.activeScreenStream = stream
         broadcastMyState(getMyPublicState())
       }
       catch (err) {
         console.warn('Отмена демонстрации экрана:', err)
+      }
+      finally {
+        isStartingScreenShare = false
       }
     }
   }

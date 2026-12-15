@@ -16,6 +16,8 @@ import { CryptoEngine } from '@/core/crypto'
 import { dbService } from '@/services/indexDb'
 import { normalizeUserProfile } from '@/utils/defaultUser'
 
+const PUBLIC_APP_URL = 'https://natone.ru'
+
 const state = reactive<UserContextState>({
   identity: null,
   profile: null,
@@ -263,13 +265,17 @@ export function useUserStore() {
     await dbService.saveGroup(group)
   }
 
-  /** Сгенерировать инвайт-ссылку для текущей группы */
   function buildGroupInviteUrl(group: GroupRecord): string {
-    const base = `${window.location.origin}${window.location.pathname}`
-    // Если используется кастомный сервер (не дефолтный), добавляем его в ссылку
-    const serverParam = group.transport.mode === 'custom' && group.transport.signalingUrl
-      ? `:${encodeURIComponent(group.transport.signalingUrl)}`
-      : ''
+    const base = '__TAURI_INTERNALS__' in window
+      ? PUBLIC_APP_URL
+      : `${window.location.origin}${window.location.pathname}`
+
+    const serverParam = group.transport.mode === 'public'
+      ? ':public'
+      : (group.transport.signalingUrl && group.transport.signalingUrl !== 'wss://natone.ru/talktome/ws'
+          ? `:${encodeURIComponent(group.transport.signalingUrl)}`
+          : '')
+
     return `${base}#g:${group.id}:${group.secretKeyBase64}${serverParam}`
   }
 

@@ -222,28 +222,28 @@ async function handleJoinByInvite() {
 
 <template>
   <div class="group-settings">
+    <div v-if="!isEditMode" class="group-settings__card">
+      <h2 class="group-settings__title">
+        Войти по приглашению
+      </h2>
+      <div class="invite-join-row">
+        <input
+          v-model="inviteLinkInput"
+          type="text"
+          class="form-input"
+          placeholder="Вставьте ссылку вида https://...#g:..."
+          @keyup.enter="handleJoinByInvite"
+        >
+        <UiButton variant="primary" :disabled="!inviteLinkInput.trim()" @click="handleJoinByInvite">
+          Войти
+        </UiButton>
+      </div>
+      <span v-if="inviteError" class="invite-error">{{ inviteError }}</span>
+    </div>
     <div class="group-settings__card">
       <h2 class="group-settings__title">
         {{ isEditMode ? 'Настройки группы' : 'Создать новую группу' }}
       </h2>
-      <div v-if="!isEditMode" class="group-settings__card">
-        <h2 class="group-settings__title">
-          Войти по приглашению
-        </h2>
-        <div class="invite-join-row">
-          <input
-            v-model="inviteLinkInput"
-            type="text"
-            class="form-input"
-            placeholder="Вставьте ссылку вида https://...#g:..."
-            @keyup.enter="handleJoinByInvite"
-          >
-          <UiButton variant="primary" :disabled="!inviteLinkInput.trim()" @click="handleJoinByInvite">
-            Войти
-          </UiButton>
-        </div>
-        <span v-if="inviteError" class="invite-error">{{ inviteError }}</span>
-      </div>
 
       <!-- Обложка группы -->
       <div class="form-group">
