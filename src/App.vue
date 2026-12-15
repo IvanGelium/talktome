@@ -90,6 +90,28 @@ async function handleInviteHash() {
 onMounted(async () => {
   await userStore.initUserStore()
 
+  const isTauri = '__TAURI_INTERNALS__' in window
+
+  if (isTauri) {
+    const { listen } = await import('@tauri-apps/api/event')
+    await listen<string>('deep-link-url', async (event) => {
+      const url = new URL(event.payload)
+      if (url.hash) {
+        window.location.hash = url.hash
+        await handleInviteHash()
+      }
+    })
+  }
+  else if (window.location.hash.startsWith('#g:')) {
+  // Пробуем открыть ссылку в нативном клиенте, если он установлен на ПК
+    const nativeUrl = `talktome://join${window.location.hash}`
+    const iframe = document.createElement('iframe')
+    iframe.style.display = 'none'
+    iframe.src = nativeUrl
+    document.body.appendChild(iframe)
+    window.setTimeout(() => iframe.remove(), 1500)
+  }
+
   // Запускаем фоновый прием входящих ЛС и звонков 1-на-1
   const defaultTransport = userStore.activeGroup.value?.transport
   void directSession.startPersonalInbox(defaultTransport)

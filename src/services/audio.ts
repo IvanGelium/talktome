@@ -235,6 +235,12 @@ export function watchStreamVolume(
   }
 }
 
+function stopMeter() {
+  if (meterRaf) {
+    cancelAnimationFrame(meterRaf)
+  }
+}
+
 function startMeter(onLevel: (level: number) => void): void {
   if (meterRaf) {
     cancelAnimationFrame(meterRaf)
@@ -380,4 +386,26 @@ export function playMessageSound(): void {
   catch {
     // Игнорируем блокировку автоплея
   }
+}
+
+export function stopMicStream(): void {
+  stopMeter()
+
+  if (processedStream) {
+    processedStream.getTracks().forEach(track => track.stop())
+    processedStream = null
+  }
+
+  // Если у тебя в модуле хранится исходный поток с getUserMedia (например rawStream / micStream) —
+  // обязательно останови его треки тоже, чтобы погас системный индикатор микрофона:
+  if (typeof rawMicStream !== 'undefined' && rawMicStream) {
+    rawMicStream.getTracks().forEach((track: MediaStreamTrack) => track.stop())
+    rawMicStream = null
+  }
+
+  gainNode?.disconnect()
+  analyser?.disconnect()
+  compressor?.disconnect()
+  highpass?.disconnect()
+  rnnoiseNode?.disconnect()
 }

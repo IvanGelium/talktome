@@ -195,6 +195,29 @@ async function handleDeleteGroup() {
   await userStore.removeGroup(id)
   openCall()
 }
+
+const inviteLinkInput = ref('')
+const inviteError = ref('')
+
+async function handleJoinByInvite() {
+  inviteError.value = ''
+  const group = await userStore.joinGroupByInviteString(inviteLinkInput.value)
+  if (!group) {
+    inviteError.value = 'Неверный формат ссылки-приглашения'
+    return
+  }
+
+  inviteLinkInput.value = ''
+  const firstText = group.channels.find(c => c.kind === 'text')
+  if (firstText) {
+    await chatStore.openGroupTextChannel(group.id, firstText.id)
+    openChat()
+  }
+  else {
+    await groupSession.joinGroupSession(group)
+    openCall()
+  }
+}
 </script>
 
 <template>
@@ -203,6 +226,24 @@ async function handleDeleteGroup() {
       <h2 class="group-settings__title">
         {{ isEditMode ? 'Настройки группы' : 'Создать новую группу' }}
       </h2>
+      <div v-if="!isEditMode" class="group-settings__card">
+        <h2 class="group-settings__title">
+          Войти по приглашению
+        </h2>
+        <div class="invite-join-row">
+          <input
+            v-model="inviteLinkInput"
+            type="text"
+            class="form-input"
+            placeholder="Вставьте ссылку вида https://...#g:..."
+            @keyup.enter="handleJoinByInvite"
+          >
+          <UiButton variant="primary" :disabled="!inviteLinkInput.trim()" @click="handleJoinByInvite">
+            Войти
+          </UiButton>
+        </div>
+        <span v-if="inviteError" class="invite-error">{{ inviteError }}</span>
+      </div>
 
       <!-- Обложка группы -->
       <div class="form-group">
@@ -471,5 +512,29 @@ async function handleDeleteGroup() {
   margin-top: var(--space-sm);
   padding-top: var(--space-md);
   border-top: 1px solid var(--border-color);
+}
+
+.group-settings {
+  padding: var(--space-lg);
+  max-width: 600px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.invite-join-row {
+  display: flex;
+  gap: var(--space-sm);
+}
+
+.invite-join-row .form-input {
+  flex: 1;
+}
+
+.invite-error {
+  font-size: var(--text-xs);
+  color: var(--status-danger);
 }
 </style>

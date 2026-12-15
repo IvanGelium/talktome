@@ -5,32 +5,44 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import vueDevTools from 'vite-plugin-vue-devtools'
 // https://vite.dev/config/
-export default defineConfig({
-  base: '/talktome/',
-  plugins: [
-    vue(),
-    vueDevTools(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,webp,webm,wasm}'],
-        cleanupOutdatedCaches: true,
-        skipWaiting: true,
-        clientsClaim: true,
-      },
-      manifest: {
-        name: 'TalkToMe',
-        short_name: 'TalkToMe',
-        theme_color: '#0f1724',
-        background_color: '#0f1724',
-        display: 'standalone',
-      },
-    }),
+export default defineConfig(({ command, mode }) => {
+  const isWebProd = command === 'build' && mode !== 'native'
 
-  ],
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
+  return {
+    base: isWebProd ? '/talktome/' : '/',
+
+    build: {
+      outDir: mode === 'native'
+        ? 'dist-native'
+        : 'dist',
+
+      emptyOutDir: true,
     },
-  },
+    plugins: [
+      vue(),
+      vueDevTools(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,png,webp,webm,wasm}'],
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
+        },
+        manifest: {
+          name: 'TalkToMe',
+          short_name: 'TalkToMe',
+          theme_color: '#0f1724',
+          background_color: '#0f1724',
+          display: 'standalone',
+        },
+      }),
+
+    ],
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    },
+  }
 })

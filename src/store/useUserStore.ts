@@ -282,6 +282,63 @@ export function useUserStore() {
     await dbService.saveGroup(JSON.parse(JSON.stringify(group)))
   }
 
+  async function joinGroupByInviteString(rawInput: string): Promise<GroupRecord | null> {
+    const trimmed = rawInput.trim()
+    const hashIndex = trimmed.indexOf('#g:')
+    if (hashIndex === -1)
+      return null
+
+    // Формат: #g:<groupId>:<secretKeyBase64>[:<encodedTransportParam>]
+    const parts = trimmed.slice(hashIndex + 3).split(':')
+    const groupId = parts[0]
+    const secretKeyBase64 = parts[1]
+    const encodedTransport = parts[2]
+
+    if (!groupId || !secretKeyBase64)
+      return null
+
+    let group = state.groups.find(g => g.id === groupId)
+    if (!group) {
+      const transportParam = encodedTransport
+        ? decodeURIComponent(encodedTransport)
+        : undefined
+      const now = Date.now()
+      const defaultChannels = await deriveDefaultChannels(groupId, now)
+
+      const transport = transportParam === 'public'
+        ? {
+            mode: 'public' as const,
+            iceServers: [
+              { urls: 'stun:natone.ru:3478' },
+            ],
+          }
+        : {
+            mode: 'custom' as const,
+            signalingUrl: transportParam || 'wss://natone.ru/talktome/ws',
+            iceServers: [
+              { urls: 'stun:natone.ru:3478' },
+            ],
+          }
+
+      group = {
+        id: groupId,
+        name: `Группа #${groupId.slice(0, 6)}`,
+        secretKeyBase64,
+        scaleMode: 'small',
+        transport,
+        channels: defaultChannels,
+        memberIds: state.profile
+          ? [state.profile.id]
+          : [],
+        lastJoined: now,
+        updatedAt: 0,
+      }
+      await upsertGroup(group)
+    }
+
+    return group
+  }
+
   return {
     state: readonly(state),
     identity,
@@ -290,7 +347,7 @@ export function useUserStore() {
     groups,
     activeGroup,
     isReady,
-
+    joinGroupByInviteString,
     initUserStore,
     selectGroup,
     selectTextChannel,

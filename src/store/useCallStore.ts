@@ -15,6 +15,7 @@ import {
   playMessageSound,
   setMicGain,
   setMuted,
+  stopMicStream,
   watchStreamVolume,
 } from '@/services/audio'
 import { useGroupSession } from '@/services/groupSession'
@@ -514,6 +515,7 @@ export function useCallStore() {
       if (msg.imageUrl)
         URL.revokeObjectURL(msg.imageUrl)
     }
+    stopMicStream()
     state.peers = {}
     state.groupId = null
     state.roomId = null

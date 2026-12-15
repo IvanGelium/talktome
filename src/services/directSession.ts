@@ -10,7 +10,7 @@ import { CryptoEngine } from '@/core/crypto'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
-import { getAudioContext, playMessageSound } from '@/services/audio'
+import { getAudioContext, playMessageSound, stopMicStream } from '@/services/audio'
 import { useFileShare } from '@/services/fileShare'
 import { dbService } from '@/services/indexDb'
 import { useUserStore } from '@/store/useUserStore'
@@ -329,6 +329,7 @@ export function useDirectSession() {
     dmState.callStatus = 'idle'
     dmState.incomingCallFrom = null
     dmState.remoteScreenStream = null
+    stopMicStream()
   }
 
   async function toggleDirectScreenShare(): Promise<MediaStream | null> {
