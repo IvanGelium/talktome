@@ -9,8 +9,8 @@ if [ ! -f /swapfile ]; then
     echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-chmod +x ./relay
-mv ./relay /usr/local/bin/relay
+chmod +x ./relay.new
+mv ./relay.new /usr/local/bin/relay
 
 if command -v ufw &> /dev/null; then
     ufw allow 22/tcp
