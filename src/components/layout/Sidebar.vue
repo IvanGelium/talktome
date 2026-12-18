@@ -258,8 +258,8 @@ function getGroupMembersDisplay(group: GroupRecord) {
               :name="expandedGroups[group.id] ? 'chevron-down' : 'chevron-right'"
               :size="16"
             />
-            <div class="group-header__cover">
-              <IdbImage v-if="group.coverKey" :file-key="group.coverKey" store-type="assets" />
+            <div v-if="group.coverKey" class="group-header__cover">
+              <IdbImage :file-key="group.coverKey" store-type="assets" />
             </div>
 
             <span class="group-header__name">{{ group.name }}</span>

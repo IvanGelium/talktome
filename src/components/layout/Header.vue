@@ -1,6 +1,6 @@
 <script setup lang="tsx" vapor>
 import { useDark, useToggle } from '@vueuse/core'
-import logoSymbol from '@/assets/brand/talktome-symbol.svg'
+import talktomeLogo from '@/assets/brand/talktome-logo.svg'
 import DesktopWindowControls from '@/components/layout/DesktopWindowControls.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
@@ -22,8 +22,7 @@ const isDesktop = '__TAURI_INTERNALS__' in window
 <template>
   <div class="main-header" :class="{ 'main-header--desktop': isDesktop }" data-tauri-drag-region>
     <div class="header-logo" data-tauri-drag-region>
-      <img :src="logoSymbol" alt="" class="header-logo__mark" draggable="false">
-      TalkToMe
+      <img :src="talktomeLogo" alt="TalkToMe" class="header-logo__image" draggable="false">
     </div>
     <div class="user-block">
       <div class="user-data">
@@ -71,20 +70,15 @@ const isDesktop = '__TAURI_INTERNALS__' in window
 }
 
 .header-logo {
-  font-size: var(--text-2xl);
   display: flex;
-  gap: 8px;
-  font-weight: bold;
+  align-items: center;
   cursor: default;
 }
 
-.header-logo :deep(.app-icon) {
-  pointer-events: none;
-}
-
-.header-logo__mark {
-  width: 40px;
-  height: 40px;
+.header-logo__image {
+  display: block;
+  width: auto;
+  height: 46px;
   object-fit: contain;
   pointer-events: none;
   user-select: none;

@@ -1,46 +1,46 @@
 /*
- * Тёплая «настольная» палитра: кожа, бумага и латунь вместо холодных
- * системных цветов приложения. Используется только внутри tabletop UI.
+ * Мягкая сине-голубая палитра настолки: чуть светлее основного интерфейса,
+ * чтобы игровой слой не контрастировал с приложением в обычном окне.
  */
 :root {
-  --tt-bg: #ebe0cc;
-  --tt-surface: #f8eedb;
-  --tt-surface-hover: #f0dfc4;
-  --tt-input: #fff8eb;
-  --tt-border: #c6ab85;
-  --tt-text: #34271d;
-  --tt-text-secondary: #6d5741;
-  --tt-text-muted: #917d68;
-  --tt-accent: #9c5b28;
-  --tt-accent-soft: #f0d7b2;
-  --tt-on-accent: #fff8eb;
-  --tt-danger: #b3473e;
-  --tt-on-danger: #fff8eb;
-  --tt-overlay: rgba(32, 22, 14, 0.55);
-  --tt-shadow-sm: 0 2px 6px rgba(73, 48, 22, 0.14);
-  --tt-shadow-md: 0 10px 28px rgba(44, 28, 12, 0.2);
-  --tt-shadow-chip: drop-shadow(0 6px 14px rgba(44, 28, 12, 0.24));
+  --tt-bg: #e8f4fd;
+  --tt-surface: #f5fbff;
+  --tt-surface-hover: #deeffb;
+  --tt-input: #ffffff;
+  --tt-border: #b3d2e8;
+  --tt-text: #17354b;
+  --tt-text-secondary: #42677f;
+  --tt-text-muted: #7895aa;
+  --tt-accent: #3f91cc;
+  --tt-accent-soft: #d6ecfa;
+  --tt-on-accent: #ffffff;
+  --tt-danger: #c25f5b;
+  --tt-on-danger: #ffffff;
+  --tt-overlay: rgba(27, 54, 78, 0.38);
+  --tt-shadow-sm: 0 2px 6px rgba(41, 86, 116, 0.12);
+  --tt-shadow-md: 0 10px 28px rgba(32, 79, 111, 0.17);
+  --tt-shadow-chip: drop-shadow(0 6px 14px rgba(32, 79, 111, 0.2));
   --tt-radius-sm: 6px;
   --tt-radius-md: 10px;
   --tt-radius-lg: 14px;
 }
 
 [data-theme='dark'] {
-  --tt-bg: #1c1915;
-  --tt-surface: #2a241d;
-  --tt-surface-hover: #382e24;
-  --tt-input: #211c17;
-  --tt-border: #5d4c3b;
-  --tt-text: #f1e3ca;
-  --tt-text-secondary: #c6b196;
-  --tt-text-muted: #95816b;
-  --tt-accent: #dba968;
-  --tt-accent-soft: rgba(219, 169, 104, 0.18);
-  --tt-on-accent: #1d160f;
-  --tt-danger: #e17d70;
-  --tt-on-danger: #1d160f;
-  --tt-overlay: rgba(0, 0, 0, 0.62);
-  --tt-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
-  --tt-shadow-md: 0 12px 34px rgba(0, 0, 0, 0.5);
-  --tt-shadow-chip: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.45));
+  --tt-bg: #1a2d44;
+  --tt-surface: #223b56;
+  --tt-surface-hover: #2c4c6d;
+  --tt-input: #1b324a;
+  --tt-border: #3c5e80;
+  --tt-text: #eaf4ff;
+  --tt-text-secondary: #b8cfe6;
+  --tt-text-muted: #8ba9c5;
+  --tt-accent: #8bc8f3;
+  --tt-accent-soft: rgba(139, 200, 243, 0.18);
+  --tt-on-accent: #11243a;
+  --tt-danger: #ee9189;
+  --tt-on-danger: #241211;
+  --tt-overlay: rgba(4, 15, 28, 0.62);
+  --tt-shadow-sm: 0 2px 6px rgba(2, 11, 20, 0.3);
+  --tt-shadow-md: 0 12px 34px rgba(2, 11, 20, 0.42);
+  --tt-shadow-chip: drop-shadow(0 6px 16px rgba(2, 11, 20, 0.35));
 }
