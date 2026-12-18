@@ -1,4 +1,3 @@
-
 export interface BaseShapeDef {
   id: string
   name: string
