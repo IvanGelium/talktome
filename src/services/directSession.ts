@@ -7,6 +7,7 @@ import type { PeerRecord } from '@/types/user'
 import { reactive, readonly } from 'vue'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
+import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
@@ -218,8 +219,6 @@ export function useDirectSession() {
       return
 
     const { contextId } = await derivePairSecrets(profile.id, activeFriendId)
-    const packetId = PacketCodec.generateUuidV7(msg.timestamp)
-    const packetIdHex = PacketCodec.toHex(packetId)
 
     const networkMsg: ChatMessage = {
       ...msg,
@@ -227,17 +226,10 @@ export function useDirectSession() {
       imageUrl: undefined,
     }
 
-    const rawPacket = await PacketCodec.pack({
-      type: PacketType.MSG,
+    const { rawPacket, packetIdHex } = await packChatMessage({
       identity,
       groupKey: activeDmKey,
-      packetId,
-      fields: new Map([
-        [
-          TlvTag.TEXT,
-          PacketCodec.encodeText(JSON.stringify(networkMsg)),
-        ],
-      ]),
+      message: networkMsg,
     })
 
     seenDmPackets.add(packetIdHex)
@@ -423,10 +415,9 @@ export function useDirectSession() {
         return
       seenDmPackets.add(packetIdHex)
       if (packet.type === PacketType.MSG) {
-        const json = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-        if (!json)
+        const msg = decodeChatMessage(packet)
+        if (!msg)
           return
-        const msg = JSON.parse(json) as ChatMessage
         const ts = PacketCodec.extractTimestamp(packet.packetId)
         await callDbService.saveMessagePacket({
           packetIdHex,
@@ -525,10 +516,8 @@ export function useDirectSession() {
     const list: ChatMessage[] = []
     for (const rec of records) {
       try {
-        const pkt = await PacketCodec.unpack(rec.rawPacket, pairKey)
-        const json = PacketCodec.decodeText(pkt.fields.get(TlvTag.TEXT))
-        if (json) {
-          const msg = JSON.parse(json) as ChatMessage
+        const msg = await unpackChatMessage(rec.rawPacket, pairKey)
+        if (msg) {
           if (msg.hasImage) {
             const cachedBlob = await mediaDbService.getMediaBlob(msg.id)
             if (cachedBlob) {

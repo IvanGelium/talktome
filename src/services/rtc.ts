@@ -5,6 +5,7 @@ import type { WatchPartySyncState } from '@/services/videoProviders'
 import type { ChatMessage } from '@/types/chat'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
+import { createChatMessageFields, decodeChatMessage } from '@/features/chat/messagePackets'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
@@ -219,11 +220,10 @@ export async function connectToRoom(params: {
 
               const idHex = PacketCodec.toHex(unpacked.packetId)
               const ts = PacketCodec.extractTimestamp(unpacked.packetId)
-              const json = PacketCodec.decodeText(unpacked.fields.get(TlvTag.TEXT))
-              if (!json)
+              const msg = decodeChatMessage(unpacked)
+              if (!msg)
                 continue
 
-              const msg = JSON.parse(json) as ChatMessage
               await callDbService.saveMessagePacket({
                 packetIdHex: idHex,
                 groupId: `call:${roomId}`,
@@ -319,9 +319,8 @@ export async function connectToRoom(params: {
           break
         }
         case PacketType.MSG: {
-          const json = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
-          if (json) {
-            const msg = JSON.parse(json) as ChatMessage
+          const msg = decodeChatMessage(decoded)
+          if (msg) {
             callbacks.onChatMessage?.(msg)
           }
           break
@@ -543,13 +542,7 @@ export function replaceLocalAudioStream(newStream: MediaStream): void {
   }
 }
 export function sendChatMessage(msg: ChatMessage, targetPeerId?: string): void {
-  const fields = new Map<number, Bytes>([
-    [
-      TlvTag.TEXT,
-      PacketCodec.encodeText(JSON.stringify(msg)),
-    ],
-  ])
-  void sendBinaryEvent(PacketType.MSG, fields, targetPeerId)
+  void sendBinaryEvent(PacketType.MSG, createChatMessageFields(msg), targetPeerId)
 }
 export async function sendChatImage(messageId: string, blob: Blob): Promise<void> {
   const rawBytes = new Uint8Array(await blob.arrayBuffer())

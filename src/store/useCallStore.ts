@@ -5,8 +5,9 @@ import type { ChatMessage, ChatReplyRef } from '@/types/chat'
 import { useTitle } from '@vueuse/core'
 import { computed, reactive, readonly } from 'vue'
 import { useCallTimer } from '@/composables/useCallTimer'
-import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
+import { PacketCodec } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
+import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
 import {
   applySpeakerToElement,
   getProcessedStream,
@@ -167,10 +168,9 @@ export function useCallStore() {
     const list: ChatMessage[] = []
     for (const rec of records) {
       try {
-        const pkt = await PacketCodec.unpack(rec.rawPacket, roomKey)
-        const json = PacketCodec.decodeText(pkt.fields.get(TlvTag.TEXT))
-        if (json)
-          list.push(JSON.parse(json) as ChatMessage)
+        const msg = await unpackChatMessage(rec.rawPacket, roomKey)
+        if (msg)
+          list.push(msg)
       }
       catch {}
     }
@@ -180,22 +180,13 @@ export function useCallStore() {
   async function persistCallChatMessage(roomId: string, msg: ChatMessage) {
     if (!identity.value || !activeCallRoomKey)
       return
-    const packetId = PacketCodec.generateUuidV7(msg.timestamp)
-    const packetIdHex = PacketCodec.toHex(packetId)
 
     // Сохраняем копию без временного blob-URL картинки
     const cleanMsg: ChatMessage = { ...msg, imageUrl: undefined }
-    const rawPacket = await PacketCodec.pack({
-      type: PacketType.MSG,
+    const { rawPacket, packetIdHex } = await packChatMessage({
       identity: identity.value,
       groupKey: activeCallRoomKey,
-      packetId,
-      fields: new Map([
-        [
-          TlvTag.TEXT,
-          PacketCodec.encodeText(JSON.stringify(cleanMsg)),
-        ],
-      ]),
+      message: cleanMsg,
     })
 
     await callDbService.saveMessagePacket({

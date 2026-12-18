@@ -5,6 +5,7 @@ import type { GroupChannel, GroupRecord, UserProfile } from '@/types/user'
 import { reactive, readonly } from 'vue'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
+import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
@@ -275,10 +276,8 @@ export function useGroupSession() {
     const decodedMessages: ChatMessage[] = []
     for (const rec of filtered) {
       try {
-        const packet = await PacketCodec.unpack(rec.rawPacket, activeGroupKey)
-        const json = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-        if (json) {
-          const msg = JSON.parse(json) as ChatMessage
+        const msg = await unpackChatMessage(rec.rawPacket, activeGroupKey)
+        if (msg) {
           if (msg.hasImage) {
             const cachedBlob = await mediaDbService.getMediaBlob(msg.id)
             if (cachedBlob) {
@@ -305,8 +304,6 @@ export function useGroupSession() {
     if (!groupMesh || !activeIdentity || !activeGroupKey || !activeGroup)
       return
 
-    const packetId = PacketCodec.generateUuidV7(msg.timestamp)
-    const packetIdHex = PacketCodec.toHex(packetId)
     const channelIdBytes = hexToBytes16(channelId)
 
     const networkMsg: ChatMessage = {
@@ -315,18 +312,11 @@ export function useGroupSession() {
       imageUrl: undefined,
     }
 
-    const rawPacket = await PacketCodec.pack({
-      type: PacketType.MSG,
+    const { rawPacket, packetIdHex } = await packChatMessage({
       identity: activeIdentity,
       groupKey: activeGroupKey,
       channelId: channelIdBytes,
-      packetId,
-      fields: new Map([
-        [
-          TlvTag.TEXT,
-          PacketCodec.encodeText(JSON.stringify(networkMsg)),
-        ],
-      ]),
+      message: networkMsg,
     })
 
     seenPackets.add(packetIdHex)
@@ -632,10 +622,9 @@ export function useGroupSession() {
         case PacketType.MSG: {
           const channelIdHex = PacketCodec.toHex(packet.channelId)
           const timestamp = PacketCodec.extractTimestamp(packet.packetId)
-          const json = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          if (!json)
+          const msg = decodeChatMessage(packet)
+          if (!msg)
             break
-          const msg = JSON.parse(json) as ChatMessage
           await callDbService.saveMessagePacket({
             packetIdHex,
             groupId: activeGroup.id,
@@ -690,6 +679,8 @@ export function useGroupSession() {
             try {
               const unpacked = await PacketCodec.unpack(pktBytes, activeGroupKey)
               if (unpacked.type !== PacketType.MSG)
+                continue
+              if (!decodeChatMessage(unpacked))
                 continue
               const idHex = PacketCodec.toHex(unpacked.packetId)
               const chHex = PacketCodec.toHex(unpacked.channelId)
