@@ -237,6 +237,21 @@ watch(
                 </div>
               </template>
 
+              <template v-else-if="fileShare.state.downloads[msg.fileOffer.fileId]?.status === 'error'">
+                <span class="file-card__badge file-card__error">
+                  {{ fileShare.state.downloads[msg.fileOffer.fileId]?.errorText || 'Не удалось скачать файл' }}
+                </span>
+                <UiButton
+                  variant="primary"
+                  size="sm"
+                  :disabled="!isFileOwnerOnline(msg.senderPeerId)"
+                  @click="handleDownloadFile(msg)"
+                >
+                  <AppIcon name="download" :size="14" />
+                  Повторить
+                </UiButton>
+              </template>
+
               <span
                 v-else-if="
                   fileShare.state.completedIds[msg.fileOffer.fileId]
@@ -590,5 +605,9 @@ watch(
 
 .file-card__badge--done {
   color: var(--status-success);
+}
+
+.file-card__error {
+  color: var(--status-danger);
 }
 </style>

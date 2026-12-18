@@ -181,6 +181,7 @@ export function useGroupSession() {
 
     mesh.onPeerLeave = (peerId: string) => {
       sessionState.onlineMembers.delete(peerId)
+      fileShare.abortDownloadsFromPeer(peerId)
     }
 
     mesh.onPacket = (peerId: string, rawBytes: Bytes) => {

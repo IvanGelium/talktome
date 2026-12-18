@@ -1,10 +1,16 @@
 import type { Bytes } from '@/core/crypto'
 import type { ChatFileOffer } from '@/types/chat'
-// src/services/fileShare.ts
 import { reactive, readonly } from 'vue'
+import {
+  deleteStoredFileTransfer,
+  getStoredFileTransfer,
+  saveStoredFileTransfer,
+} from '@/services/db/fileTransferDb'
 
-const CHUNK_SIZE = 65536 // 64 КБ на один чанк
-const WINDOW_SIZE = 4 // 4 параллельных чанка в окне (256 КБ)
+export const FILE_CHUNK_SIZE = 65536 // 64 КБ на один чанк
+export const FILE_CHUNK_WINDOW = 4 // 4 параллельных чанка в окне (256 КБ)
+export const FILE_CHUNK_TIMEOUT_MS = 4000
+export const FILE_CHUNK_MAX_ATTEMPTS = 4
 
 export type FileTransferStatus = 'idle' | 'downloading' | 'paused' | 'completed' | 'error' | 'stopped'
 
@@ -17,17 +23,36 @@ export interface ActiveDownloadState {
   errorText?: string
 }
 
+interface ChunkDescriptor {
+  index: number
+  offset: number
+  length: number
+  attempts: number
+  requestId: string | null
+  timeoutId: ReturnType<typeof setTimeout> | null
+}
+
 interface DownloadTask {
   offer: ChatFileOffer
   ownerPeerId: string
   sendPacketFn: (type: number, fields: Map<number, Bytes>, toPeerId: string) => Promise<void>
   writable?: FileSystemWritableFileStream
-  memoryChunks?: Uint8Array<ArrayBuffer>[]
-  nextRequestOffset: number
-  writtenOffset: number
-  inFlight: number
+  memoryChunks?: Map<number, Bytes>
+  handle?: FileSystemFileHandle
+  chunks: ChunkDescriptor[]
+  nextChunkIndex: number
+  inFlight: Map<string, ChunkDescriptor>
+  receivedChunks: Set<number>
   lastSpeedCalcTime: number
   lastSpeedCalcBytes: number
+  finished: boolean
+  persistChain: Promise<void>
+  lastPersistAt: number
+}
+
+type PermissionFileHandle = FileSystemFileHandle & {
+  queryPermission?: (options?: { mode?: 'read' | 'readwrite' }) => Promise<PermissionState>
+  requestPermission?: (options?: { mode?: 'read' | 'readwrite' }) => Promise<PermissionState>
 }
 
 // Ссылки на локальные File-объекты на диске (без копирования в IndexedDB!)
@@ -126,26 +151,39 @@ export function useFileShare() {
     payloadJson: string,
     sendReply: (fields: Map<number, Bytes>, toPeerId: string) => Promise<void>,
   ): Promise<void> {
-    const req = JSON.parse(payloadJson) as { fileId: string, offset: number, length: number }
-    const file = localSharedFiles.get(req.fileId)
-
-    // Если раздающий закрыл раздачу или перезагрузил страницу — отправляем пустой ответ с флагом stopped
-    if (!file) {
-      const meta = JSON.stringify({ fileId: req.fileId, offset: req.offset, stopped: true })
-      await sendReply(new Map([
-        [
-          0x01,
-          new TextEncoder().encode(meta),
-        ],
-      ]), requesterPeerId)
+    let rawRequest: { fileId?: unknown, offset?: unknown, length?: unknown, requestId?: unknown }
+    try {
+      rawRequest = JSON.parse(payloadJson) as typeof rawRequest
+    }
+    catch {
       return
     }
 
-    const end = Math.min(req.offset + req.length, file.size)
-    const sliceBuffer = await file.slice(req.offset, end).arrayBuffer()
+    if (typeof rawRequest.fileId !== 'string')
+      return
+
+    const requestId = typeof rawRequest.requestId === 'string'
+      ? rawRequest.requestId
+      : undefined
+    const offset = Math.floor(Number(rawRequest.offset))
+    const requestedLength = Math.floor(Number(rawRequest.length))
+    const file = localSharedFiles.get(rawRequest.fileId)
+
+    if (!file || !Number.isFinite(offset) || !Number.isFinite(requestedLength) || offset < 0 || requestedLength <= 0 || offset >= file.size)
+      return
+
+    // Удалённый пир не может попросить больше одного чанка за раз.
+    const length = Math.min(requestedLength, FILE_CHUNK_SIZE)
+    const end = Math.min(offset + length, file.size)
+    const sliceBuffer = await file.slice(offset, end).arrayBuffer()
     const chunkBytes = new Uint8Array(sliceBuffer)
 
-    const meta = JSON.stringify({ fileId: req.fileId, offset: req.offset, stopped: false })
+    const meta = JSON.stringify({
+      fileId: rawRequest.fileId,
+      requestId,
+      offset,
+      stopped: false,
+    })
     await sendReply(
       new Map<number, Bytes>([
         [
@@ -170,24 +208,67 @@ export function useFileShare() {
       return
 
     let writable: FileSystemWritableFileStream | undefined
-    let memoryChunks: Uint8Array<ArrayBuffer>[] | undefined
+    let memoryChunks: Map<number, Bytes> | undefined
+    let handle: FileSystemFileHandle | undefined
+    let receivedChunks = new Set<number>()
+    let bytesReceived = 0
+
+    const chunks: ChunkDescriptor[] = []
+    for (let offset = 0; offset < offer.fileSize; offset += FILE_CHUNK_SIZE) {
+      chunks.push({
+        index: chunks.length,
+        offset,
+        length: Math.min(FILE_CHUNK_SIZE, offer.fileSize - offset),
+        attempts: 0,
+        requestId: null,
+        timeoutId: null,
+      })
+    }
 
     // В Chrome/Edge открываем нативный диалог сохранения и пишем потоком сразу на диск
     if ('showSaveFilePicker' in window) {
-      try {
-        const handle = await (window as any).showSaveFilePicker({
-          suggestedName: offer.fileName,
-        })
-        writable = await handle.createWritable()
+      const stored = await getStoredFileTransfer(offer.fileId).catch(() => undefined)
+      if (stored?.handle && stored.fileSize === offer.fileSize) {
+        try {
+          const storedHandle = stored.handle as PermissionFileHandle
+          let permission: PermissionState = 'granted'
+          if (storedHandle.queryPermission)
+            permission = await storedHandle.queryPermission({ mode: 'readwrite' })
+          if (permission !== 'granted' && storedHandle.requestPermission)
+            permission = await storedHandle.requestPermission({ mode: 'readwrite' })
+          if (permission === 'granted') {
+            handle = storedHandle
+            writable = await handle.createWritable({ keepExistingData: true })
+            receivedChunks = new Set(
+              stored.receivedChunks.filter(index =>
+                Number.isInteger(index) && index >= 0 && index < chunks.length,
+              ),
+            )
+            bytesReceived = [...receivedChunks]
+              .reduce((total, index) => total + (chunks[index]?.length ?? 0), 0)
+          }
+        }
+        catch {}
       }
-      catch {
-        // Пользователь отменил выбор пути сохранения
-        return
+
+      if (!writable) {
+        try {
+          handle = await (window as any).showSaveFilePicker({
+            suggestedName: offer.fileName,
+          })
+          writable = await handle!.createWritable()
+        }
+        catch {
+          // Пользователь отменил выбор пути сохранения
+          return
+        }
+        receivedChunks = new Set()
+        bytesReceived = 0
       }
     }
     else {
       // Фолбэк для Firefox / Safari
-      memoryChunks = []
+      memoryChunks = new Map()
     }
 
     const task: DownloadTask = {
@@ -196,81 +277,233 @@ export function useFileShare() {
       sendPacketFn,
       writable,
       memoryChunks,
-      nextRequestOffset: 0,
-      writtenOffset: 0,
-      inFlight: 0,
+      handle,
+      chunks,
+      nextChunkIndex: 0,
+      inFlight: new Map(),
+      receivedChunks,
       lastSpeedCalcTime: Date.now(),
       lastSpeedCalcBytes: 0,
+      finished: false,
+      persistChain: Promise.resolve(),
+      lastPersistAt: 0,
     }
 
     activeDownloads.set(offer.fileId, task)
     uiState.downloads[offer.fileId] = {
       fileId: offer.fileId,
       status: 'downloading',
-      bytesReceived: 0,
+      bytesReceived,
       totalBytes: offer.fileSize,
       speedBytesPerSec: 0,
+    }
+
+    if (handle)
+      queueProgressPersist(task, true)
+
+    if (chunks.length === 0 || receivedChunks.size === chunks.length) {
+      await finishDownload(task)
+      return
     }
 
     pumpDownloadWindow(task)
   }
 
+  function clearTaskTimers(task: DownloadTask): void {
+    for (const chunk of task.chunks) {
+      if (chunk.timeoutId !== null) {
+        clearTimeout(chunk.timeoutId)
+        chunk.timeoutId = null
+      }
+    }
+    for (const request of task.inFlight.values()) {
+      if (request.timeoutId !== null) {
+        clearTimeout(request.timeoutId)
+        request.timeoutId = null
+      }
+    }
+    task.inFlight.clear()
+  }
+
+  function queueProgressPersist(task: DownloadTask, force = false): void {
+    if (!task.handle)
+      return
+    const now = Date.now()
+    if (!force && now - task.lastPersistAt < 800)
+      return
+    task.lastPersistAt = now
+
+    task.persistChain = task.persistChain
+      .then(() => saveStoredFileTransfer({
+        fileId: task.offer.fileId,
+        fileName: task.offer.fileName,
+        fileSize: task.offer.fileSize,
+        mimeType: task.offer.mimeType,
+        ownerPeerId: task.ownerPeerId,
+        receivedChunks: [...task.receivedChunks].sort((left, right) => left - right),
+        handle: task.handle,
+        updatedAt: now,
+      }))
+      .catch(() => {})
+  }
+
+  function discardStoredProgress(task: DownloadTask): void {
+    void task.persistChain
+      .then(() => deleteStoredFileTransfer(task.offer.fileId))
+      .catch(() => {})
+  }
+
+  function failDownload(
+    task: DownloadTask,
+    status: FileTransferStatus,
+    errorText: string,
+    discardStored = false,
+  ): void {
+    if (task.finished)
+      return
+    task.finished = true
+    clearTaskTimers(task)
+    activeDownloads.delete(task.offer.fileId)
+
+    const dlState = uiState.downloads[task.offer.fileId]
+    if (dlState) {
+      dlState.status = status
+      dlState.errorText = errorText || undefined
+      dlState.speedBytesPerSec = 0
+    }
+
+    if (task.writable) {
+      void task.writable.abort().catch(() => {})
+    }
+    task.memoryChunks?.clear()
+    if (discardStored)
+      discardStoredProgress(task)
+  }
+
   function pumpDownloadWindow(task: DownloadTask): void {
     const dlState = uiState.downloads[task.offer.fileId]
-    if (!dlState || dlState.status !== 'downloading')
+    if (task.finished || !dlState || dlState.status !== 'downloading')
       return
 
-    while (task.inFlight < WINDOW_SIZE && task.nextRequestOffset < task.offer.fileSize) {
-      const offset = task.nextRequestOffset
-      const length = Math.min(CHUNK_SIZE, task.offer.fileSize - offset)
-      task.nextRequestOffset += length
-      task.inFlight++
-
-      const reqMeta = JSON.stringify({ fileId: task.offer.fileId, offset, length })
-      void task.sendPacketFn(
-        15, // PacketType.FILE_CHUNK_REQ
-        new Map([
-          [
-            0x01,
-            new TextEncoder().encode(reqMeta),
-          ],
-        ]),
-        task.ownerPeerId,
-      )
+    while (task.inFlight.size < FILE_CHUNK_WINDOW && task.nextChunkIndex < task.chunks.length) {
+      const chunk = task.chunks[task.nextChunkIndex]
+      task.nextChunkIndex += 1
+      if (!chunk || task.receivedChunks.has(chunk.index))
+        continue
+      sendChunkRequest(task, chunk)
     }
+  }
+
+  function sendChunkRequest(task: DownloadTask, chunk: ChunkDescriptor): void {
+    const requestId = crypto.randomUUID()
+    chunk.attempts += 1
+    chunk.requestId = requestId
+    task.inFlight.set(requestId, chunk)
+
+    chunk.timeoutId = setTimeout(() => {
+      if (task.finished || chunk.requestId !== requestId)
+        return
+
+      chunk.requestId = null
+      chunk.timeoutId = null
+      task.inFlight.delete(requestId)
+
+      if (chunk.attempts >= FILE_CHUNK_MAX_ATTEMPTS) {
+        failDownload(task, 'error', `Не удалось получить часть файла (offset ${chunk.offset}). Раздающий недоступен.`)
+        return
+      }
+
+      sendChunkRequest(task, chunk)
+    }, FILE_CHUNK_TIMEOUT_MS)
+
+    const meta = JSON.stringify({
+      fileId: task.offer.fileId,
+      requestId,
+      offset: chunk.offset,
+      length: chunk.length,
+    })
+    void task.sendPacketFn(
+      15, // PacketType.FILE_CHUNK_REQ
+      new Map([
+        [
+          0x01,
+          new TextEncoder().encode(meta),
+        ],
+      ]),
+      task.ownerPeerId,
+    ).catch(() => {
+      // Таймаут запроса выполнит повторную отправку.
+    })
   }
 
   /**
    * 5. Обработка пришедшего чанка файла (на стороне скачивающего)
    */
   async function handleChunkData(metaJson: string, chunkBytes?: Bytes): Promise<void> {
-    const meta = JSON.parse(metaJson) as { fileId: string, offset: number, stopped?: boolean }
-    const task = activeDownloads.get(meta.fileId)
-    const dlState = uiState.downloads[meta.fileId]
-    if (!task || !dlState)
-      return
-    if (meta.stopped || !chunkBytes) {
-      markRemoteFileStopped(meta.fileId)
-      return
+    let rawMeta: { fileId?: unknown, requestId?: unknown, offset?: unknown, stopped?: unknown }
+    try {
+      rawMeta = JSON.parse(metaJson) as typeof rawMeta
     }
-    task.inFlight = Math.max(0, task.inFlight - 1)
-
-    if (meta.stopped || !chunkBytes) {
-      dlState.status = 'stopped'
-      dlState.errorText = 'Раздающий остановил раздачу или вышел из сети'
-      await cleanupTask(meta.fileId)
+    catch {
       return
     }
 
-    // Записываем кусок на диск (по смещению offset, чтобы порядок чанков всегда был строгим)
-    if (task.writable) {
-      await task.writable.write({ type: 'write', position: meta.offset, data: chunkBytes })
+    if (typeof rawMeta.fileId !== 'string')
+      return
+    const task = activeDownloads.get(rawMeta.fileId)
+    const dlState = uiState.downloads[rawMeta.fileId]
+    if (!task || !dlState || task.finished)
+      return
+
+    if (rawMeta.stopped) {
+      markRemoteFileStopped(rawMeta.fileId)
+      return
     }
-    else if (task.memoryChunks) {
-      task.memoryChunks.push(chunkBytes)
+
+    const requestedId = typeof rawMeta.requestId === 'string'
+      ? rawMeta.requestId
+      : ''
+    const offset = Number(rawMeta.offset)
+    const request = requestedId
+      ? task.inFlight.get(requestedId)
+      : [
+          ...task.inFlight.values(),
+        ].find(chunk => chunk.offset === offset)
+    if (!request || request.offset !== offset)
+      return
+    if (!chunkBytes || chunkBytes.length !== request.length)
+      return
+
+    if (request.timeoutId !== null) {
+      clearTimeout(request.timeoutId)
+      request.timeoutId = null
+    }
+    task.inFlight.delete(request.requestId as string)
+    request.requestId = null
+
+    if (task.receivedChunks.has(request.index)) {
+      pumpDownloadWindow(task)
+      return
+    }
+    task.receivedChunks.add(request.index)
+
+    try {
+      // Пишем по смещению: порядок прихода чанков не важен.
+      if (task.writable) {
+        await task.writable.write({ type: 'write', position: request.offset, data: chunkBytes })
+      }
+      else {
+        task.memoryChunks?.set(request.index, chunkBytes)
+      }
+    }
+    catch {
+      task.receivedChunks.delete(request.index)
+      failDownload(task, 'error', 'Не удалось записать полученный фрагмент файла')
+      return
     }
 
     dlState.bytesReceived += chunkBytes.length
+    queueProgressPersist(task)
 
     // Пересчитываем скорость раз в 500 мс
     const now = Date.now()
@@ -281,64 +514,92 @@ export function useFileShare() {
       task.lastSpeedCalcBytes = dlState.bytesReceived
     }
 
-    // Проверяем завершение загрузки
-    if (dlState.bytesReceived >= task.offer.fileSize) {
-      uiState.completedIds[meta.fileId] = true
-      persistIdToStorage(STORAGE_KEY_COMPLETED, meta.fileId)
-      dlState.status = 'completed'
-      dlState.speedBytesPerSec = 0
+    if (task.receivedChunks.size === task.chunks.length) {
+      await finishDownload(task)
+      return
+    }
 
+    pumpDownloadWindow(task)
+  }
+
+  async function finishDownload(task: DownloadTask): Promise<void> {
+    if (task.finished)
+      return
+    task.finished = true
+    clearTaskTimers(task)
+    activeDownloads.delete(task.offer.fileId)
+
+    const dlState = uiState.downloads[task.offer.fileId]
+    try {
       if (task.writable) {
         await task.writable.close()
       }
       else if (task.memoryChunks) {
-        const blob = new Blob(task.memoryChunks, { type: task.offer.mimeType })
+        const orderedChunks = [
+          ...task.memoryChunks.entries(),
+        ]
+          .sort(([left], [right]) => left - right)
+          .map(([, chunk]) => chunk)
+        const blob = new Blob(orderedChunks, { type: task.offer.mimeType })
         const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = task.offer.fileName
-        a.click()
+        const anchor = document.createElement('a')
+        anchor.href = url
+        anchor.download = task.offer.fileName
+        anchor.click()
         URL.revokeObjectURL(url)
       }
 
-      activeDownloads.delete(meta.fileId)
-      return
+      await task.persistChain
+      await deleteStoredFileTransfer(task.offer.fileId).catch(() => {})
+      uiState.completedIds[task.offer.fileId] = true
+      persistIdToStorage(STORAGE_KEY_COMPLETED, task.offer.fileId)
+      if (dlState) {
+        dlState.status = 'completed'
+        dlState.speedBytesPerSec = 0
+      }
     }
-
-    // Запрашиваем следующую порцию чанков
-    pumpDownloadWindow(task)
+    catch {
+      if (dlState) {
+        dlState.status = 'error'
+        dlState.errorText = 'Не удалось завершить сохранение файла'
+        dlState.speedBytesPerSec = 0
+      }
+    }
   }
 
   async function cancelDownload(fileId: string): Promise<void> {
+    const task = activeDownloads.get(fileId)
+    if (task) {
+      failDownload(task, 'idle', '', true)
+      return
+    }
     const dlState = uiState.downloads[fileId]
     if (dlState) {
       dlState.status = 'idle'
+      dlState.errorText = undefined
     }
-    await cleanupTask(fileId)
   }
 
-  async function cleanupTask(fileId: string): Promise<void> {
-    const task = activeDownloads.get(fileId)
-    if (!task)
-      return
-    activeDownloads.delete(fileId)
-    try {
-      await task.writable?.abort()
+  function abortDownloadsFromPeer(peerId: string): void {
+    for (const task of [
+      ...activeDownloads.values(),
+    ]) {
+      if (task.ownerPeerId === peerId) {
+        failDownload(task, 'error', 'Раздающий вышел из сети. Попробуйте скачать файл позже.')
+      }
     }
-    catch {}
   }
 
   function markRemoteFileStopped(fileId: string): void {
     uiState.stoppedIds[fileId] = true
     persistIdToStorage(STORAGE_KEY_STOPPED, fileId)
 
-    const dlState = uiState.downloads[fileId]
-    if (dlState) {
-      dlState.status = 'stopped'
-      dlState.errorText = 'Раздача остановлена отправителем'
-      void cleanupTask(fileId)
+    const task = activeDownloads.get(fileId)
+    if (task) {
+      failDownload(task, 'stopped', 'Раздача остановлена отправителем', true)
     }
   }
+
   return {
     state: readonly(uiState),
     registerSharedFile,
@@ -347,6 +608,7 @@ export function useFileShare() {
     startDownload,
     handleChunkData,
     cancelDownload,
+    abortDownloadsFromPeer,
     markRemoteFileStopped,
   }
 }

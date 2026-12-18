@@ -184,6 +184,7 @@ export function useDirectSession() {
       if (peerId !== friendId)
         return
       dmState.isFriendOnline = false
+      fileShare.abortDownloadsFromPeer(peerId)
       endDirectCall(false)
     }
 
