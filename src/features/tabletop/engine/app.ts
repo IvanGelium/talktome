@@ -4,7 +4,7 @@ import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
@@ -30,6 +30,7 @@ import {
   planMergeSelectedWithChip,
   planSplitStack,
 } from '@/features/tabletop/model/stackActions'
+import { assetVersions } from '@/services/db/mediaDb'
 import { GraphicsContext } from './renderer'
 
 class TabletopApplication {
@@ -91,6 +92,12 @@ class TabletopApplication {
   private rafId: number | null = null
 
   private lastTime = 0
+  private renderDirty = true
+  private stateWatchStop: (() => void) | null = null
+  private assetWatchStop: (() => void) | null = null
+  private resizeObserver: ResizeObserver | null = null
+  private viewportWidth = 0
+  private viewportHeight = 0
 
   private network: TabletopNetworkAdapter | null = null
   animations = new TabletopAnimationDirector()
@@ -518,10 +525,15 @@ class TabletopApplication {
     return true
   }
 
+  invalidateRender(): void {
+    this.renderDirty = true
+  }
+
   mount(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.gfx = new GraphicsContext(canvas)
     this.gfx.onAssetMissing = key => this.network?.requestAsset?.(key)
+    this.gfx.onContentReady = () => this.invalidateRender()
     this.input.bind(canvas)
 
     if (this.state.session) {
@@ -535,13 +547,38 @@ class TabletopApplication {
       }
     }
 
+    const initialRect = canvas.getBoundingClientRect()
+    this.viewportWidth = initialRect.width
+    this.viewportHeight = initialRect.height
+    this.renderDirty = true
+
+    this.stateWatchStop?.()
+    this.stateWatchStop = watch(() => this.state, () => {
+      this.renderDirty = true
+    }, { deep: true })
+    this.assetWatchStop?.()
+    this.assetWatchStop = watch(
+      () => Object.values(assetVersions).reduce((sum, version) => sum + version, 0),
+      () => { this.renderDirty = true },
+    )
+    this.resizeObserver?.disconnect()
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        this.renderDirty = true
+      })
+      this.resizeObserver.observe(canvas)
+    }
+
     this.lastTime = performance.now()
     const loop = (now: number) => {
       const dt = Math.min((now - this.lastTime) / 1000, 0.1)
       this.lastTime = now
 
       this.game_update(dt)
-      this.render_update()
+      if (this.renderDirty || this.animations.hasActive()) {
+        this.render_update()
+        this.renderDirty = false
+      }
 
       this.rafId = requestAnimationFrame(loop)
     }
@@ -553,18 +590,38 @@ class TabletopApplication {
       cancelAnimationFrame(this.rafId)
     this.rafId = null
     this.input.unbind()
+    this.stateWatchStop?.()
+    this.stateWatchStop = null
+    this.assetWatchStop?.()
+    this.assetWatchStop = null
+    this.resizeObserver?.disconnect()
+    this.resizeObserver = null
     this.gfx?.destroy()
     this.gfx = null
     this.canvas = null
   }
 
   game_update(dt: number) {
+    const previousX = this.camera.x
+    const previousY = this.camera.y
+    const previousZoom = this.camera.zoom
     if (this.state.session && this.canvas) {
-      const rect = this.canvas.getBoundingClientRect()
-      this.camera.update(dt, this.state.session.worldSize, rect.width, rect.height)
+      this.camera.update(
+        dt,
+        this.state.session.worldSize,
+        this.viewportWidth,
+        this.viewportHeight,
+      )
     }
     else {
       this.camera.update(dt)
+    }
+    if (
+      Math.abs(this.camera.x - previousX) > 0.0001
+      || Math.abs(this.camera.y - previousY) > 0.0001
+      || Math.abs(this.camera.zoom - previousZoom) > 0.0001
+    ) {
+      this.renderDirty = true
     }
   }
 
@@ -573,6 +630,8 @@ class TabletopApplication {
       return
 
     const rect = this.canvas.getBoundingClientRect()
+    this.viewportWidth = rect.width
+    this.viewportHeight = rect.height
     this.gfx.resize(rect.width, rect.height, window.devicePixelRatio || 1)
     const animationFrame = this.animations.getFrame()
     this.gfx.renderScene(this.state.session, this.camera, rect.width, rect.height, animationFrame)

@@ -304,6 +304,7 @@ function hexToRgba(hex: string, alpha = 1): [number, number, number, number] {
 export class GraphicsContext {
   gl: WebGL2RenderingContext
   onAssetMissing?: (assetKey: string) => void
+  onContentReady?: () => void
   private solidProgram: WebGLProgram
   private fieldProgram: WebGLProgram
   private gridProgram: WebGLProgram
@@ -935,6 +936,7 @@ export class GraphicsContext {
       width: bitmap.width,
       height: bitmap.height,
     })
+    this.onContentReady?.()
     bitmap.close()
   }
 
@@ -1066,6 +1068,7 @@ export class GraphicsContext {
             width: bitmap.width,
             height: bitmap.height,
           })
+          this.onContentReady?.()
           bitmap.close()
         })
         .catch((err) => {

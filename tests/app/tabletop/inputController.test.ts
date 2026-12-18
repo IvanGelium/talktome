@@ -97,6 +97,7 @@ function makeHost(overrides: Partial<TabletopInputHost> = {}): TabletopInputHost
     keybindings: {} as KeybindingMap,
     dispatch: vi.fn(),
     handleKeyboardAction: vi.fn(),
+    invalidateRender: vi.fn(),
     canMergeSelectedIntoStack: vi.fn(() => false),
     canMergeSelectedWithChip: vi.fn(() => false),
     takeCarriedChipsToHand: vi.fn(),
