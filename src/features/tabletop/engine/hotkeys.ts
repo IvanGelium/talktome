@@ -8,6 +8,7 @@ export type TabletopActionId
     | 'rotate_ccw'
     | 'take_to_hand'
     | 'group_stack'
+    | 'select_all'
     | 'undo'
     | 'toggle_fullscreen'
     | 'cancel_action'
@@ -25,6 +26,8 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   'KeyQ': 'rotate_ccw',
   'KeyH': 'take_to_hand',
   'KeyG': 'group_stack',
+  'Ctrl+KeyA': 'select_all',
+  'Meta+KeyA': 'select_all',
   'Ctrl+KeyZ': 'undo',
   'Meta+KeyZ': 'undo', // Cmd+Z для macOS
   'F11': 'toggle_fullscreen',

@@ -99,18 +99,19 @@ class TabletopApplication {
   keybindings = reactive<KeybindingMap>({ ...DEFAULT_KEYBINDINGS })
   private viewportEl: HTMLElement | null = null
   private actionHandlers: Record<TabletopActionId, () => void> = {
-    tool_hand: () => { /* переключим на 'hand' на следующем шаге */ },
-    tool_paint: () => { /* переключим на 'paint' */ },
-    tool_ruler: () => { /* переключим на 'ruler' */ },
-    flip_selected: () => { /* перевернем выделенные фишки */ },
-    move_selected: () => { /* включим ghostMove */ },
-    rotate_cw: () => { /* поворот выделенного на +45° */ },
-    rotate_ccw: () => { /* поворот выделенного на -45° */ },
-    take_to_hand: () => { /* убрать в руку */ },
-    group_stack: () => { /* собрать в стопку */ },
-    undo: () => { /* откат последнего шага */ },
+    tool_hand: () => this.setActiveTool('hand'),
+    tool_paint: () => this.setActiveTool('paint'),
+    tool_ruler: () => this.setActiveTool('ruler'),
+    flip_selected: () => this.flipSelected(),
+    move_selected: () => this.startGhostMove(),
+    rotate_cw: () => this.rotateSelected(45),
+    rotate_ccw: () => this.rotateSelected(-45),
+    take_to_hand: () => this.takeCarriedChipsToHand(),
+    group_stack: () => this.groupSelectedIntoStack(),
+    select_all: () => this.selectAll(),
+    undo: () => this.undo(),
     toggle_fullscreen: () => this.toggleFullscreen(),
-    cancel_action: () => { /* отмена ghostMove / снятие выделения */ },
+    cancel_action: () => this.cancelAction(),
   }
 
   private input = new TabletopInputController(this)
@@ -125,6 +126,48 @@ class TabletopApplication {
 
   handleKeyboardAction(actionId: TabletopActionId) {
     this.actionHandlers[actionId]?.()
+  }
+
+  setActiveTool(tool: TabletopAppState['activeTool']) {
+    this.state.activeTool = tool
+    this.state.contextMenu.visible = false
+  }
+
+  selectAll = () => {
+    const session = this.state.session
+    if (!session)
+      return
+    this.state.selectedIds = [
+      ...session.fields.filter(field => !field.locked).map(field => field.instanceId),
+      ...session.chips.map(chip => chip.instanceId),
+      ...session.stacks.filter(stack => !stack.locked).map(stack => stack.instanceId),
+    ]
+    this.state.contextMenu.visible = false
+  }
+
+  cancelAction = () => {
+    if (this.state.ghostMove.active) {
+      this.cancelGhostMove()
+      return
+    }
+    if (this.state.stackPopup.visible) {
+      this.state.stackPopup.visible = false
+      return
+    }
+    if (this.state.contextMenu.visible) {
+      this.state.contextMenu.visible = false
+      return
+    }
+    if (this.state.ruler.active) {
+      this.state.ruler.active = false
+      this.state.ruler.path = null
+      return
+    }
+    if (this.state.selectedIds.length > 0) {
+      this.state.selectedIds = []
+      return
+    }
+    this.state.activeTool = 'hand'
   }
 
   getLocalSlotId(): string | null {

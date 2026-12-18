@@ -305,7 +305,7 @@ function selectRulerShape(shape: RulerShape) {
         :class="{ active: TtApp.state.activeTool === 'hand' }"
         @click="TtApp.state.activeTool = 'hand'; menu.visible = false"
       >
-        Рука (Игра)
+        Рука (Игра) — 1
       </UiButton>
       <UiButton
         theme="tabletop"
@@ -313,7 +313,7 @@ function selectRulerShape(shape: RulerShape) {
         :class="{ active: TtApp.state.activeTool === 'paint' }"
         @click="TtApp.state.activeTool = 'paint'; menu.visible = false"
       >
-        Кисть (Рисование)
+        Кисть (Рисование) — 2
       </UiButton>
       <UiButton
         theme="tabletop"
@@ -321,7 +321,7 @@ function selectRulerShape(shape: RulerShape) {
         :class="{ active: TtApp.state.activeTool === 'ruler' }"
         @click="TtApp.state.activeTool = 'ruler'; menu.visible = false"
       >
-        Линейка / Радиусы
+        Линейка / Радиусы — 3
       </UiButton>
 
       <!-- Подменю выбора формы шаблона, когда выбрана линейка -->
