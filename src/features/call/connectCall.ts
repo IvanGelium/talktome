@@ -27,6 +27,7 @@ export interface ConnectCallRoomDeps {
   startTimer: () => void
   setupAudio: () => Promise<void>
   loadCallChatHistory: (roomId: string, roomKey: CryptoKey) => Promise<void>
+  loadCallChatCollapsed: (roomId: string) => Promise<boolean>
   persistCallChatMessage: (roomId: string, message: ChatMessage) => Promise<void>
   getMyPublicState: () => PeerStatePayload
   setActiveCallRoomKey: (key: CryptoKey | null) => void
@@ -42,6 +43,7 @@ export async function connectCallRoom(
   const { state, profile, savedPeers, groupSession, peerStopWatchers } = deps
 
   deps.leaveCall()
+  state.isChatCollapsed = await deps.loadCallChatCollapsed(params.roomId)
 
   deps.startTimer()
   preloadYouTubeApi().catch(() => {})

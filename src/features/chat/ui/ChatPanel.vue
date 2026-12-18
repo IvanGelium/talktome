@@ -20,7 +20,7 @@ const props = withDefaults(defineProps<{
   mode: 'sidebar',
 })
 
-const { state: callState } = useCallStore()
+const { state: callState, setCallChatCollapsed } = useCallStore()
 const chatStore = useChatStore()
 const directSession = useDirectSession()
 
@@ -30,6 +30,7 @@ const remoteScreenVideo = ref<HTMLVideoElement | null>(null)
 
 const isMainMode = computed(() => props.mode === 'main')
 const isDmMode = computed(() => isMainMode.value && chatStore.state.mode === 'dm')
+const roomChatCollapsed = computed(() => !isMainMode.value && callState.isChatCollapsed)
 
 const {
   userStore,
@@ -108,83 +109,101 @@ watch(
 </script>
 
 <template>
-  <aside class="chat-panel" :class="{ 'chat-panel--main': isMainMode }">
+  <aside
+    class="chat-panel"
+    :class="{
+      'chat-panel--main': isMainMode,
+      'chat-panel--collapsed': roomChatCollapsed,
+    }"
+  >
     <header class="chat-panel__header">
-      <div class="chat-panel__header-left">
-        <AppIcon :name="isDmMode ? 'user' : 'messageSquare'" size="16" />
-        <span>{{ headerTitle }}</span>
-        <span
-          v-if="isDmMode"
-          class="dm-status-badge"
-          :class="{ online: directSession.state.isFriendOnline }"
-        >
-          {{ directSession.state.isFriendOnline ? 'В сети' : 'Оффлайн' }}
-        </span>
-      </div>
-
-      <!-- Кнопки звонка 1-на-1, если открыт личный диалог -->
-      <div v-if="isDmMode" class="chat-panel__dm-controls">
-        <UiButton
-          v-if="directSession.state.callStatus === 'idle'"
-          variant="primary"
-          size="sm"
-          :disabled="!directSession.state.isFriendOnline"
-          @click="handleStartDmCall"
-        >
-          <AppIcon name="phone" size="14" />
-          Позвонить
-        </UiButton>
-
-        <template v-else-if="directSession.state.callStatus === 'ringing'">
-          <UiButton variant="primary" size="sm" @click="handleAcceptDmCall">
-            Принять
-          </UiButton>
-          <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
-            Отклонить
-          </UiButton>
-        </template>
-
-        <template v-else>
-          <UiButton
-            v-if="directSession.state.callStatus === 'in-call'"
-            variant="secondary"
-            size="sm"
-            @click="directSession.toggleDirectScreenShare"
+      <template v-if="!roomChatCollapsed">
+        <div class="chat-panel__header-left">
+          <AppIcon :name="isDmMode ? 'user' : 'messageSquare'" size="16" />
+          <span>{{ headerTitle }}</span>
+          <span
+            v-if="isDmMode"
+            class="dm-status-badge"
+            :class="{ online: directSession.state.isFriendOnline }"
           >
-            <AppIcon name="monitor" size="14" />
-            Экран
-          </UiButton>
-          <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
-            <AppIcon name="phone-off" size="14" />
-          </UiButton>
-        </template>
-      </div>
+            {{ directSession.state.isFriendOnline ? 'В сети' : 'Оффлайн' }}
+          </span>
+        </div>
 
-      <div class="chat-panel__tools">
-        <button
-          v-if="hiddenMessagesCount"
-          type="button"
-          class="chat-tool-button"
-          :title="showHiddenMessages
-            ? 'Скрыть скрытые сообщения'
-            : `Показать скрытые сообщения (${hiddenMessagesCount})`"
-          :aria-label="showHiddenMessages
-            ? 'Скрыть скрытые сообщения'
-            : `Показать скрытые сообщения (${hiddenMessagesCount})`"
-          @click="showHiddenMessages = !showHiddenMessages"
-        >
-          <AppIcon :name="showHiddenMessages ? 'eye' : 'eye-closed'" :size="15" />
-        </button>
-        <button
-          type="button"
-          class="chat-tool-button"
-          title="Очистить кэш изображений этого чата"
-          aria-label="Очистить кэш изображений этого чата"
-          @click="handleClearImageCache"
-        >
-          <AppIcon name="image-off" :size="15" />
-        </button>
-      </div>
+        <!-- Кнопки звонка 1-на-1, если открыт личный диалог -->
+        <div v-if="isDmMode" class="chat-panel__dm-controls">
+          <UiButton
+            v-if="directSession.state.callStatus === 'idle'"
+            variant="primary"
+            size="sm"
+            :disabled="!directSession.state.isFriendOnline"
+            @click="handleStartDmCall"
+          >
+            <AppIcon name="phone" size="14" />
+            Позвонить
+          </UiButton>
+
+          <template v-else-if="directSession.state.callStatus === 'ringing'">
+            <UiButton variant="primary" size="sm" @click="handleAcceptDmCall">
+              Принять
+            </UiButton>
+            <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
+              Отклонить
+            </UiButton>
+          </template>
+
+          <template v-else>
+            <UiButton
+              v-if="directSession.state.callStatus === 'in-call'"
+              variant="secondary"
+              size="sm"
+              @click="directSession.toggleDirectScreenShare"
+            >
+              <AppIcon name="monitor" size="14" />
+              Экран
+            </UiButton>
+            <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
+              <AppIcon name="phone-off" size="14" />
+            </UiButton>
+          </template>
+        </div>
+
+        <div class="chat-panel__tools">
+          <button
+            v-if="hiddenMessagesCount"
+            type="button"
+            class="chat-tool-button"
+            :title="showHiddenMessages
+              ? 'Скрыть скрытые сообщения'
+              : `Показать скрытые сообщения (${hiddenMessagesCount})`"
+            :aria-label="showHiddenMessages
+              ? 'Скрыть скрытые сообщения'
+              : `Показать скрытые сообщения (${hiddenMessagesCount})`"
+            @click="showHiddenMessages = !showHiddenMessages"
+          >
+            <AppIcon :name="showHiddenMessages ? 'eye' : 'eye-closed'" :size="15" />
+          </button>
+          <button
+            type="button"
+            class="chat-tool-button"
+            title="Очистить кэш изображений этого чата"
+            aria-label="Очистить кэш изображений этого чата"
+            @click="handleClearImageCache"
+          >
+            <AppIcon name="image-off" :size="15" />
+          </button>
+        </div>
+      </template>
+      <button
+        v-if="!isMainMode"
+        type="button"
+        class="chat-panel__collapse-button"
+        :title="roomChatCollapsed ? 'Развернуть чат комнаты' : 'Свернуть чат комнаты'"
+        :aria-label="roomChatCollapsed ? 'Развернуть чат комнаты' : 'Свернуть чат комнаты'"
+        @click="setCallChatCollapsed(!callState.isChatCollapsed)"
+      >
+        <AppIcon :name="roomChatCollapsed ? 'chevron-left' : 'chevron-right'" :size="17" />
+      </button>
     </header>
 
     <!-- Стрим экрана собеседника в ЛС -->
@@ -192,7 +211,7 @@ watch(
       <video ref="remoteScreenVideo" autoplay playsinline class="dm-screen-video" />
     </div>
 
-    <div ref="listRef" class="chat-panel__messages">
+    <div v-if="!roomChatCollapsed" ref="listRef" class="chat-panel__messages">
       <div v-if="!activeMessages.length" class="chat-panel__empty">
         Сообщений пока нет. Напиши первым!
       </div>
@@ -380,13 +399,14 @@ watch(
     </div>
 
     <RichInput
+      v-if="!roomChatCollapsed"
       :reply-to="replyingTo"
       :allow-files="isMainMode"
       @send="handleSend"
       @cancel-reply="replyingTo = null"
       @share-file="handleShareFile"
     />
-    <ImageLightbox v-model="previewImageUrl" />
+    <ImageLightbox v-if="!roomChatCollapsed" v-model="previewImageUrl" />
   </aside>
 </template>
 
@@ -399,6 +419,19 @@ watch(
   border-left: 1px solid var(--border-color);
   height: 100%;
   min-height: 0;
+  transition: width var(--transition-normal);
+}
+
+.chat-panel--collapsed {
+  width: 44px;
+  align-items: center;
+  overflow: hidden;
+}
+
+.chat-panel--collapsed .chat-panel__header {
+  width: 100%;
+  justify-content: center;
+  padding: 10px 4px;
 }
 
 .chat-panel__header {
@@ -573,6 +606,31 @@ watch(
   gap: 4px;
   margin-left: auto;
   flex-shrink: 0;
+}
+
+.chat-panel__collapse-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-page);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.chat-panel__collapse-button:hover {
+  border-color: var(--primary);
+  background-color: var(--primary-subtle);
+  color: var(--primary);
+}
+
+.chat-panel--collapsed .chat-panel__collapse-button {
+  border-color: transparent;
+  background-color: transparent;
 }
 
 .chat-tool-button {

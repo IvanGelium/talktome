@@ -50,10 +50,11 @@ const isDesktop = '__TAURI_INTERNALS__' in window
 
 <style scoped>
 .main-header {
-  height: 64px;
-  padding-left: 16px;
-  padding-right: 16px;
+  height: 60px;
+  padding-left: 14px;
+  padding-right: 14px;
   background-color: var(--bg-surface);
+  background-image: linear-gradient(120deg, transparent 35%, var(--primary-subtle) 100%);
   border: 1px solid var(--border-color);
   display: flex;
   justify-content: space-between;
@@ -86,7 +87,7 @@ const isDesktop = '__TAURI_INTERNALS__' in window
 
 .user-block {
   display: flex;
-  gap: 24px;
+  gap: 16px;
   align-items: center;
 }
 
@@ -95,12 +96,7 @@ const isDesktop = '__TAURI_INTERNALS__' in window
   align-items: center;
   font-size: var(--text-xl);
   font-weight: bold;
-  cursor: pointer;
-  gap: 16px;
-}
-
-.user-data:hover {
-  color: var(--primary);
+  gap: 12px;
 }
 
 .user-avatar {

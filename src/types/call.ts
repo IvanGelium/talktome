@@ -17,6 +17,7 @@ export interface CallState {
   groupId: string | null
   roomId: string | null
   roomName: string
+  isChatCollapsed: boolean
   messages: ChatMessage[]
   myPeerId: string | null
   isWatchPartyMinimized: boolean

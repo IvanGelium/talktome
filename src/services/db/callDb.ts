@@ -7,7 +7,7 @@ import { toRaw } from 'vue'
 // export const assetVersions = reactive<Record<string, number>>({})
 
 const DB_NAME = 'talktome-db-v1'
-const DB_VERSION = 2
+const DB_VERSION = 3
 // const MAX_MEDIA_FILES = 100
 const MAX_MESSAGES_PER_GROUP = 10_000
 
@@ -29,6 +29,12 @@ export interface StoredMessageRecord {
   channelIdHex: string // ID канала внутри группы
   timestamp: number // Извлечен из UUIDv7 для быстрой выборки дельты
   rawPacket: Bytes // Полный подписанный бинарный пакет (для P2P-синка)
+}
+
+export interface CallUiStateRecord {
+  roomId: string
+  chatCollapsed: boolean
+  updatedAt: number
 }
 
 interface TalkToMeDB extends DBSchema {
@@ -61,6 +67,10 @@ interface TalkToMeDB extends DBSchema {
     indexes: {
       'by-group-ts': [string, number]
     }
+  }
+  callUi: {
+    key: string
+    value: CallUiStateRecord
   }
   // media: {
   //   key: string
@@ -121,6 +131,9 @@ class CallDbService {
         if (!db.objectStoreNames.contains('messages')) {
           const msgStore = db.createObjectStore('messages', { keyPath: 'packetIdHex' })
           msgStore.createIndex('by-group-ts', ['groupId', 'timestamp'])
+        }
+        if (!db.objectStoreNames.contains('callUi')) {
+          db.createObjectStore('callUi', { keyPath: 'roomId' })
         }
         // if (!db.objectStoreNames.contains('media')) {
         //   const mediaStore = db.createObjectStore('media', { keyPath: 'key' })
@@ -272,6 +285,16 @@ class CallDbService {
   async deleteRoom(id: string): Promise<void> {
     const db = await this.dbPromise
     await db.delete('rooms', id)
+  }
+
+  async getCallUiState(roomId: string): Promise<CallUiStateRecord | undefined> {
+    const db = await this.dbPromise
+    return db.get('callUi', roomId)
+  }
+
+  async saveCallUiState(state: CallUiStateRecord): Promise<void> {
+    const db = await this.dbPromise
+    await db.put('callUi', state)
   }
 
   // --- Временный медиа-кэш ---

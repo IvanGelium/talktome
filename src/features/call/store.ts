@@ -43,6 +43,7 @@ const state = reactive<CallState>({
   groupId: null as string | null,
   roomId: null as string | null,
   roomName: '',
+  isChatCollapsed: false,
   messages: [] as ChatMessage[],
   myPeerId: null as string | null,
   isWatchPartyMinimized: false,
@@ -229,6 +230,14 @@ export function useCallStore() {
         startTimer,
         setupAudio,
         loadCallChatHistory,
+        loadCallChatCollapsed: async (roomId) => {
+          try {
+            return (await callDbService.getCallUiState(roomId))?.chatCollapsed ?? false
+          }
+          catch {
+            return false
+          }
+        },
         persistCallChatMessage,
         getMyPublicState,
         setActiveCallRoomKey: (key) => {
@@ -419,6 +428,7 @@ export function useCallStore() {
     state.peers = {}
     state.groupId = null
     state.roomId = null
+    state.isChatCollapsed = false
     state.myPeerId = null
     state.messages = []
     state.isSharingScreen = false
@@ -473,6 +483,18 @@ export function useCallStore() {
     requestChatImage(messageId)
     return true
   }
+
+  function setCallChatCollapsed(collapsed: boolean): void {
+    state.isChatCollapsed = collapsed
+    if (state.roomId) {
+      void callDbService.saveCallUiState({
+        roomId: state.roomId,
+        chatCollapsed: collapsed,
+        updatedAt: Date.now(),
+      }).catch(() => {})
+    }
+  }
+
   return {
     state: readonly(state),
     isInCall,
@@ -488,6 +510,7 @@ export function useCallStore() {
     joinRoomCall,
     postChatMessage,
     requestCallImage,
+    setCallChatCollapsed,
     toggleMute,
     toggleScreenShare,
     changePeerVolume,

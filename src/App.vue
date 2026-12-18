@@ -148,7 +148,7 @@ onMounted(async () => {
         <AboutView v-else-if="screen === 'about'" />
         <GamepackEditor v-else-if="screen === 'pack-editor'" />
       </main>
-      <ChatPanel v-if="callStore.isInCall.value" mode="sidebar" />
+      <ChatPanel v-if="callStore.isInCall.value && screen === 'call'" mode="sidebar" />
     </div>
   </div>
 </template>

@@ -18,6 +18,26 @@ const groupSession = useGroupSession()
 const { screen, openCall, openChat, openDm, openGroupSettings } = useNavigationStore()
 const toast = useToast()
 
+const SIDEBAR_COLLAPSED_KEY = 'talktome:sidebar-collapsed'
+const sidebarCollapsed = ref(readSidebarCollapsed())
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+  }
+  catch {
+    return false
+  }
+}
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed.value ? '1' : '0')
+  }
+  catch {}
+}
+
 // Состояние открытых аккордеонов групп
 const expandedGroups = reactive<Record<string, boolean>>({})
 const copiedGroupId = ref<string | null>(null)
@@ -149,25 +169,36 @@ function getGroupMembersDisplay(group: GroupRecord) {
 </script>
 
 <template>
-  <aside class="main-sidebar">
-    <div class="sidebar-create-actions">
-      <UiButton variant="primary" block @click="openGroupSettings(null)">
-        <AppIcon name="plus" size="16" />
-        Новая группа
-      </UiButton>
-      <UiButton
-        variant="secondary"
-        class="sidebar-invite-button"
-        title="Войти по ссылке из буфера обмена"
-        aria-label="Войти по ссылке из буфера обмена"
-        @click="handleJoinFromClipboard"
+  <aside class="main-sidebar" :class="{ 'main-sidebar--collapsed': sidebarCollapsed }">
+    <div class="sidebar-topline">
+      <div v-if="!sidebarCollapsed" class="sidebar-create-actions">
+        <UiButton variant="primary" block @click="openGroupSettings(null)">
+          <AppIcon name="plus" size="16" />
+          Новая группа
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          class="sidebar-invite-button"
+          title="Войти по ссылке из буфера обмена"
+          aria-label="Войти по ссылке из буфера обмена"
+          @click="handleJoinFromClipboard"
+        >
+          <AppIcon name="link" size="17" />
+        </UiButton>
+      </div>
+      <button
+        type="button"
+        class="sidebar-toggle"
+        :title="sidebarCollapsed ? 'Развернуть сайдбар' : 'Свернуть сайдбар'"
+        :aria-label="sidebarCollapsed ? 'Развернуть сайдбар' : 'Свернуть сайдбар'"
+        @click="toggleSidebar"
       >
-        <AppIcon name="link" size="17" />
-      </UiButton>
+        <AppIcon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="18" />
+      </button>
     </div>
 
     <!-- Секция Групп (Аккордеоны) -->
-    <div v-if="userStore.groups.value.length" class="sidebar-section">
+    <div v-if="!sidebarCollapsed && userStore.groups.value.length" class="sidebar-section">
       <span class="sidebar-section__title">Группы</span>
 
       <div v-for="group in userStore.groups.value" :key="group.id" class="group-accordion">
@@ -179,7 +210,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
           <div class="group-header__left">
             <AppIcon
               :name="expandedGroups[group.id] ? 'chevron-down' : 'chevron-right'"
-              :size="14"
+              :size="16"
             />
             <div class="group-header__cover">
               <IdbImage v-if="group.coverKey" :file-key="group.coverKey" store-type="assets" />
@@ -193,13 +224,13 @@ function getGroupMembersDisplay(group: GroupRecord) {
               class="icon-button"
               @click.stop="handleCopyInvite(group)"
             >
-              <AppIcon :name="copiedGroupId === group.id ? 'check' : 'link'" :size="14" />
+              <AppIcon :name="copiedGroupId === group.id ? 'check' : 'link'" :size="17" />
             </div>
             <div
               class="icon-button"
               @click.stop="openGroupSettings(group.id)"
             >
-              <AppIcon name="settings" :size="14" />
+              <AppIcon name="settings" :size="17" />
             </div>
           </div>
         </div>
@@ -218,7 +249,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
               }"
               @click="handleSelectTextChannel(group, ch)"
             >
-              <AppIcon name="hash" :size="15" />
+              <AppIcon name="hash" :size="17" />
               <span class="sidebar-item__name">{{ ch.name }}</span>
             </div>
           </div>
@@ -238,7 +269,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
                 }"
                 @click="handleSelectVoiceChannel(group, ch)"
               >
-                <AppIcon name="volume-2" :size="15" />
+                <AppIcon name="volume-2" :size="17" />
                 <span class="sidebar-item__name">{{ ch.name }}</span>
               </div>
 
@@ -284,7 +315,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
                 class="icon-button"
                 @click.stop="groupSession.removeGroupMember(member.id)"
               >
-                <AppIcon name="x" :size="14" />
+                <AppIcon name="x" :size="16" />
               </div>
             </div>
           </div>
@@ -293,7 +324,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
     </div>
 
     <!-- Библиотека сохраненных пиров -->
-    <div v-if="userStore.peers.value.length" class="sidebar-section">
+    <div v-if="!sidebarCollapsed && userStore.peers.value.length" class="sidebar-section">
       <span class="sidebar-section__title">Библиотека пиров</span>
       <div
         v-for="friend in userStore.peers.value"
@@ -309,7 +340,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
         </div>
         <span class="sidebar-item__name">{{ friend.nickname }}</span>
         <div class="icon-button" @click.stop="handleDeletePeer(friend)">
-          <AppIcon name="x" :size="14" />
+          <AppIcon name="x" :size="16" />
         </div>
       </div>
     </div>
@@ -317,9 +348,17 @@ function getGroupMembersDisplay(group: GroupRecord) {
 </template>
 
 <style>
+.sidebar-topline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .sidebar-create-actions {
   display: flex;
   gap: var(--space-sm);
+  flex: 1;
+  min-width: 0;
 }
 
 .sidebar-invite-button {
@@ -328,27 +367,73 @@ function getGroupMembersDisplay(group: GroupRecord) {
   flex-shrink: 0;
 }
 
+.sidebar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-page);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.sidebar-toggle:hover {
+  border-color: var(--primary);
+  background-color: var(--primary-subtle);
+  color: var(--primary);
+}
+
 .main-sidebar {
-  width: 260px;
+  width: 248px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
-  padding: var(--space-md);
+  gap: 10px;
+  padding: 10px;
   background-color: var(--bg-surface);
   border-right: 1px solid var(--border-color);
   overflow-y: auto;
+  transition:
+    width var(--transition-normal),
+    padding var(--transition-normal);
+}
+
+.main-sidebar--collapsed {
+  width: 44px;
+  padding: 10px 5px;
+  align-items: center;
+  overflow: hidden;
+}
+
+.main-sidebar--collapsed .sidebar-topline {
+  width: 100%;
+  justify-content: center;
+}
+
+.main-sidebar--collapsed .sidebar-toggle {
+  width: 32px;
+  height: 32px;
+  border-color: transparent;
+  background-color: transparent;
 }
 .sidebar-section {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: 4px;
 }
 .sidebar-section__title {
   font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   color: var(--text-muted);
-  padding: 0 var(--space-xs);
+  padding: 0 6px;
   margin-bottom: 2px;
 }
 .group-accordion {
@@ -363,7 +448,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
+  padding: 6px 7px;
   background-color: var(--bg-surface);
   cursor: pointer;
   user-select: none;
@@ -379,16 +464,16 @@ function getGroupMembersDisplay(group: GroupRecord) {
 .group-header__left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   flex: 1;
 }
 
 .group-header__cover {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: var(--radius-sm);
   overflow: hidden;
   flex-shrink: 0;
@@ -410,30 +495,45 @@ function getGroupMembersDisplay(group: GroupRecord) {
   gap: 6px;
   flex-shrink: 0;
 }
+
+.group-header__actions .icon-button,
+.sidebar-item > .icon-button {
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+}
+
+.group-header__actions .icon-button:hover,
+.sidebar-item > .icon-button:hover {
+  background-color: var(--bg-surface-hover);
+}
+
 .group-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
-  padding: 8px;
+  gap: 6px;
+  padding: 6px;
   border-top: 1px solid var(--border-color);
 }
 .group-sub {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 .group-sub__label {
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   color: var(--text-muted);
-  padding: 0 6px;
+  padding: 0 4px;
 }
 .sidebar-item {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
-  padding: 5px 8px;
+  gap: 6px;
+  padding: 3px 6px;
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: var(--text-sm);
@@ -453,8 +553,8 @@ function getGroupMembersDisplay(group: GroupRecord) {
 }
 .sidebar-item__avatar {
   position: relative;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-full);
   overflow: visible;
   background-color: var(--bg-surface);
@@ -492,7 +592,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-left: 24px;
+  padding-left: 22px;
   margin-top: 2px;
 }
 .voice-occupant {
@@ -503,8 +603,8 @@ function getGroupMembersDisplay(group: GroupRecord) {
   color: var(--text-secondary);
 }
 .voice-occupant__avatar {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: var(--radius-full);
   overflow: hidden;
 }
