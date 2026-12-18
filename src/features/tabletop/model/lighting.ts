@@ -7,6 +7,9 @@ export const LIGHT_HEIGHT_MAX = 100
 export const LIGHT_POWER_MIN = 0
 export const LIGHT_POWER_MAX = 100
 export const LIGHT_FLICKER_SPEED_MAX = 4
+export const SHADOW_SAMPLES_MIN = 8
+export const SHADOW_SAMPLES_MAX = 160
+export const DEFAULT_SHADOW_SAMPLES = 64
 
 export const LIGHT_FLICKER_OPTIONS: Array<{ label: string, value: TabletopLightSettings['flicker'] }> = [
   { label: 'Ровный', value: 'steady' },
@@ -45,16 +48,20 @@ function makeLight(
 export function createDefaultLighting(worldSize: Vec2): TabletopLightingConfig {
   const cx = worldSize.x * 0.5
   const cy = worldSize.y * 0.5
+  const lights = [
+    makeLight('light-left', 16.5, 5.5, 66, 70, '#ffb36b', 'candle', 0.8),
+    makeLight('light-right', worldSize.x + 5, cy, 26, 45, '#76a8ff', 'torch', 1.3),
+    makeLight('light-top', cx, -5, 26, 50, '#ffe3a8', 'lamp', 1),
+    makeLight('light-bottom', cx, worldSize.y + 5, 26, 45, '#ff9f68', 'torch', 0.8),
+    makeLight('light-overhead', cx, cy, 80, 30, '#fff1d6', 'steady', 1),
+  ]
+  for (let i = 1; i < lights.length; i++)
+    lights[i]!.enabled = false
   return {
-    enabled: false,
-    ambient: 18,
-    lights: [
-      makeLight('light-left', -5, cy, 26, 55, '#ffb45c', 'candle', 1),
-      makeLight('light-right', worldSize.x + 5, cy, 26, 45, '#76a8ff', 'torch', 1.3),
-      makeLight('light-top', cx, -5, 26, 50, '#ffe3a8', 'lamp', 1),
-      makeLight('light-bottom', cx, worldSize.y + 5, 26, 45, '#ff9f68', 'torch', 0.8),
-      makeLight('light-overhead', cx, cy, 80, 30, '#fff1d6', 'steady', 1),
-    ],
+    enabled: true,
+    ambient: 44,
+    shadowSamples: DEFAULT_SHADOW_SAMPLES,
+    lights,
   }
 }
 
@@ -111,6 +118,9 @@ export function normalizeLightingConfig(
     ambient: Number.isFinite(config.ambient)
       ? clamp(config.ambient, 0, 100)
       : defaults.ambient,
+    shadowSamples: Number.isFinite(config.shadowSamples)
+      ? Math.round(clamp(config.shadowSamples, SHADOW_SAMPLES_MIN, SHADOW_SAMPLES_MAX))
+      : defaults.shadowSamples,
     lights,
   }
 }

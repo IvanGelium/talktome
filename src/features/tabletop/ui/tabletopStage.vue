@@ -567,6 +567,19 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                   />
                 </div>
 
+                <div class="field-group">
+                  <UiSlider
+                    label="Сэмплов на тень"
+                    :model-value="TtApp.state.session.lighting.shadowSamples ?? 64"
+                    theme="tabletop"
+                    :min="8"
+                    :max="160"
+                    :step="1"
+                    unit=""
+                    @update:model-value="(value: number) => updateLighting({ shadowSamples: value })"
+                  />
+                </div>
+
                 <div v-if="TtApp.state.session.lighting.enabled" class="light-list">
                   <div
                     v-for="(light, index) in TtApp.state.session.lighting.lights"

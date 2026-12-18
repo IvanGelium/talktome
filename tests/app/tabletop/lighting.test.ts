@@ -9,11 +9,20 @@ import {
 } from '@/features/tabletop/model/lighting'
 
 describe('tabletop lighting config', () => {
-  it('defaults to five disabled lights and off', () => {
+  it('defaults to one warm candle lamp and five total lights', () => {
     const session = createDefaultSession('host')
-    expect(session.lighting.enabled).toBe(false)
+    expect(session.lighting.enabled).toBe(true)
+    expect(session.lighting.shadowSamples).toBe(64)
     expect(session.lighting.lights).toHaveLength(5)
-    expect(session.lighting.lights.every(light => light.enabled)).toBe(true)
+    expect(session.lighting.lights.filter(light => light.enabled)).toHaveLength(1)
+    expect(session.lighting.lights[0]).toMatchObject({
+      enabled: true,
+      flicker: 'candle',
+      flickerSpeed: 0.8,
+      power: 70,
+    })
+    expect(session.baseColor).toBe('#1d3b28')
+    expect(session.outColor).toBe('#3a1d1d')
   })
 
   it('clamps light positions, height, power, and speed', () => {
@@ -22,6 +31,7 @@ describe('tabletop lighting config', () => {
       ...base,
       enabled: true,
       ambient: 200,
+      shadowSamples: 500,
       lights: [
         {
           ...base.lights[0]!,
@@ -36,6 +46,7 @@ describe('tabletop lighting config', () => {
 
     expect(lighting.enabled).toBe(true)
     expect(lighting.ambient).toBe(100)
+    expect(lighting.shadowSamples).toBe(160)
     expect(lighting.lights).toHaveLength(5)
     expect(lighting.lights[0]!.x).toBe(60)
     expect(lighting.lights[0]!.y).toBe(-15)
@@ -46,9 +57,10 @@ describe('tabletop lighting config', () => {
 
   it('uses only enabled lights for animated flicker', () => {
     const lighting = createDefaultLighting({ x: 40, y: 30 })
+    expect(hasAnimatedLighting(lighting)).toBe(true)
+    lighting.enabled = false
     expect(hasAnimatedLighting(lighting)).toBe(false)
     lighting.enabled = true
-    expect(hasAnimatedLighting(lighting)).toBe(true)
     lighting.lights.forEach((light) => {
       light.flicker = 'steady'
     })

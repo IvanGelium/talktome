@@ -246,7 +246,10 @@ class PackEditorController {
         allowCustomColor: false,
       },
       rules: { allowAllToDraw: false, snapChipsToGrid: false },
-      lighting: createDefaultLighting({ x: worldW, y: worldH }),
+      lighting: {
+        ...createDefaultLighting({ x: worldW, y: worldH }),
+        enabled: false,
+      },
       playerSlots: [],
       teams: [],
       diceHistory: [],

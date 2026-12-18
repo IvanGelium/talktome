@@ -4,7 +4,7 @@ import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
-import { getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
+import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
 import { mediaDbService } from '@/services/db/mediaDb'
 
 const GRID_VS = `#version 300 es
@@ -275,16 +275,17 @@ uniform vec2 u_tileScale;
 
 uniform int u_tintMode;   // 0 = обычная текстура, 1 = подсветка силуэта
 uniform vec4 u_tintColor;
+uniform float u_tintLod;
 
 out vec4 outColor;
 
 void main() {
   vec2 uv = v_uv;
-  // ... существующий блок расчета uv для tile / cover без изменений ...
-
-  vec4 texColor = texture(u_tex, uv);
+  vec4 texColor = u_tintMode == 1
+    ? textureLod(u_tex, uv, u_tintLod)
+    : texture(u_tex, uv);
   if (u_tintMode == 1) {
-    if (texColor.a < 0.05) discard;
+    if (texColor.a < 0.03) discard;
     outColor = vec4(u_tintColor.rgb, u_tintColor.a * texColor.a);
   } else {
     outColor = texColor;
@@ -318,6 +319,7 @@ interface FieldUniforms {
   u_tileScale: WebGLUniformLocation | null
   u_tintMode: WebGLUniformLocation | null
   u_tintColor: WebGLUniformLocation | null
+  u_tintLod: WebGLUniformLocation | null
 }
 
 interface GridUniforms {
@@ -473,6 +475,7 @@ export class GraphicsContext {
       u_tileScale: gl.getUniformLocation(this.fieldProgram, 'u_tileScale'),
       u_tintMode: gl.getUniformLocation(this.fieldProgram, 'u_tintMode'),
       u_tintColor: gl.getUniformLocation(this.fieldProgram, 'u_tintColor'),
+      u_tintLod: gl.getUniformLocation(this.fieldProgram, 'u_tintLod'),
     }
 
     this.gridUniforms = {
@@ -598,6 +601,7 @@ export class GraphicsContext {
       gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
       gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
       gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
 
       const sortedStacks = [...session.stacks].sort((a, b) => a.zIndex - b.zIndex)
       const sortedChips = [...session.chips].sort((a, b) => a.zIndex - b.zIndex)
@@ -819,6 +823,7 @@ export class GraphicsContext {
   private drawShadowForLight(
     caster: ShadowCaster,
     light: TabletopSession['lighting']['lights'][number],
+    sampleCount: number,
   ) {
     const { gl } = this
     const lightHeight = Math.max(1, light.height)
@@ -832,17 +837,41 @@ export class GraphicsContext {
       return
 
     const expansion = reach * 0.38
-    const spacing = Math.max(0.25, Math.min(caster.width, caster.height) * 0.4)
-    const steps = Math.min(48, Math.max(2, Math.ceil(offsetLength / spacing) + 1))
-    const interval = offsetLength / Math.max(1, steps - 1)
-    const overlap = Math.max(1, Math.min(caster.width, caster.height) / Math.max(0.001, interval))
-    const baseAlpha = Math.min(0.35, 0.7 / overlap)
+    const steps = Number.isFinite(sampleCount)
+      ? Math.max(2, Math.round(sampleCount))
+      : DEFAULT_SHADOW_SAMPLES
+    const maxBlurLod = Math.min(
+      4,
+      Math.max(0, Math.log2(Math.min(caster.texture.width, caster.texture.height) / 48)),
+    )
+    const minDimension = Math.min(caster.width, caster.height)
 
     this.bindShadowTexture(caster)
     for (let i = 0; i < steps; i++) {
-      const t = i / (steps - 1)
-      const scale = 1 + expansion * t
+      const u = i / (steps - 1)
+      // Плотнее у контакта, реже на дальнем конце: там уже работает blur.
+      const t = u ** 1.8
+      const previousU = i === 0
+        ? 0
+        : (i - 1) / (steps - 1)
+      const nextU = i === steps - 1
+        ? 1
+        : (i + 1) / (steps - 1)
+      const previousT = previousU ** 1.8
+      const nextT = nextU ** 1.8
+      const localT = i === 0
+        ? nextT - t
+        : i === steps - 1
+          ? t - previousT
+          : (nextT - previousT) * 0.5
+      // Нормируем вклад по локальному шагу, чтобы сгущение не меняло яркость.
+      const interval = Math.max(0.0001, localT * offsetLength)
+      const overlap = Math.max(1, minDimension / interval)
+      const baseAlpha = Math.min(0.35, 0.7 / overlap)
       const alpha = baseAlpha * (1 - 0.8 * t)
+      const scale = 1 + expansion * t
+      const blurLod = maxBlurLod * t ** 1.35
+      gl.uniform1f(this.fieldUniforms.u_tintLod, blurLod)
       gl.uniform4f(this.fieldUniforms.u_tintColor, 1, 1, 1, alpha)
       this.setShadowRect(caster, caster.x + offsetX * t, caster.y + offsetY * t, scale)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -879,6 +908,7 @@ export class GraphicsContext {
     gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
     gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
     gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+    gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
     gl.enable(gl.BLEND)
     gl.blendEquation(gl.FUNC_ADD)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
@@ -902,7 +932,7 @@ export class GraphicsContext {
         gl.colorMask(false, false, true, false)
 
       for (const caster of casters)
-        this.drawShadowForLight(caster, activeLights[i]!)
+        this.drawShadowForLight(caster, activeLights[i]!, session.lighting.shadowSamples)
     }
 
     // Кастеры не получают собственную тень. Очищаем только их силуэт, а не
@@ -910,6 +940,7 @@ export class GraphicsContext {
     if (casters.length > 0) {
       gl.disable(gl.BLEND)
       gl.colorMask(true, true, true, true)
+      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
       gl.uniform4f(this.fieldUniforms.u_tintColor, 0, 0, 0, 0)
       for (const target of [a, b]) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
@@ -1026,6 +1057,7 @@ export class GraphicsContext {
       const steps = Math.min(8, Math.max(3, Math.ceil(stack.items.length / 4)))
 
       gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
       gl.uniform4fv(this.fieldUniforms.u_tintColor, [0.04, 0.06, 0.1, 0.09])
 
       for (let i = 1; i <= steps; i++) {
@@ -1045,6 +1077,7 @@ export class GraphicsContext {
     const edgeOffset = Math.min(0.14, stack.items.length * 0.0025)
     if (edgeOffset > 0.01) {
       gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
       gl.uniform4fv(this.fieldUniforms.u_tintColor, [0.85, 0.85, 0.88, 0.95])
       gl.uniform2f(
         this.fieldUniforms.u_rectPos,
@@ -1096,6 +1129,7 @@ export class GraphicsContext {
     gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
 
     gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+    gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
     gl.uniform4fv(this.fieldUniforms.u_tintColor, color)
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -1141,6 +1175,7 @@ export class GraphicsContext {
     gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
 
     gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+    gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
     gl.uniform4fv(this.fieldUniforms.u_tintColor, color)
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)

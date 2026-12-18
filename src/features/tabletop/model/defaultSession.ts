@@ -16,8 +16,8 @@ export function createDefaultSession(
     hostEpoch: 1,
     revision: 0,
     worldSize: { x: 40, y: 30 },
-    baseColor: '#ffffff',
-    outColor: '#e8dfd1', // теплый бежевый фон
+    baseColor: '#1d3b28',
+    outColor: '#3a1d1d', // тёмный фон для атмосферного света
     grid: {
       enabled: true,
       gridType: 'quad',
