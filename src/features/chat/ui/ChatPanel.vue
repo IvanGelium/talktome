@@ -11,6 +11,7 @@ import { useChatStore } from '@/features/chat/store'
 import ImageLightbox from '@/features/chat/ui/ImageLightbox.vue'
 import RichInput from '@/features/chat/ui/RichInput.vue'
 import { useChatPanelActions } from '@/features/chat/useChatPanelActions'
+import { getChatUserColor } from '@/features/chat/userColors'
 import { useDirectSession } from '@/features/direct/session'
 import { formatFileSize } from '@/services/fileShare'
 
@@ -71,6 +72,14 @@ const hiddenMessagesCount = computed(() =>
     !isMessageDeleted(message.id) && isMessageHidden(message.id),
   ).length,
 )
+const chatColorKey = computed(() => {
+  if (isMainMode.value) {
+    if (isDmMode.value)
+      return `dm:${chatStore.state.activeFriendId ?? ''}`
+    return `group:${userStore.state.activeGroupId ?? ''}:${chatStore.state.activeChannelId ?? ''}`
+  }
+  return `call:${callState.roomId ?? ''}`
+})
 
 const headerTitle = computed<string>(() =>
   isMainMode.value
@@ -97,6 +106,10 @@ function isOwnMessage(message: ChatMessage): boolean {
     return true
   return !isMainMode.value
     && (message.senderPeerId === callState.myPeerId || message.senderPeerId === 'local')
+}
+
+function authorColor(message: ChatMessage): string {
+  return getChatUserColor(chatColorKey.value, message.senderPeerId)
 }
 
 function handleClearImageCache() {
@@ -241,7 +254,7 @@ watch(
           </div>
 
           <div class="chat-msg__meta">
-            <span class="chat-msg__author">{{ msg.authorName }}</span>
+            <span class="chat-msg__author" :style="{ color: authorColor(msg) }">{{ msg.authorName }}</span>
             <span class="chat-msg__time">{{ formatTime(msg.timestamp) }}</span>
 
             <div
@@ -380,27 +393,29 @@ watch(
             </div>
           </div>
 
-          <div v-if="msg.html" class="chat-msg__content" v-html="sanitizeAndLinkify(msg.html)" />
-          <img
-            v-if="msg.imageUrl"
-            :src="msg.imageUrl"
-            alt="image"
-            class="chat-msg__image"
-            loading="lazy"
-            @click="previewImageUrl = msg.imageUrl"
-          >
-          <div v-else-if="msg.hasImage" class="chat-msg__missing-image">
-            <AppIcon name="image-off" :size="15" />
-            <span>Изображение недоступно (не сохранено в локальном кэше)</span>
-            <button
-              type="button"
-              class="chat-msg__request-image"
-              :disabled="isImageRequestPending(msg.id)"
-              @click="requestImage(msg)"
+          <div v-if="msg.html || msg.hasImage" class="chat-msg__bubble">
+            <div v-if="msg.html" class="chat-msg__content" v-html="sanitizeAndLinkify(msg.html)" />
+            <img
+              v-if="msg.imageUrl"
+              :src="msg.imageUrl"
+              alt="image"
+              class="chat-msg__image"
+              loading="lazy"
+              @click="previewImageUrl = msg.imageUrl"
             >
-              <AppIcon name="download" :size="13" />
-              {{ isImageRequestPending(msg.id) ? 'Запрашиваю…' : 'Попросить у участников' }}
-            </button>
+            <div v-else-if="msg.hasImage" class="chat-msg__missing-image">
+              <AppIcon name="image-off" :size="15" />
+              <span>Изображение недоступно (не сохранено в локальном кэше)</span>
+              <button
+                type="button"
+                class="chat-msg__request-image"
+                :disabled="isImageRequestPending(msg.id)"
+                @click="requestImage(msg)"
+              >
+                <AppIcon name="download" :size="13" />
+                {{ isImageRequestPending(msg.id) ? 'Запрашиваю…' : 'Попросить у участников' }}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -428,9 +443,13 @@ watch(
   height: 100%;
   min-height: 0;
   transition: width var(--transition-normal);
-  background-image: radial-gradient(ellipse at 85% 0%, var(--primary-subtle), transparent 55%);
+  background-image: radial-gradient(
+    ellipse 90% 80% at 70% 0%,
+    color-mix(in srgb, var(--primary-subtle) 70%, transparent),
+    transparent 100%
+  );
   background-repeat: no-repeat;
-  background-size: 100% 420px;
+  background-size: 100% 720px;
 }
 
 .chat-panel--collapsed {
@@ -496,18 +515,21 @@ watch(
   gap: 2px;
 }
 
-.chat-msg--own {
-  flex-direction: row-reverse;
+.chat-msg__bubble {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-page));
 }
 
-.chat-msg--own .chat-msg__body {
-  align-items: flex-end;
-  text-align: right;
-}
-
-.chat-msg--own .chat-msg__image {
-  margin-left: auto;
-  margin-right: 0;
+.chat-msg--own .chat-msg__bubble {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border-color));
+  background-color: color-mix(in srgb, var(--primary) 24%, var(--bg-surface));
 }
 
 .chat-msg__reply {
@@ -593,7 +615,7 @@ watch(
 
 .chat-msg__image {
   display: block;
-  margin: 4px auto 0 0;
+  margin-top: 4px;
   max-width: 100%;
   max-height: 240px;
   border-radius: var(--radius-md);

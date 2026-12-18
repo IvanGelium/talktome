@@ -254,12 +254,10 @@ function submit() {
 .rich-input {
   display: flex;
   flex-direction: column;
-  margin: 0 8px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+  border-top: 1px solid var(--border-color);
   background-color: var(--bg-surface);
-  padding: 10px;
-  gap: 8px;
+  padding: var(--space-sm) var(--space-sm) 12px;
+  gap: 6px;
 }
 
 .rich-input__reply {
