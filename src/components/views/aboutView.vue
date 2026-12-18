@@ -1,4 +1,5 @@
 <script setup lang="ts" vapor>
+import logoSymbol from '@/assets/brand/talktome-symbol.svg'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useNavigationStore } from '@/store/useNavigationStore'
@@ -12,7 +13,7 @@ const isTauri = '__TAURI_INTERNALS__' in window
     <div class="about-card">
       <header class="about-header">
         <div class="about-header__title">
-          <AppIcon name="megaphone" :size="28" />
+          <img :src="logoSymbol" alt="" class="about-header__mark" draggable="false">
           <h2>О проекте TalkToMe</h2>
         </div>
         <UiButton variant="ghost" size="sm" @click="openCall">
@@ -95,6 +96,13 @@ const isTauri = '__TAURI_INTERNALS__' in window
   align-items: center;
   gap: var(--space-sm);
   color: var(--primary);
+}
+
+.about-header__mark {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 .about-lead {
