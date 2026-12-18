@@ -1,12 +1,12 @@
 import type { ChatMessage, ChatReplyRef } from '@/types/chat'
 import { ref } from 'vue'
 import { sanitizeAndLinkify } from '@/features/chat/messageHtml'
+import { useChatStore } from '@/features/chat/store'
 import { useDirectSession } from '@/features/direct/session'
 import { useGroupSession } from '@/features/groups/session'
 import { getProcessedStream, initMicStream } from '@/services/audio'
 import { useFileShare } from '@/services/fileShare'
 import { useCallStore } from '@/store/useCallStore'
-import { useChatStore } from '@/store/useChatStore'
 import { useUserStore } from '@/store/useUserStore'
 
 export interface ChatPanelActionsOptions {

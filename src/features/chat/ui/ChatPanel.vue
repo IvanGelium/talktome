@@ -1,17 +1,17 @@
 <script setup vapor lang="ts">
 import type { ChatMessage } from '@/types/chat'
 import { computed, nextTick, ref, watch } from 'vue'
-import ImageLightbox from '@/components/chat/ImageLightbox.vue'
-import RichInput from '@/components/chat/RichInput.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { sanitizeAndLinkify } from '@/features/chat/messageHtml'
+import { useChatStore } from '@/features/chat/store'
+import ImageLightbox from '@/features/chat/ui/ImageLightbox.vue'
+import RichInput from '@/features/chat/ui/RichInput.vue'
 import { useChatPanelActions } from '@/features/chat/useChatPanelActions'
 import { useDirectSession } from '@/features/direct/session'
 import { formatFileSize } from '@/services/fileShare'
 import { useCallStore } from '@/store/useCallStore'
-import { useChatStore } from '@/store/useChatStore'
 
 const props = withDefaults(defineProps<{
   mode?: 'main' | 'sidebar'
