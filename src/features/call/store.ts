@@ -20,10 +20,12 @@ import {
   setMuted,
 } from '@/services/audio'
 import { callDbService } from '@/services/db/callDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 import {
   broadcastMyState,
   disconnectFromRoom,
   replaceLocalAudioStream,
+  requestChatImage,
   sendChatImage,
   sendChatMessage,
   sendTabletopState,
@@ -171,8 +173,14 @@ export function useCallStore() {
     for (const rec of records) {
       try {
         const msg = await unpackChatMessage(rec.rawPacket, roomKey)
-        if (msg)
+        if (msg) {
+          if (msg.hasImage) {
+            const blob = await mediaDbService.getMediaBlob(msg.id)
+            if (blob)
+              msg.imageUrl = URL.createObjectURL(blob)
+          }
           list.push(msg)
+        }
       }
       catch {}
     }
@@ -444,14 +452,26 @@ export function useCallStore() {
       plainText: params.plainText,
       timestamp: Date.now(),
       replyTo: params.replyTo,
+      hasImage: Boolean(params.imageBlob),
       imageUrl: localImageUrl,
     }
     state.messages.push(msg)
     sendChatMessage(msg)
     void persistCallChatMessage(state.roomId, msg)
     if (params.imageBlob) {
+      const cacheCfg = profile.value.cache
+      if (cacheCfg?.cacheChatImages !== false) {
+        await mediaDbService.saveMedia(messageId, params.imageBlob, cacheCfg?.maxCachedImages ?? 100)
+      }
       await sendChatImage(messageId, params.imageBlob)
     }
+  }
+
+  function requestCallImage(messageId: string): boolean {
+    if (!state.roomId)
+      return false
+    requestChatImage(messageId)
+    return true
   }
   return {
     state: readonly(state),
@@ -467,6 +487,7 @@ export function useCallStore() {
     toggleWatchPartyMinimized,
     joinRoomCall,
     postChatMessage,
+    requestCallImage,
     toggleMute,
     toggleScreenShare,
     changePeerVolume,

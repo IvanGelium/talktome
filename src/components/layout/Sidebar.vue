@@ -4,6 +4,7 @@ import { reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
 import { useChatStore } from '@/features/chat/store'
 import { useGroupSession } from '@/features/groups/session'
@@ -15,6 +16,7 @@ const callStore = useCallStore()
 const chatStore = useChatStore()
 const groupSession = useGroupSession()
 const { screen, openCall, openChat, openDm, openGroupSettings } = useNavigationStore()
+const toast = useToast()
 
 // Состояние открытых аккордеонов групп
 const expandedGroups = reactive<Record<string, boolean>>({})
@@ -51,6 +53,38 @@ async function handleCopyInvite(group: GroupRecord) {
       copiedGroupId.value = null
     }
   }, 1500)
+}
+
+async function handleJoinFromClipboard() {
+  let text = ''
+  try {
+    text = await navigator.clipboard.readText()
+  }
+  catch {
+    toast.show('Не удалось прочитать буфер обмена', 'error')
+    return
+  }
+
+  let group: GroupRecord | null = null
+  try {
+    group = await userStore.joinGroupByInviteString(text)
+  }
+  catch {}
+  if (!group) {
+    toast.show('В буфере нет подходящей ссылки-приглашения', 'error')
+    return
+  }
+
+  toast.show(`Вы вошли в группу «${group.name}»`, 'success')
+  const firstText = group.channels.find(channel => channel.kind === 'text')
+  if (firstText) {
+    await chatStore.openGroupTextChannel(group.id, firstText.id)
+    openChat()
+  }
+  else {
+    await groupSession.joinGroupSession(group)
+    openCall()
+  }
 }
 
 async function handleSelectTextChannel(group: GroupRecord, channel: GroupChannel) {
@@ -116,10 +150,21 @@ function getGroupMembersDisplay(group: GroupRecord) {
 
 <template>
   <aside class="main-sidebar">
-    <UiButton variant="primary" block @click="openGroupSettings(null)">
-      <AppIcon name="plus" size="16" />
-      Новая группа
-    </UiButton>
+    <div class="sidebar-create-actions">
+      <UiButton variant="primary" block @click="openGroupSettings(null)">
+        <AppIcon name="plus" size="16" />
+        Новая группа
+      </UiButton>
+      <UiButton
+        variant="secondary"
+        class="sidebar-invite-button"
+        title="Войти по ссылке из буфера обмена"
+        aria-label="Войти по ссылке из буфера обмена"
+        @click="handleJoinFromClipboard"
+      >
+        <AppIcon name="link" size="17" />
+      </UiButton>
+    </div>
 
     <!-- Секция Групп (Аккордеоны) -->
     <div v-if="userStore.groups.value.length" class="sidebar-section">
@@ -272,6 +317,17 @@ function getGroupMembersDisplay(group: GroupRecord) {
 </template>
 
 <style>
+.sidebar-create-actions {
+  display: flex;
+  gap: var(--space-sm);
+}
+
+.sidebar-invite-button {
+  padding-left: 10px;
+  padding-right: 10px;
+  flex-shrink: 0;
+}
+
 .main-sidebar {
   width: 260px;
   display: flex;

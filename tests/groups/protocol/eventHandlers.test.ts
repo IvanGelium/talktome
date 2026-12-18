@@ -58,6 +58,8 @@ function makeMessageContext(overrides: Partial<MessagePacketContext> = {}): Mess
     getCacheSettings: () => undefined,
     saveCachedImage: vi.fn(async () => {}),
     createObjectUrl: () => 'blob:test',
+    getCachedImage: vi.fn(async () => undefined),
+    sendChatImage: vi.fn(async () => {}),
     ...overrides,
   }
 }
@@ -225,5 +227,27 @@ describe('group message packet handlers', () => {
 
     expect(context.saveCachedImage).toHaveBeenCalledWith('message-1', expect.any(Blob), 25)
     expect(messages[0]?.imageUrl).toBe('blob:image')
+  })
+
+  it('answers a missing-image request with the cached blob', async () => {
+    const blob = new Blob([
+      new Uint8Array([7, 8, 9]),
+    ], { type: 'image/png' })
+    const sendChatImage = vi.fn(async () => {})
+    const context = makeMessageContext({
+      getCachedImage: vi.fn(async () => blob),
+      sendChatImage,
+    })
+    const packet = makePacket(PacketType.CHAT_IMAGE_REQ, [
+      [
+        TlvTag.TEXT,
+        PacketCodec.encodeText('message-1'),
+      ],
+    ])
+
+    await handleMessagePacket(packet, 'requester', new Uint8Array(), context)
+
+    expect(context.getCachedImage).toHaveBeenCalledWith('message-1')
+    expect(sendChatImage).toHaveBeenCalledWith('message-1', blob, 'requester')
   })
 })

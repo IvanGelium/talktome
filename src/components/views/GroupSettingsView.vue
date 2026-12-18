@@ -195,51 +195,10 @@ async function handleDeleteGroup() {
   await userStore.removeGroup(id)
   openCall()
 }
-
-const inviteLinkInput = ref('')
-const inviteError = ref('')
-
-async function handleJoinByInvite() {
-  inviteError.value = ''
-  const group = await userStore.joinGroupByInviteString(inviteLinkInput.value)
-  if (!group) {
-    inviteError.value = 'Неверный формат ссылки-приглашения'
-    return
-  }
-
-  inviteLinkInput.value = ''
-  const firstText = group.channels.find(c => c.kind === 'text')
-  if (firstText) {
-    await chatStore.openGroupTextChannel(group.id, firstText.id)
-    openChat()
-  }
-  else {
-    await groupSession.joinGroupSession(group)
-    openCall()
-  }
-}
 </script>
 
 <template>
   <div class="group-settings">
-    <div v-if="!isEditMode" class="group-settings__card">
-      <h2 class="group-settings__title">
-        Войти по приглашению
-      </h2>
-      <div class="invite-join-row">
-        <input
-          v-model="inviteLinkInput"
-          type="text"
-          class="form-input"
-          placeholder="Вставьте ссылку вида https://...#g:..."
-          @keyup.enter="handleJoinByInvite"
-        >
-        <UiButton variant="primary" :disabled="!inviteLinkInput.trim()" @click="handleJoinByInvite">
-          Войти
-        </UiButton>
-      </div>
-      <span v-if="inviteError" class="invite-error">{{ inviteError }}</span>
-    </div>
     <div class="group-settings__card">
       <h2 class="group-settings__title">
         {{ isEditMode ? 'Настройки группы' : 'Создать новую группу' }}
@@ -279,7 +238,7 @@ async function handleJoinByInvite() {
       <!-- Настройки транспорта: редактируются ТОЛЬКО при создании -->
       <template v-if="!isEditMode">
         <div class="form-group">
-          <label class="form-label">Размер и топология сети</label>
+          <label class="form-label">Тип группы</label>
           <div class="radio-row">
             <button
               type="button"
@@ -300,69 +259,75 @@ async function handleJoinByInvite() {
           </div>
         </div>
 
-        <div class="form-group">
-          <label class="form-label">Транспорт знакомства пиров (Signaling)</label>
-          <div class="radio-row">
-            <button
-              type="button"
-              class="segment-btn"
-              :class="{ active: transportMode === 'custom' }"
-              @click="transportMode = 'custom'"
-            >
-              Свой сервер (WebSocket)
-            </button>
-            <button
-              type="button"
-              class="segment-btn"
-              :class="{ active: transportMode === 'public' }"
-              @click="transportMode = 'public'"
-            >
-              Публичная сеть (Serverless)
-            </button>
-          </div>
-        </div>
+        <details class="advanced-settings">
+          <summary class="advanced-settings__summary">
+            Расширенные настройки
+          </summary>
 
-        <div v-if="transportMode === 'custom'" class="form-group">
-          <label class="form-label">Адрес сигналинг-сервера</label>
-          <input
-            v-model="signalingUrl"
-            type="text"
-            class="form-input"
-            placeholder="wss://natone.ru/talktome/ws"
-          >
-        </div>
-
-        <div class="form-grid">
           <div class="form-group">
-            <label class="form-label">STUN сервер</label>
+            <label class="form-label">Транспорт знакомства пиров (Signaling)</label>
+            <div class="radio-row">
+              <button
+                type="button"
+                class="segment-btn"
+                :class="{ active: transportMode === 'custom' }"
+                @click="transportMode = 'custom'"
+              >
+                Свой сервер (WebSocket)
+              </button>
+              <button
+                type="button"
+                class="segment-btn"
+                :class="{ active: transportMode === 'public' }"
+                @click="transportMode = 'public'"
+              >
+                Публичная сеть (Serverless)
+              </button>
+            </div>
+          </div>
+
+          <div v-if="transportMode === 'custom'" class="form-group">
+            <label class="form-label">Адрес сигналинг-сервера</label>
             <input
-              v-model="stunUrl"
+              v-model="signalingUrl"
               type="text"
               class="form-input"
-              placeholder="stun:natone.ru:3478"
+              placeholder="wss://natone.ru/talktome/ws"
             >
           </div>
-          <div class="form-group">
-            <label class="form-label">TURN сервер (опционально)</label>
-            <input
-              v-model="turnUrl"
-              type="text"
-              class="form-input"
-              placeholder="turn:example.com:3478"
-            >
-          </div>
-        </div>
 
-        <div v-if="turnUrl.trim()" class="form-grid">
-          <div class="form-group">
-            <label class="form-label">TURN Логин</label>
-            <input v-model="turnUsername" type="text" class="form-input">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">STUN сервер</label>
+              <input
+                v-model="stunUrl"
+                type="text"
+                class="form-input"
+                placeholder="stun:natone.ru:3478"
+              >
+            </div>
+            <div class="form-group">
+              <label class="form-label">TURN сервер (опционально)</label>
+              <input
+                v-model="turnUrl"
+                type="text"
+                class="form-input"
+                placeholder="turn:example.com:3478"
+              >
+            </div>
           </div>
-          <div class="form-group">
-            <label class="form-label">TURN Пароль</label>
-            <input v-model="turnCredential" type="password" class="form-input">
+
+          <div v-if="turnUrl.trim()" class="form-grid">
+            <div class="form-group">
+              <label class="form-label">TURN Логин</label>
+              <input v-model="turnUsername" type="text" class="form-input">
+            </div>
+            <div class="form-group">
+              <label class="form-label">TURN Пароль</label>
+              <input v-model="turnCredential" type="password" class="form-input">
+            </div>
           </div>
-        </div>
+        </details>
       </template>
 
       <!-- В режиме редактирования показываем параметры сети только для чтения -->
@@ -524,17 +489,21 @@ async function handleJoinByInvite() {
   gap: var(--space-md);
 }
 
-.invite-join-row {
-  display: flex;
-  gap: var(--space-sm);
+.advanced-settings {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  background-color: var(--bg-page);
 }
 
-.invite-join-row .form-input {
-  flex: 1;
+.advanced-settings__summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
-.invite-error {
-  font-size: var(--text-xs);
-  color: var(--status-danger);
+.advanced-settings[open] > .advanced-settings__summary {
+  margin-bottom: var(--space-md);
 }
 </style>

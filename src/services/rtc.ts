@@ -11,6 +11,7 @@ import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
 import { getAudioContext } from '@/services/audio'
 import { callDbService } from '@/services/db/callDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 
 export interface PeerStatePayload {
   senderId?: string
@@ -334,6 +335,27 @@ export async function connectToRoom(params: {
           }
           break
         }
+        case PacketType.CHAT_IMAGE_REQ: {
+          const messageId = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          if (!messageId)
+            break
+          const blob = await mediaDbService.getMediaBlob(messageId)
+          if (!blob)
+            break
+          const rawBytes = new Uint8Array(await blob.arrayBuffer())
+          await sendBinaryEvent(PacketType.CHAT_IMAGE, new Map<number, Bytes>([
+            [
+              TlvTag.TEXT,
+              PacketCodec.encodeText(messageId),
+            ],
+            [
+              TlvTag.MIME_TYPE,
+              PacketCodec.encodeText(blob.type || 'image/webp'),
+            ],
+            [TlvTag.RAW_BYTES, rawBytes],
+          ]), peerId)
+          break
+        }
         case PacketType.WATCH_PARTY: {
           const json = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
           const wpState = json
@@ -558,6 +580,15 @@ export async function sendChatImage(messageId: string, blob: Blob): Promise<void
     [TlvTag.RAW_BYTES, rawBytes],
   ])
   await sendBinaryEvent(PacketType.CHAT_IMAGE, fields)
+}
+
+export function requestChatImage(messageId: string): void {
+  void sendBinaryEvent(PacketType.CHAT_IMAGE_REQ, new Map([
+    [
+      TlvTag.TEXT,
+      PacketCodec.encodeText(messageId),
+    ],
+  ]))
 }
 
 export function sendWatchPartyState(wpState: WatchPartySyncState | null, targetPeerId?: string): void {

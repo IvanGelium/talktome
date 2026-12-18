@@ -5,6 +5,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useCallStore } from '@/features/call/store'
+import { useHiddenMessages } from '@/features/chat/hiddenMessages'
 import { sanitizeAndLinkify } from '@/features/chat/messageHtml'
 import { useChatStore } from '@/features/chat/store'
 import ImageLightbox from '@/features/chat/ui/ImageLightbox.vue'
@@ -42,13 +43,32 @@ const {
   handleShareFile,
   isFileOwnerOnline,
   handleDownloadFile,
+  hideMessage,
+  showMessage,
+  deleteMessage,
+  clearImageCache,
+  isImageRequestPending,
+  requestImage,
 } = useChatPanelActions({
   isMainMode: () => isMainMode.value,
   isDmMode: () => isDmMode.value,
 })
 
-const activeMessages = computed<readonly ChatMessage[]>(() =>
+const { isMessageHidden, isMessageDeleted } = useHiddenMessages()
+const showHiddenMessages = ref(false)
+const allActiveMessages = computed<readonly ChatMessage[]>(() =>
   isMainMode.value ? chatStore.messages.value : callState.messages,
+)
+const activeMessages = computed<readonly ChatMessage[]>(() =>
+  allActiveMessages.value.filter(message =>
+    !isMessageDeleted(message.id)
+    && (showHiddenMessages.value || !isMessageHidden(message.id)),
+  ),
+)
+const hiddenMessagesCount = computed(() =>
+  allActiveMessages.value.filter(message =>
+    !isMessageDeleted(message.id) && isMessageHidden(message.id),
+  ).length,
 )
 
 const headerTitle = computed<string>(() =>
@@ -69,6 +89,10 @@ watch(
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function handleClearImageCache() {
+  void clearImageCache(allActiveMessages.value)
 }
 
 watch(
@@ -135,6 +159,32 @@ watch(
           </UiButton>
         </template>
       </div>
+
+      <div class="chat-panel__tools">
+        <button
+          v-if="hiddenMessagesCount"
+          type="button"
+          class="chat-tool-button"
+          :title="showHiddenMessages
+            ? 'Скрыть скрытые сообщения'
+            : `Показать скрытые сообщения (${hiddenMessagesCount})`"
+          :aria-label="showHiddenMessages
+            ? 'Скрыть скрытые сообщения'
+            : `Показать скрытые сообщения (${hiddenMessagesCount})`"
+          @click="showHiddenMessages = !showHiddenMessages"
+        >
+          <AppIcon :name="showHiddenMessages ? 'eye' : 'eye-closed'" :size="15" />
+        </button>
+        <button
+          type="button"
+          class="chat-tool-button"
+          title="Очистить кэш изображений этого чата"
+          aria-label="Очистить кэш изображений этого чата"
+          @click="handleClearImageCache"
+        >
+          <AppIcon name="image-off" :size="15" />
+        </button>
+      </div>
     </header>
 
     <!-- Стрим экрана собеседника в ЛС -->
@@ -172,6 +222,22 @@ watch(
               @click="startReply(msg)"
             >
               <AppIcon name="message-square-reply" :size="13" />
+            </div>
+            <div
+              class="icon-button chat-msg__action"
+              :title="isMessageHidden(msg.id) ? 'Показать сообщение' : 'Скрыть сообщение'"
+              :aria-label="isMessageHidden(msg.id) ? 'Показать сообщение' : 'Скрыть сообщение'"
+              @click="isMessageHidden(msg.id) ? showMessage(msg) : hideMessage(msg)"
+            >
+              <AppIcon :name="isMessageHidden(msg.id) ? 'eye' : 'eye-closed'" :size="13" />
+            </div>
+            <div
+              class="icon-button chat-msg__action"
+              title="Удалить сообщение с устройства"
+              aria-label="Удалить сообщение с устройства"
+              @click="deleteMessage(msg)"
+            >
+              <AppIcon name="trash" :size="13" />
             </div>
           </div>
 
@@ -299,6 +365,15 @@ watch(
           <div v-else-if="msg.hasImage" class="chat-msg__missing-image">
             <AppIcon name="image-off" :size="15" />
             <span>Изображение недоступно (не сохранено в локальном кэше)</span>
+            <button
+              type="button"
+              class="chat-msg__request-image"
+              :disabled="isImageRequestPending(msg.id)"
+              @click="requestImage(msg)"
+            >
+              <AppIcon name="download" :size="13" />
+              {{ isImageRequestPending(msg.id) ? 'Запрашиваю…' : 'Попросить у участников' }}
+            </button>
           </div>
         </div>
       </div>
@@ -492,6 +567,41 @@ watch(
   gap: var(--space-sm);
 }
 
+.chat-panel__tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.chat-tool-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.chat-tool-button:hover {
+  border-color: var(--border-color);
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.chat-msg__action {
+  opacity: 0.55;
+}
+
+.chat-msg:hover .chat-msg__action {
+  opacity: 1;
+}
+
 .dm-status-badge {
   font-size: var(--text-xs);
   color: var(--text-muted);
@@ -525,6 +635,23 @@ watch(
   color: var(--text-muted);
   font-size: var(--text-xs);
   margin-top: 4px;
+}
+
+.chat-msg__request-image {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--primary);
+  cursor: pointer;
+  font: inherit;
+}
+
+.chat-msg__request-image:disabled {
+  color: var(--text-muted);
+  cursor: default;
 }
 
 .file-card {

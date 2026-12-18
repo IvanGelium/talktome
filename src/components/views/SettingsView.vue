@@ -1,5 +1,6 @@
 <script setup vapor lang="ts">
 import type { SelectOption } from '@/components/ui/UiSelect.vue'
+import { invoke } from '@tauri-apps/api/core'
 import { onMounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
@@ -8,6 +9,7 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { useImageInput } from '@/composables/useImageInput'
+import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
 import { useGroupSession } from '@/features/groups/session'
 import { playRecordedSample, recordMicSample } from '@/services/audio'
@@ -21,6 +23,8 @@ const { profile, updateProfile, updateAudioSettings, updateCacheSettings } = use
 const { syncAudioSettings, syncProfileState } = useCallStore()
 const { openCall, openTabletopPackEditor } = useNavigationStore()
 const { imageBlob, previewUrl, clear: clearUploadedImage } = useImageInput('avatar')
+const toast = useToast()
+const isDesktop = '__TAURI_INTERNALS__' in window
 
 const nickname = ref(profile.value?.nickname ?? '')
 const selectedAvatar = ref(profile.value?.avatarId ?? 'dog')
@@ -86,6 +90,15 @@ onMounted(async () => {
 function pickDefaultAvatar(name: string) {
   clearUploadedImage()
   selectedAvatar.value = name
+}
+
+async function handleOpenDownloadsFolder() {
+  try {
+    await invoke('open_downloads_folder')
+  }
+  catch {
+    toast.show('Не удалось открыть папку загрузок', 'error')
+  }
 }
 
 async function handleSave() {
@@ -281,6 +294,16 @@ async function handlePlayTest() {
           >
         </div>
       </div>
+    </section>
+
+    <section v-if="isDesktop" class="settings-section">
+      <h3 class="settings-section__title">
+        Desktop
+      </h3>
+      <UiButton variant="secondary" size="sm" @click="handleOpenDownloadsFolder">
+        <AppIcon name="download" :size="14" />
+        Открыть папку загрузок
+      </UiButton>
     </section>
 
     <section class="settings-section">

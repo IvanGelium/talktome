@@ -14,6 +14,7 @@ import {
   setMuted,
   watchStreamVolume,
 } from '@/services/audio'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { connectToRoom, setPeerVolume } from '@/services/rtc'
 import { preloadYouTubeApi } from '@/services/videoplayers/youtubeAdapter'
 
@@ -162,10 +163,15 @@ export async function connectCallRoom(
         }
       },
       onChatImage: (messageId, blob) => {
-        const url = URL.createObjectURL(blob)
         const targetMessage = state.messages.find(item => item.id === messageId)
         if (targetMessage) {
-          targetMessage.imageUrl = url
+          if (targetMessage.imageUrl)
+            URL.revokeObjectURL(targetMessage.imageUrl)
+          targetMessage.imageUrl = URL.createObjectURL(blob)
+        }
+        const cacheCfg = profile.value?.cache
+        if (cacheCfg?.cacheChatImages !== false) {
+          void mediaDbService.saveMedia(messageId, blob, cacheCfg?.maxCachedImages ?? 100)
         }
       },
       onWatchPartyUpdate: (watchParty) => {

@@ -16,10 +16,20 @@ interface PeerContext {
 
 export const PEER_DISCONNECT_GRACE_MS = 6000
 export const PEER_MAX_ICE_RESTARTS = 2
+export const INCOMING_CHUNK_TTL_MS = 30_000
+export const MAX_INCOMING_CHUNKS = 1024
+export const MAX_INCOMING_BYTES = 32 * 1024 * 1024
+export const MAX_INCOMING_MESSAGES = 16
 
 export class PeerMesh implements RoomNetwork {
   private readonly CHUNK_LIMIT = 16384
-  private incomingChunks = new Map<string, { total: number, received: number, parts: Uint8Array[] }>()
+  private incomingChunks = new Map<string, {
+    total: number
+    received: number
+    parts: Uint8Array[]
+    bytes: number
+    updatedAt: number
+  }>()
 
   private peers = new Map<string, PeerContext>()
   private activeStreams = new Set<MediaStream>()
@@ -334,6 +344,27 @@ export class PeerMesh implements RoomNetwork {
     }, PEER_DISCONNECT_GRACE_MS)
   }
 
+  private pruneIncomingChunks(): void {
+    const now = Date.now()
+    let totalBytes = 0
+    for (const [key, entry] of this.incomingChunks) {
+      if (now - entry.updatedAt > INCOMING_CHUNK_TTL_MS) {
+        this.incomingChunks.delete(key)
+        continue
+      }
+      totalBytes += entry.bytes
+    }
+
+    while (this.incomingChunks.size > MAX_INCOMING_MESSAGES || totalBytes > MAX_INCOMING_BYTES) {
+      const oldestKey = this.incomingChunks.keys().next().value
+      if (oldestKey === undefined)
+        break
+      const oldest = this.incomingChunks.get(oldestKey)
+      this.incomingChunks.delete(oldestKey)
+      totalBytes -= oldest?.bytes ?? 0
+    }
+  }
+
   private async createAndSendOffer(remoteId: string, ctx: PeerContext): Promise<void> {
     try {
       ctx.makingOffer = true
@@ -400,16 +431,35 @@ export class PeerMesh implements RoomNetwork {
         const index = view.getUint16(9, false)
         const total = view.getUint16(11, false)
         const chunkData = frame.slice(13)
+        if (total === 0 || index >= total || total > MAX_INCOMING_CHUNKS || chunkData.length > this.CHUNK_LIMIT)
+          return
+
+        this.pruneIncomingChunks()
 
         let entry = this.incomingChunks.get(idHex)
         if (!entry) {
-          entry = { total, received: 0, parts: [] }
+          if (this.incomingChunks.size >= MAX_INCOMING_MESSAGES) {
+            const oldestKey = this.incomingChunks.keys().next().value
+            if (oldestKey !== undefined)
+              this.incomingChunks.delete(oldestKey)
+          }
+          entry = {
+            total,
+            received: 0,
+            parts: [],
+            bytes: 0,
+            updatedAt: Date.now(),
+          }
           this.incomingChunks.set(idHex, entry)
         }
+        if (entry.total !== total)
+          return
 
         if (!entry.parts[index]) {
           entry.parts[index] = chunkData
           entry.received++
+          entry.bytes += chunkData.length
+          entry.updatedAt = Date.now()
         }
 
         if (entry.received === entry.total) {

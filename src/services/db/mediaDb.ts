@@ -1,6 +1,6 @@
 import type { DBSchema, IDBPDatabase } from 'idb'
 import { openDB } from 'idb'
-import { reactive, toRaw } from 'vue'
+import { reactive } from 'vue'
 
 export const assetVersions = reactive<Record<string, number>>({})
 
@@ -89,6 +89,11 @@ class MediaDbService {
     const db = await this.dbPromise
     const record = await db.get('media', key)
     return record?.blob
+  }
+
+  async deleteMedia(key: string): Promise<void> {
+    const db = await this.dbPromise
+    await db.delete('media', key)
   }
 
   // --- Постоянные ассеты (стикеры, звуки саундпада, обложки) ---

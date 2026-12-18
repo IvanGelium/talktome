@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 import Header from '@/components/layout/Header.vue'
 import Sidebar from '@/components/layout/Sidebar.vue'
+import ToastHost from '@/components/ui/ToastHost.vue'
 import AboutView from '@/components/views/aboutView.vue'
 import CallView from '@/components/views/CallView.vue'
 import GroupSettingsView from '@/components/views/GroupSettingsView.vue'
@@ -136,6 +137,7 @@ onMounted(async () => {
   <div class="main-page">
     <Header />
     <DirectCallBar />
+    <ToastHost />
     <div v-if="userStore.isReady.value" class="main-wrapper">
       <Sidebar />
       <main class="main-slot">

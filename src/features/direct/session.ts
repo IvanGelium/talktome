@@ -498,8 +498,34 @@ export function useDirectSession() {
         }
         const targetMsg = dmState.messages.find(m => m.id === messageId)
         if (targetMsg) {
+          if (targetMsg.imageUrl)
+            URL.revokeObjectURL(targetMsg.imageUrl)
           targetMsg.imageUrl = URL.createObjectURL(blob)
         }
+      }
+      else if (packet.type === PacketType.CHAT_IMAGE_REQ) {
+        const messageId = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
+        if (!messageId)
+          return
+        const blob = await mediaDbService.getMediaBlob(messageId)
+        if (!blob)
+          return
+        const imgBytes = new Uint8Array(await blob.arrayBuffer())
+        await sendDirectFilePacket(
+          PacketType.CHAT_IMAGE,
+          new Map<number, Bytes>([
+            [
+              TlvTag.TEXT,
+              PacketCodec.encodeText(messageId),
+            ],
+            [
+              TlvTag.MIME_TYPE,
+              PacketCodec.encodeText(blob.type || 'image/webp'),
+            ],
+            [TlvTag.RAW_BYTES, imgBytes],
+          ]),
+          authorHex,
+        )
       }
       else if (packet.type === PacketType.CALL_SIGNAL) {
         const action = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
@@ -585,6 +611,10 @@ export function useDirectSession() {
       }
       catch {}
     }
+    for (const msg of dmState.messages) {
+      if (msg.imageUrl)
+        URL.revokeObjectURL(msg.imageUrl)
+    }
     dmState.messages = list.sort((a, b) => a.timestamp - b.timestamp)
   }
   async function requestDmDeltaSync(
@@ -660,6 +690,22 @@ export function useDirectSession() {
       ]),
     )
   }
+
+  async function requestDirectImage(messageId: string): Promise<boolean> {
+    if (!dmMesh || !dmState.isFriendOnline || !userStore.identity.value || !activeDmKey || !activeFriendId)
+      return false
+    await sendDirectFilePacket(
+      PacketType.CHAT_IMAGE_REQ,
+      new Map([
+        [
+          TlvTag.TEXT,
+          PacketCodec.encodeText(messageId),
+        ],
+      ]),
+    )
+    return true
+  }
+
   return {
     state: readonly(dmState),
     startPersonalInbox,
@@ -673,5 +719,6 @@ export function useDirectSession() {
     toggleDirectScreenShare,
     stopSharingDirectFile,
     sendDirectFilePacket,
+    requestDirectImage,
   }
 }

@@ -14,6 +14,8 @@ export interface MessagePacketContext {
   getCacheSettings: () => { cacheChatImages?: boolean, maxCachedImages?: number } | undefined
   saveCachedImage: (messageId: string, blob: Blob, limit: number) => Promise<void>
   createObjectUrl: (blob: Blob) => string
+  getCachedImage: (messageId: string) => Promise<Blob | undefined>
+  sendChatImage: (messageId: string, blob: Blob, targetPeerId: string) => Promise<void>
 }
 
 export async function handleMessagePacket(
@@ -64,8 +66,20 @@ export async function handleMessagePacket(
 
       const targetMessage = context.getChannelMessages().find(message => message.id === messageId)
       if (targetMessage) {
+        if (targetMessage.imageUrl)
+          URL.revokeObjectURL(targetMessage.imageUrl)
         targetMessage.imageUrl = context.createObjectUrl(blob)
       }
+      break
+    }
+
+    case PacketType.CHAT_IMAGE_REQ: {
+      const messageId = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
+      if (!messageId)
+        break
+      const blob = await context.getCachedImage(messageId)
+      if (blob)
+        await context.sendChatImage(messageId, blob, authorHex)
       break
     }
 

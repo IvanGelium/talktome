@@ -53,6 +53,13 @@ const groupSync = createGroupSyncController()
 let deltaSyncCompleted = true
 let deltaSyncRetryTimer: ReturnType<typeof setTimeout> | null = null
 
+function revokeMessageImages(messages: ChatMessage[]): void {
+  for (const message of messages) {
+    if (message.imageUrl)
+      URL.revokeObjectURL(message.imageUrl)
+  }
+}
+
 export function useGroupSession() {
   const fileShare = useFileShare()
 
@@ -215,6 +222,7 @@ export function useGroupSession() {
     sessionState.activeGroupId = null
     sessionState.isConnected = false
     sessionState.onlineMembers.clear()
+    revokeMessageImages(sessionState.channelMessages)
     sessionState.channelMessages = []
   }
 
@@ -244,6 +252,7 @@ export function useGroupSession() {
       catch {}
     }
 
+    revokeMessageImages(sessionState.channelMessages)
     sessionState.channelMessages = decodedMessages.sort((a, b) => a.timestamp - b.timestamp)
   }
 
@@ -429,6 +438,47 @@ export function useGroupSession() {
     return true
   }
 
+  async function sendGroupChatImage(messageId: string, blob: Blob, targetPeerId: string): Promise<void> {
+    if (!groupMesh || !activeIdentity || !activeGroupKey)
+      return
+    const imageBytes = new Uint8Array(await blob.arrayBuffer())
+    const packet = await PacketCodec.pack({
+      type: PacketType.CHAT_IMAGE,
+      identity: activeIdentity,
+      groupKey: activeGroupKey,
+      fields: new Map<number, Bytes>([
+        [
+          TlvTag.TEXT,
+          PacketCodec.encodeText(messageId),
+        ],
+        [
+          TlvTag.MIME_TYPE,
+          PacketCodec.encodeText(blob.type || 'image/webp'),
+        ],
+        [TlvTag.RAW_BYTES, imageBytes],
+      ]),
+    })
+    groupMesh.sendPacket(packet, { toPeerId: targetPeerId })
+  }
+
+  async function requestMessageImage(messageId: string): Promise<boolean> {
+    if (!groupMesh || !activeIdentity || !activeGroupKey)
+      return false
+    const packet = await PacketCodec.pack({
+      type: PacketType.CHAT_IMAGE_REQ,
+      identity: activeIdentity,
+      groupKey: activeGroupKey,
+      fields: new Map<number, Bytes>([
+        [
+          TlvTag.TEXT,
+          PacketCodec.encodeText(messageId),
+        ],
+      ]),
+    })
+    groupMesh.sendPacket(packet)
+    return true
+  }
+
   async function handleIncomingGroupPacket(fromPeerId: string, rawBytes: Bytes): Promise<void> {
     if (!activeGroup || !activeGroupKey || !activeIdentity)
       return
@@ -527,6 +577,9 @@ export function useGroupSession() {
         getCacheSettings: () => userStore.profile.value?.cache,
         saveCachedImage: (messageId, blob, limit) => mediaDbService.saveMedia(messageId, blob, limit),
         createObjectUrl: blob => URL.createObjectURL(blob),
+        getCachedImage: messageId => mediaDbService.getMediaBlob(messageId),
+        sendChatImage: (messageId, blob, targetPeerId) =>
+          sendGroupChatImage(messageId, blob, targetPeerId),
       })
     }
     catch (err) {
@@ -628,6 +681,7 @@ export function useGroupSession() {
     broadcastPresence,
     stopSharingGroupFile,
     sendGroupFilePacket,
+    requestMessageImage,
   }
 }
 function hexToBytes16(hex: string): Bytes {
