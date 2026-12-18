@@ -559,7 +559,7 @@ export function useGroupSession() {
   }
 
   async function stopSharingGroupFile(fileId: string): Promise<void> {
-    fileShare.stopSharingFile(fileId)
+    await fileShare.stopSharingFile(fileId)
     const targetMsg = sessionState.channelMessages.find(m => m.fileOffer?.fileId === fileId)
     if (targetMsg?.fileOffer) {
       targetMsg.fileOffer.isStopped = true

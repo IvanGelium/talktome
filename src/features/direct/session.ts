@@ -645,7 +645,7 @@ export function useDirectSession() {
   }
 
   async function stopSharingDirectFile(fileId: string): Promise<void> {
-    fileShare.stopSharingFile(fileId)
+    await fileShare.stopSharingFile(fileId)
     const targetMsg = dmState.messages.find(m => m.fileOffer?.fileId === fileId)
     if (targetMsg?.fileOffer) {
       targetMsg.fileOffer.isStopped = true

@@ -3,8 +3,12 @@ import type { ChatFileOffer } from '@/types/chat'
 import { reactive, readonly } from 'vue'
 import {
   deleteStoredFileTransfer,
+  deleteStoredSharedFile,
+  getAllStoredSharedFiles,
   getStoredFileTransfer,
+  getStoredSharedFile,
   saveStoredFileTransfer,
+  saveStoredSharedFile,
 } from '@/services/db/fileTransferDb'
 
 export const FILE_CHUNK_SIZE = 65536 // 64 КБ на один чанк
@@ -56,8 +60,9 @@ type PermissionFileHandle = FileSystemFileHandle & {
 }
 
 // Ссылки на локальные File-объекты на диске (без копирования в IndexedDB!)
-const localSharedFiles = new Map<string, File>()
+const localSharedFiles = new Map<string, Blob>()
 const activeDownloads = new Map<string, DownloadTask>()
+let restoreSharedFilesPromise: Promise<void> | null = null
 
 const STORAGE_KEY_STOPPED = 'talktome:files:stopped'
 const STORAGE_KEY_COMPLETED = 'talktome:files:completed'
@@ -118,12 +123,28 @@ export function formatFileSize(bytes: number): string {
 
 export function useFileShare() {
   /**
-   * 1. Зарегистрировать файл на раздачу (хранит только ссылку File в RAM)
+   * 1. Зарегистрировать файл на раздачу и сохранить его копию для восстановления после reload
    */
-  function registerSharedFile(file: File): ChatFileOffer {
+  async function registerSharedFile(file: File): Promise<ChatFileOffer> {
     const fileId = crypto.randomUUID()
     localSharedFiles.set(fileId, file)
     uiState.sharedIds[fileId] = true
+
+    if (typeof indexedDB !== 'undefined') {
+      try {
+        await saveStoredSharedFile({
+          fileId,
+          fileName: file.name,
+          fileSize: file.size,
+          mimeType: file.type || 'application/octet-stream',
+          blob: file,
+          updatedAt: Date.now(),
+        })
+      }
+      catch (error) {
+        console.warn('[FileShare] Не удалось сохранить файл для восстановления раздачи:', error)
+      }
+    }
 
     return {
       fileId,
@@ -136,11 +157,12 @@ export function useFileShare() {
   /**
    * 2. Остановить раздачу файла со стороны отправителя
    */
-  function stopSharingFile(fileId: string): void {
+  async function stopSharingFile(fileId: string): Promise<void> {
     localSharedFiles.delete(fileId)
     delete uiState.sharedIds[fileId]
     uiState.stoppedIds[fileId] = true
     persistIdToStorage(STORAGE_KEY_STOPPED, fileId)
+    await deleteStoredSharedFile(fileId).catch(() => {})
   }
 
   /**
@@ -167,7 +189,15 @@ export function useFileShare() {
       : undefined
     const offset = Math.floor(Number(rawRequest.offset))
     const requestedLength = Math.floor(Number(rawRequest.length))
-    const file = localSharedFiles.get(rawRequest.fileId)
+    let file = localSharedFiles.get(rawRequest.fileId)
+    if (!file) {
+      const restored = await getStoredSharedFile(rawRequest.fileId).catch(() => undefined)
+      if (restored) {
+        file = restored.blob
+        localSharedFiles.set(rawRequest.fileId, restored.blob)
+        uiState.sharedIds[rawRequest.fileId] = true
+      }
+    }
 
     if (!file || !Number.isFinite(offset) || !Number.isFinite(requestedLength) || offset < 0 || requestedLength <= 0 || offset >= file.size)
       return
@@ -600,6 +630,22 @@ export function useFileShare() {
     }
   }
 
+  async function restoreSharedFiles(): Promise<void> {
+    if (typeof indexedDB === 'undefined')
+      return
+    if (!restoreSharedFilesPromise) {
+      restoreSharedFilesPromise = getAllStoredSharedFiles()
+        .then((records) => {
+          for (const record of records) {
+            localSharedFiles.set(record.fileId, record.blob)
+            uiState.sharedIds[record.fileId] = true
+          }
+        })
+        .catch(() => {})
+    }
+    await restoreSharedFilesPromise
+  }
+
   return {
     state: readonly(uiState),
     registerSharedFile,
@@ -610,5 +656,6 @@ export function useFileShare() {
     cancelDownload,
     abortDownloadsFromPeer,
     markRemoteFileStopped,
+    restoreSharedFiles,
   }
 }

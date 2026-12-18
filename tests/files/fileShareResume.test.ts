@@ -7,6 +7,10 @@ const transferDb = vi.hoisted(() => ({
   getStoredFileTransfer: vi.fn(),
   saveStoredFileTransfer: vi.fn(async () => {}),
   deleteStoredFileTransfer: vi.fn(async () => {}),
+  getAllStoredSharedFiles: vi.fn(async () => []),
+  getStoredSharedFile: vi.fn(),
+  saveStoredSharedFile: vi.fn(async () => {}),
+  deleteStoredSharedFile: vi.fn(async () => {}),
 }))
 
 vi.mock('@/services/db/fileTransferDb', () => transferDb)
@@ -15,11 +19,46 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   transferDb.getStoredFileTransfer.mockReset()
+  transferDb.getStoredSharedFile.mockReset()
   transferDb.saveStoredFileTransfer.mockClear()
   transferDb.deleteStoredFileTransfer.mockClear()
+  transferDb.getAllStoredSharedFiles.mockClear()
+  transferDb.saveStoredSharedFile.mockClear()
+  transferDb.deleteStoredSharedFile.mockClear()
 })
 
 describe('resumable file downloads', () => {
+  it('serves chunks from IndexedDB after the sender reloads', async () => {
+    const original = new Uint8Array([1, 2, 3, 4, 5])
+    transferDb.getStoredSharedFile.mockResolvedValue({
+      fileId: 'restored-share',
+      fileName: 'restored.bin',
+      fileSize: original.length,
+      mimeType: 'application/octet-stream',
+      blob: new Blob([original]),
+      updatedAt: 1,
+    })
+    const replies: Array<Map<number, Bytes>> = []
+    const share = useFileShare()
+
+    await share.handleChunkRequest(
+      'receiver',
+      JSON.stringify({
+        fileId: 'restored-share',
+        offset: 0,
+        length: original.length,
+        requestId: 'restored-request',
+      }),
+      async (fields) => {
+        replies.push(fields)
+      },
+    )
+
+    expect(transferDb.getStoredSharedFile).toHaveBeenCalledWith('restored-share')
+    expect(share.state.sharedIds['restored-share']).toBe(true)
+    expect(Array.from(replies[0]?.get(4) ?? [])).toEqual([1, 2, 3, 4, 5])
+  })
+
   it('reuses a stored file handle and only requests chunks missing from saved progress', async () => {
     const fileSize = FILE_CHUNK_SIZE + 2
     const writable = {

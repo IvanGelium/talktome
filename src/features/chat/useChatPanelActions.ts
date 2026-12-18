@@ -58,7 +58,7 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
   }
 
   async function handleShareFile(file: File) {
-    const offer = fileShare.registerSharedFile(file)
+    const offer = await fileShare.registerSharedFile(file)
     await chatStore.sendTextMessage(`Файл: ${offer.fileName}`, '', undefined, offer)
   }
 

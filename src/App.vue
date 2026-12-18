@@ -13,6 +13,7 @@ import ChatPanel from '@/features/chat/ui/ChatPanel.vue'
 import { useDirectSession } from '@/features/direct/session'
 import { useGroupSession } from '@/features/groups/session'
 import GamepackEditor from '@/features/tabletop/ui/GamepackEditor.vue'
+import { useFileShare } from '@/services/fileShare'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { deriveDefaultChannels, useUserStore } from '@/store/useUserStore'
 
@@ -21,6 +22,7 @@ const callStore = useCallStore()
 const chatStore = useChatStore()
 const groupSession = useGroupSession()
 const directSession = useDirectSession()
+const fileShare = useFileShare()
 const { screen, openChat } = useNavigationStore()
 
 async function handleInviteHash() {
@@ -92,6 +94,7 @@ async function handleInviteHash() {
 
 onMounted(async () => {
   await userStore.initUserStore()
+  await fileShare.restoreSharedFiles()
 
   const isTauri = '__TAURI_INTERNALS__' in window
 

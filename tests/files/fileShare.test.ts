@@ -30,7 +30,7 @@ describe('file share downloads', () => {
     const file = new File([
       new Uint8Array(FILE_CHUNK_SIZE + 10),
     ], 'large.bin')
-    const offer = share.registerSharedFile(file)
+    const offer = await share.registerSharedFile(file)
     const replies: Array<Map<number, Bytes>> = []
 
     await share.handleChunkRequest(
