@@ -15,6 +15,7 @@ import type {
 } from '@/features/tabletop/net/protocol'
 import type { TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
 import { useToast } from '@/composables/useToast'
+import { playTabletopAttentionSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TtApp } from '@/features/tabletop/engine/app'
 import {
   getFreePlayerSlot,
@@ -116,11 +117,29 @@ function getHostPeekPairs(): TabletopPeekPair[] {
     .map(([actorSlotId, targetSlotId]) => ({ actorSlotId, targetSlotId }))
 }
 
+function peekPairKey(pair: TabletopPeekPair): string {
+  return `${pair.actorSlotId}:${pair.targetSlotId}`
+}
+
+function hasNewForeignPeek(
+  previous: TabletopPeekPair[],
+  next: TabletopPeekPair[],
+  localSlotId: string | null,
+): boolean {
+  const previousKeys = new Set(previous.map(pairKey => peekPairKey(pairKey)))
+  return next.some(pair => pair.actorSlotId !== localSlotId && !previousKeys.has(peekPairKey(pair)))
+}
+
 function broadcastPeekState(): void {
   const conn = connection
   if (!conn?.isHost)
     return
   const peeks = getHostPeekPairs()
+  const session = TtApp.state.session
+  const localSlotId = session
+    ? getPlayerSlot(session, conn.localPeerId)?.slotId ?? null
+    : null
+  const shouldPlayAttention = hasNewForeignPeek(TtApp.state.peek.active, peeks, localSlotId)
   TtApp.state.peek.active = peeks
   sendTabletopPacket({
     v: TABLETOP_PROTOCOL_VERSION,
@@ -128,6 +147,8 @@ function broadcastPeekState(): void {
     sessionId: conn.sessionId,
     peeks,
   } satisfies TabletopPeekStateMessage)
+  if (shouldPlayAttention)
+    playTabletopAttentionSound()
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -346,7 +367,14 @@ function handlePeekResult(conn: Connection, message: TabletopPeekResult): void {
 function handlePeekState(conn: Connection, message: TabletopPeekStateMessage): void {
   if (!conn || message.sessionId !== conn.sessionId)
     return
+  const session = TtApp.state.session
+  const localSlotId = session
+    ? getPlayerSlot(session, conn.localPeerId)?.slotId ?? null
+    : null
+  const shouldPlayAttention = hasNewForeignPeek(TtApp.state.peek.active, message.peeks, localSlotId)
   TtApp.state.peek.active = message.peeks
+  if (shouldPlayAttention)
+    playTabletopAttentionSound()
 }
 
 function createNetworkAdapter(): NonNullable<Parameters<typeof TtApp.setNetworkAdapter>[0]> {
@@ -783,6 +811,7 @@ export function notifyTabletopSessionReloaded(): void {
   conn.pendingHostRequests.clear()
   clearAssetRequests(conn)
   hostPeeks = new Map()
+  TtApp.clearPeekState()
   sendTabletopPacket({
     v: TABLETOP_PROTOCOL_VERSION,
     kind: 'session_reset',

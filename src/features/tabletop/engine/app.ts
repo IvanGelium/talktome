@@ -5,6 +5,7 @@ import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import { reactive } from 'vue'
+import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
@@ -142,6 +143,7 @@ class TabletopApplication {
       return false
 
     if (options?.fromNetwork) {
+      playTabletopCommandSound(cmd, session)
       applyCommandToSession(session, cmd)
       return true
     }
@@ -166,6 +168,7 @@ class TabletopApplication {
       return false
     }
 
+    playTabletopCommandSound(cmd, session)
     applyCommandToSession(session, cmd)
     session.revision += 1
 
@@ -191,6 +194,7 @@ class TabletopApplication {
       return
     }
 
+    playTabletopCommandSound(cmd, session)
     applyCommandToSession(session, cmd)
     session.revision += 1
     this.network?.broadcastCommit(cmd, actorPeerId, requestId)
@@ -200,6 +204,7 @@ class TabletopApplication {
     const session = this.state.session
     if (!session || session.hostEpoch !== hostEpoch)
       return false
+    playTabletopCommandSound(cmd, session)
     applyCommandToSession(session, cmd, {
       omitOtherHands: true,
       localSlotId: getPlayerSlot(session, this.state.localPeerId)?.slotId ?? null,
@@ -214,7 +219,7 @@ class TabletopApplication {
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
-    this.clearPeekState()
+    this.clearPeekView()
     this.state.session = snapshot
     this.camera.x = this.camera.targetX = snapshot.worldSize.x * 0.5
     this.camera.y = this.camera.targetY = snapshot.worldSize.y * 0.5
@@ -241,10 +246,14 @@ class TabletopApplication {
   }
 
   clearPeekState(): void {
+    this.clearPeekView()
+    this.state.peek.active = []
+  }
+
+  clearPeekView(): void {
     this.state.peek.targetSlotId = null
     this.state.peek.hand = null
     this.state.peek.loading = false
-    this.state.peek.active = []
   }
 
   undo = () => {
