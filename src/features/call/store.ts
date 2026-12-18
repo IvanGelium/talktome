@@ -1,3 +1,4 @@
+import type { MicrophoneLease } from '@/services/audio'
 import type { PeerStatePayload, TabletopSyncState } from '@/services/rtc'
 import type { ParsedVideoInfo, WatchPartySyncState } from '@/services/videoProviders'
 import type { CallParticipant, CallState } from '@/types/call'
@@ -6,15 +7,17 @@ import { useTitle } from '@vueuse/core'
 import { computed, reactive, readonly } from 'vue'
 import { useCallTimer } from '@/composables/useCallTimer'
 import { PacketCodec } from '@/core/codec'
+import { isSameCallRoom } from '@/features/call/callIdentity'
 import { connectCallRoom } from '@/features/call/connectCall'
+import { microphoneOptionsFromProfile } from '@/features/call/microphoneOptions'
 import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
 import { useGroupSession } from '@/features/groups/session'
 import {
+  acquireMicrophone,
   getProcessedStream,
-  initMicStream,
+  reconfigureMicrophone,
   setMicGain,
   setMuted,
-  stopMicStream,
 } from '@/services/audio'
 import { callDbService } from '@/services/db/callDb'
 import {
@@ -63,6 +66,7 @@ const pageTitle = computed(() =>
 useTitle(pageTitle)
 
 let activeCallRoomKey: CryptoKey | null = null
+let groupMicrophoneLease: MicrophoneLease | null = null
 
 export function useCallStore() {
   const userStore = useUserStore()
@@ -121,15 +125,19 @@ export function useCallStore() {
     appliedCompressor = audioCfg?.useCompressor
 
     try {
-      await initMicStream({
-        micId: audioCfg?.inputDeviceId,
-        micGain: (audioCfg?.micVolume ?? 100) / 100,
-        useRnnoise: audioCfg?.noiseSuppression ?? true,
-        useCompressor: audioCfg?.useCompressor ?? true,
-        onLevel: (lvl) => {
-          state.micLevel = lvl
-        },
-      })
+      if (!groupMicrophoneLease) {
+        const lease = await acquireMicrophone(
+          microphoneOptionsFromProfile(profile.value),
+          (level) => {
+            state.micLevel = level
+          },
+        )
+        groupMicrophoneLease = lease
+        lease.onStreamChange((stream) => {
+          if (state.roomId)
+            replaceLocalAudioStream(stream)
+        })
+      }
       setMuted(state.isMuted)
     }
     catch (err) {
@@ -194,28 +202,38 @@ export function useCallStore() {
 
   // Вход в голосовую комнату внутри группы
   async function joinRoomCall(params: { groupId: string, roomId: string, roomName?: string }) {
+    if (isSameCallRoom(state, params))
+      return
+
     const targetGroup = groups.value.find(group => group.id === params.groupId)
     if (!targetGroup || !identity.value) {
       state.errorMsg = 'Группа или криптопаспорт не найдены'
       return
     }
 
-    await connectCallRoom(params, targetGroup, identity.value, {
-      state,
-      profile,
-      savedPeers,
-      groupSession,
-      leaveCall,
-      startTimer,
-      setupAudio,
-      loadCallChatHistory,
-      persistCallChatMessage,
-      getMyPublicState,
-      setActiveCallRoomKey: (key) => {
-        activeCallRoomKey = key
-      },
-      peerStopWatchers,
-    })
+    try {
+      await connectCallRoom(params, targetGroup, identity.value, {
+        state,
+        profile,
+        savedPeers,
+        groupSession,
+        leaveCall,
+        startTimer,
+        setupAudio,
+        loadCallChatHistory,
+        persistCallChatMessage,
+        getMyPublicState,
+        setActiveCallRoomKey: (key) => {
+          activeCallRoomKey = key
+        },
+        peerStopWatchers,
+      })
+    }
+    catch (error) {
+      console.error('[Call] Не удалось подключиться к комнате:', error)
+      leaveCall()
+      state.errorMsg = 'Не удалось подключиться к комнате'
+    }
   }
   function startTabletop(title = 'Игровой стол') {
     if (!state.roomId)
@@ -318,22 +336,25 @@ export function useCallStore() {
       return
     setMicGain(audioCfg.micVolume / 100)
     await setOutputDevice(audioCfg.outputDeviceId)
+    const hasActiveMic = Boolean(getProcessedStream())
     const isDeviceChanged
-      = appliedMicId !== undefined && appliedMicId !== audioCfg.inputDeviceId
+      = hasActiveMic && appliedMicId !== audioCfg.inputDeviceId
     const isRnnoiseChanged
-      = appliedRnnoise !== undefined && appliedRnnoise !== audioCfg.noiseSuppression
+      = hasActiveMic && appliedRnnoise !== audioCfg.noiseSuppression
     const isCompressorChanged
-      = appliedCompressor !== undefined && appliedCompressor !== audioCfg.useCompressor
+      = hasActiveMic && appliedCompressor !== audioCfg.useCompressor
 
     appliedMicId = audioCfg.inputDeviceId
     appliedRnnoise = audioCfg.noiseSuppression
     appliedCompressor = audioCfg.useCompressor
 
-    if ((isDeviceChanged || isRnnoiseChanged || isCompressorChanged) && getProcessedStream()) {
-      await setupAudio()
-      const freshStream = getProcessedStream()
-      if (state.roomId && freshStream) {
-        replaceLocalAudioStream(freshStream)
+    if (isDeviceChanged || isRnnoiseChanged || isCompressorChanged) {
+      try {
+        await reconfigureMicrophone(microphoneOptionsFromProfile(profile.value))
+      }
+      catch (err) {
+        console.error('[Audio] Не удалось применить настройки микрофона:', err)
+        state.errorMsg = 'Не удалось переключить устройство микрофона'
       }
     }
   }
@@ -385,7 +406,8 @@ export function useCallStore() {
       if (msg.imageUrl)
         URL.revokeObjectURL(msg.imageUrl)
     }
-    stopMicStream()
+    groupMicrophoneLease?.release()
+    groupMicrophoneLease = null
     state.peers = {}
     state.groupId = null
     state.roomId = null

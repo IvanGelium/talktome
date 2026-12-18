@@ -70,8 +70,8 @@ async function handleSelectVoiceChannel(group: GroupRecord, channel: GroupChanne
 async function handleOpenDirect(peerId: string) {
   if (peerId === userStore.profile.value?.id)
     return
-  await chatStore.openDirectChat(peerId)
-  openDm()
+  if (await chatStore.openDirectChat(peerId))
+    openDm()
 }
 
 function handleDeletePeer(friend: PeerRecord) {

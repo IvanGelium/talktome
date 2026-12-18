@@ -74,15 +74,18 @@ export function useChatStore() {
   }
 
   /** Открыть личную переписку 1-на-1 с пиром */
-  async function openDirectChat(friendId: string): Promise<void> {
+  async function openDirectChat(friendId: string): Promise<boolean> {
+    // Используем транспорт текущей активной группы (если есть) или дефолтный сервер
+    const transport = userStore.activeGroup.value?.transport
+    const opened = await directSession.openDirectChat(friendId, transport)
+    if (!opened)
+      return false
+
     state.mode = 'dm'
     state.activeFriendId = friendId
     state.activeChannelId = null
     state.replyingTo = null
-
-    // Используем транспорт текущей активной группы (если есть) или дефолтный сервер
-    const transport = userStore.activeGroup.value?.transport
-    await directSession.openDirectChat(friendId, transport)
+    return true
   }
 
   /** Отправить текстовое сообщение в текущий открытый чат */

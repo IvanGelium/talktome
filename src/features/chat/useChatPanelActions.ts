@@ -5,7 +5,6 @@ import { sanitizeAndLinkify } from '@/features/chat/messageHtml'
 import { useChatStore } from '@/features/chat/store'
 import { useDirectSession } from '@/features/direct/session'
 import { useGroupSession } from '@/features/groups/session'
-import { getProcessedStream, initMicStream } from '@/services/audio'
 import { useFileShare } from '@/services/fileShare'
 import { useUserStore } from '@/store/useUserStore'
 
@@ -50,30 +49,12 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
     }
   }
 
-  async function ensureLocalMic(): Promise<MediaStream | null> {
-    if (!getProcessedStream()) {
-      const audioConfig = userStore.profile.value?.audio
-      await initMicStream({
-        micId: audioConfig?.inputDeviceId,
-        micGain: (audioConfig?.micVolume ?? 100) / 100,
-        useRnnoise: audioConfig?.noiseSuppression ?? true,
-      })
-    }
-    return getProcessedStream()
-  }
-
   async function handleStartDmCall() {
-    const stream = await ensureLocalMic()
-    if (stream) {
-      await directSession.startDirectCall(stream)
-    }
+    await directSession.startDirectCall()
   }
 
   async function handleAcceptDmCall() {
-    const stream = await ensureLocalMic()
-    if (stream) {
-      await directSession.acceptDirectCall(stream)
-    }
+    await directSession.acceptDirectCall()
   }
 
   async function handleShareFile(file: File) {

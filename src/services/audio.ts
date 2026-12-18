@@ -13,6 +13,28 @@ let meterRaf: number | null = null
 let highpass: BiquadFilterNode | null = null
 let compressor: DynamicsCompressorNode | null = null
 
+export interface MicrophoneOptions {
+  micId?: string
+  micGain?: number // 0..2.0 (где 1.0 = 100%)
+  useRnnoise?: boolean
+  useCompressor?: boolean
+}
+
+export interface MicrophoneLease {
+  readonly stream: MediaStream
+  onStreamChange: (listener: (stream: MediaStream) => void) => () => void
+  release: () => void
+}
+
+interface MicrophoneLeaseState {
+  listeners: Set<(stream: MediaStream) => void>
+  unsubscribeLevel?: () => void
+}
+
+const microphoneLeases = new Set<MicrophoneLeaseState>()
+const micLevelListeners = new Set<(level: number) => void>()
+let microphoneInitPromise: Promise<void> | null = null
+
 export async function getAudioDevices() {
   const devices = await navigator.mediaDevices.enumerateDevices()
   return {
@@ -21,27 +43,30 @@ export async function getAudioDevices() {
   }
 }
 
-export async function initMicStream(params: {
-  micId?: string
-  micGain?: number // 0..2.0 (где 1.0 = 100%)
-  useRnnoise?: boolean
-  useCompressor?: boolean
-  onLevel?: (level: number) => void
-}): Promise<MediaStream> {
-  const { micId, micGain = 1.0, useRnnoise = true, useCompressor = true, onLevel } = params
+function disposeMicrophoneGraph(): void {
+  stopMeter()
+  processedStream?.getTracks().forEach(track => track.stop())
+  processedStream = null
+  rawMicStream?.getTracks().forEach(track => track.stop())
+  rawMicStream = null
+  rnnoiseNode?.disconnect()
+  rnnoiseNode?.destroy?.()
+  rnnoiseNode = null
   gainNode?.disconnect()
+  gainNode = null
   analyser?.disconnect()
+  analyser = null
   compressor?.disconnect()
+  compressor = null
   highpass?.disconnect()
+  highpass = null
+  destinationNode?.disconnect()
+  destinationNode = null
+}
 
-  if (rawMicStream) {
-    rawMicStream.getTracks().forEach(t => t.stop())
-  }
-  if (rnnoiseNode) {
-    rnnoiseNode.disconnect()
-    rnnoiseNode.destroy?.()
-    rnnoiseNode = null
-  }
+async function buildMicrophoneGraph(params: MicrophoneOptions): Promise<void> {
+  const { micId, micGain = 1.0, useRnnoise = true, useCompressor = true } = params
+  disposeMicrophoneGraph()
 
   const constraints: MediaStreamConstraints = {
     audio: {
@@ -133,20 +158,79 @@ export async function initMicStream(params: {
     lastNode.connect(compressor)
     lastNode = compressor
   }
-  else {
-    compressor = null
-  }
 
   lastNode.connect(analyser)
   lastNode.connect(destinationNode)
 
   processedStream = destinationNode.stream
 
-  if (onLevel) {
-    startMeter(onLevel)
+  if (micLevelListeners.size > 0) {
+    startMeterLoop()
+  }
+}
+
+export async function acquireMicrophone(
+  options: MicrophoneOptions,
+  onLevel?: (level: number) => void,
+): Promise<MicrophoneLease> {
+  if (!processedStream) {
+    if (!microphoneInitPromise) {
+      microphoneInitPromise = buildMicrophoneGraph(options).finally(() => {
+        microphoneInitPromise = null
+      })
+    }
+    await microphoneInitPromise
   }
 
-  return processedStream
+  if (!processedStream) {
+    throw new Error('Microphone stream is not available')
+  }
+
+  const leaseState: MicrophoneLeaseState = {
+    listeners: new Set(),
+    unsubscribeLevel: onLevel
+      ? subscribeMicLevel(onLevel)
+      : undefined,
+  }
+  microphoneLeases.add(leaseState)
+
+  return {
+    get stream() {
+      return processedStream as MediaStream
+    },
+    onStreamChange(listener) {
+      leaseState.listeners.add(listener)
+      return () => {
+        leaseState.listeners.delete(listener)
+      }
+    },
+    release() {
+      if (!microphoneLeases.has(leaseState))
+        return
+      microphoneLeases.delete(leaseState)
+      leaseState.unsubscribeLevel?.()
+      if (microphoneLeases.size === 0) {
+        disposeMicrophoneGraph()
+      }
+    },
+  }
+}
+
+export async function reconfigureMicrophone(options: MicrophoneOptions): Promise<boolean> {
+  if (microphoneLeases.size === 0)
+    return false
+
+  await buildMicrophoneGraph(options)
+  const stream = processedStream
+  if (!stream)
+    return false
+
+  for (const lease of microphoneLeases) {
+    for (const listener of lease.listeners) {
+      listener(stream)
+    }
+  }
+  return true
 }
 
 export function getAudioContext(): AudioContext {
@@ -236,31 +320,46 @@ export function watchStreamVolume(
 }
 
 function stopMeter() {
-  if (meterRaf) {
+  if (meterRaf !== null) {
     cancelAnimationFrame(meterRaf)
+    meterRaf = null
   }
 }
 
-function startMeter(onLevel: (level: number) => void): void {
-  if (meterRaf) {
-    cancelAnimationFrame(meterRaf)
-  }
-  if (!analyser)
+function startMeterLoop(): void {
+  if (meterRaf !== null || !analyser)
     return
 
   const dataArray = new Uint8Array(analyser.frequencyBinCount)
 
   const tick = () => {
-    if (!analyser)
+    meterRaf = null
+    if (!analyser || micLevelListeners.size === 0)
       return
+
     analyser.getByteFrequencyData(dataArray)
     let sum = 0
-    for (const val of dataArray) sum += val
+    for (const value of dataArray) sum += value
     const avg = sum / dataArray.length
-    onLevel(Math.min(100, Math.round((avg / 128) * 100)))
+    const level = Math.min(100, Math.round((avg / 128) * 100))
+    for (const listener of micLevelListeners) {
+      listener(level)
+    }
     meterRaf = requestAnimationFrame(tick)
   }
-  tick()
+
+  meterRaf = requestAnimationFrame(tick)
+}
+
+export function subscribeMicLevel(listener: (level: number) => void): () => void {
+  micLevelListeners.add(listener)
+  startMeterLoop()
+  return () => {
+    micLevelListeners.delete(listener)
+    if (micLevelListeners.size === 0) {
+      stopMeter()
+    }
+  }
 }
 
 export async function recordMicSample(params: {
@@ -270,31 +369,30 @@ export async function recordMicSample(params: {
   durationMs?: number
   onLevel?: (level: number) => void
 }): Promise<Blob> {
-  const { durationMs = 3000 } = params
+  const { durationMs = 3000, onLevel, ...options } = params
+  const lease = await acquireMicrophone(options, onLevel)
 
-  const stream = await initMicStream({
-    micId: params.micId,
-    micGain: params.micGain,
-    useRnnoise: params.useRnnoise,
-    onLevel: params.onLevel,
-  })
+  try {
+    const recorder = new MediaRecorder(lease.stream)
+    const chunks: Blob[] = []
 
-  const recorder = new MediaRecorder(stream)
-  const chunks: Blob[] = []
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0)
+        chunks.push(event.data)
+    }
 
-  recorder.ondataavailable = (e) => {
-    if (e.data.size > 0)
-      chunks.push(e.data)
+    return await new Promise<Blob>((resolve) => {
+      recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType }))
+      recorder.start()
+      setTimeout(() => {
+        if (recorder.state !== 'inactive')
+          recorder.stop()
+      }, durationMs)
+    })
   }
-
-  return new Promise<Blob>((resolve) => {
-    recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType }))
-    recorder.start()
-    setTimeout(() => {
-      if (recorder.state !== 'inactive')
-        recorder.stop()
-    }, durationMs)
-  })
+  finally {
+    lease.release()
+  }
 }
 
 // 2. Воспроизводит записанный Blob в выбранные наушники с тем же усилением (1.5x), что в звонке
@@ -386,28 +484,4 @@ export function playMessageSound(): void {
   catch {
     // Игнорируем блокировку автоплея
   }
-}
-
-export function stopMicStream(): void {
-  stopMeter()
-
-  if (processedStream) {
-    processedStream.getTracks().forEach(track => track.stop())
-    processedStream = null
-    rnnoiseNode.destroy?.()
-    rnnoiseNode = null
-  }
-
-  // Если у тебя в модуле хранится исходный поток с getUserMedia (например rawStream / micStream) —
-  // обязательно останови его треки тоже, чтобы погас системный индикатор микрофона:
-  if (typeof rawMicStream !== 'undefined' && rawMicStream) {
-    rawMicStream.getTracks().forEach((track: MediaStreamTrack) => track.stop())
-    rawMicStream = null
-  }
-
-  gainNode?.disconnect()
-  analyser?.disconnect()
-  compressor?.disconnect()
-  highpass?.disconnect()
-  rnnoiseNode?.disconnect()
 }

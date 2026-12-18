@@ -7,6 +7,7 @@ import CallView from '@/components/views/CallView.vue'
 import GroupSettingsView from '@/components/views/GroupSettingsView.vue'
 import SettingsView from '@/components/views/SettingsView.vue'
 import { useCallStore } from '@/features/call/store'
+import DirectCallBar from '@/features/call/ui/DirectCallBar.vue'
 import { useChatStore } from '@/features/chat/store'
 import ChatPanel from '@/features/chat/ui/ChatPanel.vue'
 import { useDirectSession } from '@/features/direct/session'
@@ -131,6 +132,7 @@ onMounted(async () => {
 <template>
   <div class="main-page">
     <Header />
+    <DirectCallBar />
     <div v-if="userStore.isReady.value" class="main-wrapper">
       <Sidebar />
       <main class="main-slot">

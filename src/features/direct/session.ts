@@ -1,17 +1,19 @@
 import type { PacketTypeValue } from '@/core/codec'
 import type { Bytes, UserIdentity } from '@/core/crypto'
+import type { MicrophoneLease } from '@/services/audio'
 import type { ChatMessage } from '@/types/chat'
 import type { GroupTransportConfig } from '@/types/network'
 import type { PeerRecord } from '@/types/user'
-// src/services/directSession.ts
 import { reactive, readonly } from 'vue'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
+import { microphoneOptionsFromProfile } from '@/features/call/microphoneOptions'
 import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { isDirectChatBlockedByCall } from '@/features/direct/chatGuard'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
-import { getAudioContext, playMessageSound, stopMicStream } from '@/services/audio'
+import { acquireMicrophone, getAudioContext, playMessageSound } from '@/services/audio'
 import { callDbService } from '@/services/db/callDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { useFileShare } from '@/services/fileShare'
@@ -26,6 +28,7 @@ interface DirectSessionState {
   callStatus: DirectCallStatus
   incomingCallFrom: PeerRecord | null
   remoteScreenStream: MediaStream | null
+  errorMsg: string | null
 }
 
 const dmState = reactive<DirectSessionState>({
@@ -35,6 +38,7 @@ const dmState = reactive<DirectSessionState>({
   callStatus: 'idle',
   incomingCallFrom: null,
   remoteScreenStream: null,
+  errorMsg: null,
 })
 
 let dmMesh: PeerMesh | null = null
@@ -42,6 +46,7 @@ let inboxSignaling: WsSignaling | PublicTrackerSignaling | null = null
 let activeDmKey: CryptoKey | null = null
 let activeFriendId: string | null = null
 let localAudioStream: MediaStream | null = null
+let directMicrophoneLease: MicrophoneLease | null = null
 let localScreenStream: MediaStream | null = null
 let remoteAudioEl: HTMLAudioElement | null = null
 let remoteGainNode: GainNode | null = null
@@ -128,16 +133,23 @@ export function useDirectSession() {
     friendId: string,
     transport?: GroupTransportConfig,
     isIncomingKnock = false,
-  ): Promise<void> {
-    if (activeFriendId === friendId && dmMesh)
-      return
+  ): Promise<boolean> {
+    if (activeFriendId === friendId && dmMesh) {
+      dmState.errorMsg = null
+      return true
+    }
+    if (isDirectChatBlockedByCall(dmState.callStatus, activeFriendId, friendId)) {
+      dmState.errorMsg = 'Завершите текущий звонок, чтобы открыть другой личный чат'
+      return false
+    }
     closeDirectChat()
 
     const identity = userStore.identity.value
     const profile = userStore.profile.value
     if (!identity || !profile)
-      return
+      return false
 
+    dmState.errorMsg = null
     activeFriendId = friendId
     dmState.activeFriendId = friendId
     dmState.isFriendOnline = false
@@ -192,6 +204,7 @@ export function useDirectSession() {
     if (!isIncomingKnock) {
       void knockFriendInbox(friendId, profile.id, transport)
     }
+    return true
   }
 
   function closeDirectChat(): void {
@@ -210,6 +223,7 @@ export function useDirectSession() {
     dmState.activeFriendId = null
     dmState.isFriendOnline = false
     dmState.messages = []
+    dmState.errorMsg = null
   }
 
   async function sendDirectMessage(msg: ChatMessage, imageBlob?: Blob): Promise<void> {
@@ -276,8 +290,45 @@ export function useDirectSession() {
     }
   }
 
-  async function startDirectCall(audioStream: MediaStream): Promise<void> {
+  async function ensureDirectCallMicrophone(): Promise<MediaStream | null> {
+    if (directMicrophoneLease)
+      return directMicrophoneLease.stream
+
+    try {
+      const lease = await acquireMicrophone(
+        microphoneOptionsFromProfile(userStore.profile.value),
+      )
+      if (!dmMesh || !activeFriendId) {
+        lease.release()
+        return null
+      }
+
+      directMicrophoneLease = lease
+      lease.onStreamChange((stream) => {
+        if (!dmMesh || !localAudioStream)
+          return
+        dmMesh.removeStream(localAudioStream)
+        dmMesh.addStream(stream)
+        localAudioStream = stream
+      })
+      return lease.stream
+    }
+    catch (error) {
+      console.error('[DirectCall] Не удалось получить доступ к микрофону:', error)
+      return null
+    }
+  }
+
+  function releaseDirectCallMicrophone(): void {
+    directMicrophoneLease?.release()
+    directMicrophoneLease = null
+  }
+
+  async function startDirectCall(): Promise<void> {
     if (!dmMesh || !activeFriendId)
+      return
+    const audioStream = await ensureDirectCallMicrophone()
+    if (!audioStream || !dmMesh)
       return
     localAudioStream = audioStream
     dmMesh.addStream(audioStream)
@@ -285,8 +336,11 @@ export function useDirectSession() {
     await sendCallSignal('ring')
   }
 
-  async function acceptDirectCall(audioStream: MediaStream): Promise<void> {
+  async function acceptDirectCall(): Promise<void> {
     if (!dmMesh || !activeFriendId)
+      return
+    const audioStream = await ensureDirectCallMicrophone()
+    if (!audioStream || !dmMesh)
       return
     localAudioStream = audioStream
     dmMesh.addStream(audioStream)
@@ -322,7 +376,8 @@ export function useDirectSession() {
     dmState.callStatus = 'idle'
     dmState.incomingCallFrom = null
     dmState.remoteScreenStream = null
-    stopMicStream()
+    dmState.errorMsg = null
+    releaseDirectCallMicrophone()
   }
 
   async function toggleDirectScreenShare(): Promise<MediaStream | null> {
