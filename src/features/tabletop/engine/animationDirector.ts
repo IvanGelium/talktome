@@ -269,6 +269,10 @@ export class TabletopAnimationDirector {
     this.hidden = []
   }
 
+  hasActive(): boolean {
+    return this.entries.length > 0
+  }
+
   getFrame(now = performance.now()): TabletopAnimationFrame {
     const transforms = new Map<string, TabletopVisualTransform>()
     const ghosts: TabletopAnimationGhost[] = []

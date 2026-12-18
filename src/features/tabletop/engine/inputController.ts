@@ -38,6 +38,7 @@ export interface TabletopInputHost {
   keybindings: KeybindingMap
   dispatch: (command: TabletopCommand) => void
   handleKeyboardAction: (actionId: TabletopActionId) => void
+  invalidateRender: () => void
   canMergeSelectedIntoStack: (target: PlacedStack) => boolean
   canMergeSelectedWithChip: (target: PlacedChip) => boolean
   takeCarriedChipsToHand: () => void
@@ -359,6 +360,7 @@ export class TabletopInputController {
         start: { ...world },
         end: { ...world },
       }
+      this.host.invalidateRender()
       this.canvas.setPointerCapture(e.pointerId)
     }
   }
@@ -484,6 +486,7 @@ export class TabletopInputController {
         rect.width,
         rect.height,
       )
+      this.host.invalidateRender()
     }
   }
 
@@ -589,6 +592,7 @@ export class TabletopInputController {
       }
 
       this.selectionBox = null
+      this.host.invalidateRender()
       this.canvas?.releasePointerCapture(e.pointerId)
     }
   }
