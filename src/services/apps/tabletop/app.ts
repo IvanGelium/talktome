@@ -5,7 +5,7 @@ import type { KeybindingMap, TabletopActionId } from '@/services/apps/tabletop/h
 import type { RulerState } from '@/services/apps/tabletop/model/ruler'
 import type { DiceGroup } from '@/types/apps/tabletop/dice'
 import type { TabletopGamepack } from '@/types/apps/tabletop/gamepack'
-import type { ChipStackItem, PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/types/apps/tabletop/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/types/apps/tabletop/session'
 import { reactive } from 'vue'
 import { Camera2D } from '@/services/apps/tabletop/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/services/apps/tabletop/commands'
@@ -14,6 +14,8 @@ import { computeGhostPath } from '@/services/apps/tabletop/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/services/apps/tabletop/hitTest'
 import { DEFAULT_KEYBINDINGS, isTypingTarget, serializeKeyEvent } from '@/services/apps/tabletop/hotkeys'
 import { createDefaultSession } from '@/services/apps/tabletop/model/defaultSession'
+import { createDicePreset, withoutDicePreset } from '@/services/apps/tabletop/model/diceActions'
+import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/services/apps/tabletop/model/handActions'
 import { computeRulerArea } from '@/services/apps/tabletop/model/ruler'
 import {
   canGroupSelectedIntoStack,
@@ -21,6 +23,16 @@ import {
   canMergeSelectedWithChip,
   canTakeAnySelectedToHand,
 } from '@/services/apps/tabletop/model/selectors'
+import {
+  createDrawnChips,
+  planDrawFromStack,
+  planFlipStack,
+  planGroupSelectedIntoStack,
+  planMergeSelectedIntoStack,
+  planMergeSelectedWithChip,
+  planShuffleStack,
+  planSplitStack,
+} from '@/services/apps/tabletop/model/stackActions'
 import { canInteractWithChip, isGameMaster } from '@/services/apps/tabletop/sessionActions'
 import { GraphicsContext } from './renderer'
 
@@ -247,9 +259,7 @@ class TabletopApplication {
     if (!session)
       return
 
-    const validChipIds = session.chips
-      .filter(c => this.state.selectedIds.includes(c.instanceId) && c.canTakeToHand)
-      .map(c => c.instanceId)
+    const validChipIds = getCarriedChipIds(session, this.state.selectedIds)
 
     this.cancelGhostMove()
     this.state.selectedIds = []
@@ -268,8 +278,8 @@ class TabletopApplication {
     const session = this.state.session
     if (!session || !this.canvas)
       return
-    const myHand = session.hands[this.state.localPeerId]
-    if (!myHand || !myHand[handIndex])
+    const item = getHandItem(session, this.state.localPeerId, handIndex)
+    if (!item)
       return
 
     const rect = this.canvas.getBoundingClientRect()
@@ -280,30 +290,7 @@ class TabletopApplication {
       ? clientY - rect.top
       : rect.height * 0.5
     const spawnWorld = this.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
-
-    const item = myHand[handIndex]!
-    const maxZ = session.chips.reduce((m, c) => Math.max(m, c.zIndex), -1)
-
-    const spawnedChip: PlacedChip = {
-      instanceId: crypto.randomUUID(),
-      packInstanceId: item.packInstanceId ?? '',
-      name: item.name,
-      entityType: item.entityType ?? 'chip',
-      kind: item.kind,
-      config: JSON.parse(JSON.stringify(item.config)),
-      backConfig: item.backConfig
-        ? JSON.parse(JSON.stringify(item.backConfig))
-        : undefined,
-      flippable: item.flippable,
-      canTakeToHand: item.canTakeToHand,
-      isFlipped: faceDown && item.flippable,
-      gmOnly: item.gmOnly,
-      worldPos: { ...spawnWorld },
-      rotation: 0,
-      zIndex: maxZ + 1,
-      teamId: item.teamId,
-      label: item.label,
-    }
+    const spawnedChip = createPlacedChipFromHand(session, item, spawnWorld, faceDown)
 
     this.state.isHoveringHandZone = false
     this.dispatch({
@@ -336,20 +323,13 @@ class TabletopApplication {
   addDicePreset = (name: string, groups: DiceGroup[], modifier = 0) => {
     if (!this.state.session)
       return
-    this.state.session.dicePresets.push({
-      id: crypto.randomUUID(),
-      name,
-      groups: JSON.parse(JSON.stringify(groups)),
-      modifier,
-    })
+    this.state.session.dicePresets.push(createDicePreset(name, groups, modifier))
   }
 
   removeDicePreset = (presetId: string) => {
     if (!this.state.session)
       return
-    this.state.session.dicePresets = this.state.session.dicePresets.filter(
-      p => p.id !== presetId,
-    )
+    this.state.session.dicePresets = withoutDicePreset(this.state.session.dicePresets, presetId)
   }
 
   initNewSession(hostPeerId: string) {
@@ -455,85 +435,14 @@ class TabletopApplication {
 
   groupSelectedIntoStack = () => {
     const session = this.state.session
-    if (!session || !this.canGroupSelectedIntoStack())
+    if (!session)
       return
 
-    const items: ChipStackItem[] = []
-    const removedChipIds: string[] = []
-    let sumX = 0
-    let sumY = 0
-    let count = 0
-    let kind = ''
-    let aspectW = 1
-    let aspectH = 1
-    let scale = 1
-    let hasBack = false
-    let gmOnly = false
-    let teamId: string | null = null
-
-    for (const id of this.state.selectedIds) {
-      const chip = session.chips.find(c => c.instanceId === id)
-      if (chip) {
-        kind = chip.kind!
-        aspectW = chip.config.aspectW
-        aspectH = chip.config.aspectH
-        scale = chip.config.scale
-        if (chip.flippable && chip.backConfig)
-          hasBack = true
-        if (chip.gmOnly)
-          gmOnly = true
-        if (chip.teamId)
-          teamId = chip.teamId
-
-        sumX += chip.worldPos.x
-        sumY += chip.worldPos.y
-        count += 1
-        removedChipIds.push(chip.instanceId)
-
-        items.push({
-          name: chip.name,
-          entityType: chip.entityType,
-          config: JSON.parse(JSON.stringify(chip.config)),
-          backConfig: chip.backConfig
-            ? JSON.parse(JSON.stringify(chip.backConfig))
-            : undefined,
-          flippable: chip.flippable,
-          canTakeToHand: chip.canTakeToHand,
-          gmOnly: chip.gmOnly,
-          teamId: chip.teamId,
-          label: chip.label,
-        })
-      }
-    }
-
-    if (items.length < 2)
+    const command = planGroupSelectedIntoStack(session, this.state.selectedIds)
+    if (!command)
       return
 
-    const maxZ = session.stacks.reduce((max, s) => Math.max(max, s.zIndex), -1)
-    const stack: PlacedStack = {
-      instanceId: crypto.randomUUID(),
-      name: `Стопка ${kind}`,
-      packInstanceId: '',
-      entityType: items[0]?.entityType ?? 'chip',
-      kind,
-      worldPos: { x: sumX / count, y: sumY / count },
-      aspectW,
-      aspectH,
-      scale,
-      rotation: 0,
-      zIndex: maxZ + 1,
-      isFlipped: hasBack,
-      locked: false,
-      gmOnly,
-      teamId,
-      items,
-    }
-
-    this.dispatch({
-      type: 'group_into_stack',
-      removedChipIds,
-      stack,
-    })
+    this.dispatch(command)
 
     this.state.selectedIds = []
     this.state.contextMenu.visible = false
@@ -543,91 +452,19 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
-    const stack = session.stacks.find(s => s.instanceId === stackId)
-    if (!stack || stack.items.length === 0)
+    const plan = planDrawFromStack(session, stackId, count, from)
+    if (!plan)
       return
 
-    const itemsCopy = [...stack.items]
-    const drawnItems: ChipStackItem[] = []
-    const actualCount = Math.min(count, itemsCopy.length)
-
-    for (let i = 0; i < actualCount; i++) {
-      if (from === 'top') {
-        drawnItems.push(itemsCopy.pop()!)
-      }
-      else if (from === 'bottom') {
-        drawnItems.push(itemsCopy.shift()!)
-      }
-      else {
-        const idx = Math.floor(Math.random() * itemsCopy.length)
-        drawnItems.push(itemsCopy.splice(idx, 1)[0]!)
-      }
-    }
-
-    // Если в колоде осталась 1 карта — превращаем её обратно в одиночный PlacedChip
-    if (itemsCopy.length <= 1) {
-      const lastItem = itemsCopy[0]
-      const restoredChips: PlacedChip[] = lastItem
-        ? [
-            {
-              instanceId: crypto.randomUUID(),
-              packInstanceId: stack.packInstanceId,
-              name: lastItem.name,
-              entityType: lastItem.entityType,
-              kind: stack.kind,
-              config: lastItem.config,
-              backConfig: lastItem.backConfig,
-              flippable: lastItem.flippable,
-              canTakeToHand: lastItem.canTakeToHand,
-              isFlipped: stack.isFlipped,
-              gmOnly: lastItem.gmOnly,
-              worldPos: { ...stack.worldPos },
-              rotation: stack.rotation,
-              zIndex: stack.zIndex,
-              teamId: lastItem.teamId,
-              label: lastItem.label,
-            },
-          ]
-        : []
-      this.dispatch({ type: 'ungroup_stack', stackId: stack.instanceId, chips: restoredChips })
-    }
-    else {
-      this.dispatch({ type: 'update_stack_items', stackId: stack.instanceId, items: itemsCopy })
-    }
+    this.dispatch(plan.command)
 
     // Спавним вытянутые карты с небольшим веерным сдвигом и сразу запускаем ghostMove
-    let maxZ = session.chips.reduce((max, c) => Math.max(max, c.zIndex), -1)
-    const spawnedIds: string[] = []
-
-    drawnItems.forEach((item, idx) => {
-      maxZ += 1
-      const chip: PlacedChip = {
-        instanceId: crypto.randomUUID(),
-        packInstanceId: stack.packInstanceId,
-        entityType: stack.entityType,
-        name: item.name,
-        kind: stack.kind,
-        config: item.config,
-        backConfig: item.backConfig,
-        flippable: item.flippable,
-        canTakeToHand: item.canTakeToHand,
-        isFlipped: stack.isFlipped, // наследуем ориентацию колоды
-        gmOnly: item.gmOnly,
-        worldPos: {
-          x: stack.worldPos.x + idx * 0.1,
-          y: stack.worldPos.y + idx * 0.05,
-        },
-        rotation: stack.rotation,
-        zIndex: maxZ,
-        teamId: item.teamId,
-        label: item.label,
-      }
-      session.chips.push(chip)
-      spawnedIds.push(chip.instanceId)
-    })
+    const maxZ = session.chips.reduce((max, c) => Math.max(max, c.zIndex), -1)
+    const spawnedChips = createDrawnChips(plan.stack, plan.drawnItems, maxZ)
+    session.chips.push(...spawnedChips)
 
     this.state.stackPopup.visible = false
-    this.state.selectedIds = spawnedIds
+    this.state.selectedIds = spawnedChips.map(chip => chip.instanceId)
     this.startGhostMove(screenX, screenY)
   }
 
@@ -636,68 +473,16 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
-    const target = session.stacks.find(s => s.instanceId === targetStackId)
-    if (!target)
-      return
-
-    const incomingItems: ChipStackItem[] = []
-    const removedChipIds: string[] = []
-    const removedStackIds: string[] = []
-
-    for (const id of this.state.selectedIds) {
-      if (id === targetStackId)
-        continue
-      const chip = session.chips.find(c => c.instanceId === id)
-      if (chip && chip.kind === target.kind) {
-        removedChipIds.push(chip.instanceId)
-        incomingItems.push({
-          name: chip.name,
-          config: chip.config,
-          entityType: chip.entityType,
-          backConfig: chip.backConfig,
-          flippable: chip.flippable,
-          canTakeToHand: chip.canTakeToHand,
-          gmOnly: chip.gmOnly,
-          teamId: chip.teamId,
-          label: chip.label,
-        })
-        continue
-      }
-      const st = session.stacks.find(s => s.instanceId === id)
-      if (st && st.kind === target.kind) {
-        removedStackIds.push(st.instanceId)
-        // Если подмешиваемая стопка лежала другой стороной — разворачиваем порядок её карт
-        const itemsToAdd = st.isFlipped !== target.isFlipped
-          ? [...st.items].reverse()
-          : [...st.items]
-        incomingItems.push(...itemsToAdd)
-      }
-    }
-
-    if (incomingItems.length === 0)
-      return
-
-    const merged = [...target.items]
-    if (mode === 'top') {
-      merged.push(...incomingItems)
-    }
-    else if (mode === 'bottom') {
-      merged.unshift(...incomingItems)
-    }
-    else {
-      for (const item of incomingItems) {
-        const randIdx = Math.floor(Math.random() * (merged.length + 1))
-        merged.splice(randIdx, 0, item)
-      }
-    }
-
-    this.dispatch({
-      type: 'merge_into_stack',
+    const command = planMergeSelectedIntoStack(
+      session,
+      this.state.selectedIds,
       targetStackId,
-      removedChipIds,
-      removedStackIds,
-      newItems: merged,
-    })
+      mode,
+    )
+    if (!command)
+      return
+
+    this.dispatch(command)
 
     this.cancelGhostMove()
     this.state.selectedIds = []
@@ -708,39 +493,24 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
-    const stack = session.stacks.find(s => s.instanceId === stackId)
-    if (!stack || stack.items.length < 2)
+    const plan = planSplitStack(session, stackId)
+    if (!plan)
       return
 
-    const mid = Math.floor(stack.items.length / 2)
-    const bottomHalf = stack.items.slice(0, mid)
-    const topHalf = stack.items.slice(mid)
-
-    this.dispatch({ type: 'update_stack_items', stackId, items: bottomHalf })
-
-    const newStack: PlacedStack = {
-      ...JSON.parse(JSON.stringify(stack)),
-      instanceId: crypto.randomUUID(),
-      worldPos: {
-        x: stack.worldPos.x + stack.aspectW * stack.scale + 0.5,
-        y: stack.worldPos.y,
-      },
-      items: topHalf,
-    }
-    session.stacks.push(newStack)
+    this.dispatch(plan.command)
+    session.stacks.push(plan.newStack)
     this.state.contextMenu.visible = false
   }
 
   shuffleStackById = (stackId: string) => {
-    const stack = this.state.session?.stacks.find(s => s.instanceId === stackId)
-    if (!stack)
+    const session = this.state.session
+    if (!session)
       return
-    const copy = [...stack.items]
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1))
-      ;[copy[i], copy[j]] = [copy[j]!, copy[i]!]
-    }
-    this.dispatch({ type: 'update_stack_items', stackId, items: copy })
+    const command = planShuffleStack(session, stackId)
+    if (!command)
+      return
+
+    this.dispatch(command)
     this.state.contextMenu.visible = false
   }
 
@@ -750,94 +520,18 @@ class TabletopApplication {
 
   mergeSelectedWithChip = (targetChip: PlacedChip) => {
     const session = this.state.session
-    if (!session || !targetChip.kind)
+    if (!session)
       return
-
-    // Сначала кладем целевую фишку (она оказывается снизу), затем все несомые сверху
-    const items: ChipStackItem[] = [
-      {
-        name: targetChip.name,
-        entityType: targetChip.entityType,
-        config: JSON.parse(JSON.stringify(targetChip.config)),
-        backConfig: targetChip.backConfig
-          ? JSON.parse(JSON.stringify(targetChip.backConfig))
-          : undefined,
-        flippable: targetChip.flippable,
-        canTakeToHand: targetChip.canTakeToHand,
-        gmOnly: targetChip.gmOnly,
-        teamId: targetChip.teamId,
-        label: targetChip.label,
-      },
-    ]
-
-    const removedChipIds: string[] = [targetChip.instanceId]
-    const removedStackIds: string[] = []
-
-    for (const id of this.state.selectedIds) {
-      if (id === targetChip.instanceId)
-        continue
-
-      const chip = session.chips.find(c => c.instanceId === id)
-      if (chip && chip.kind === targetChip.kind) {
-        removedChipIds.push(chip.instanceId)
-        items.push({
-          name: chip.name,
-          entityType: chip.entityType,
-          config: JSON.parse(JSON.stringify(chip.config)),
-          backConfig: chip.backConfig
-            ? JSON.parse(JSON.stringify(chip.backConfig))
-            : undefined,
-          flippable: chip.flippable,
-          canTakeToHand: chip.canTakeToHand,
-          gmOnly: chip.gmOnly,
-          teamId: chip.teamId,
-          label: chip.label,
-        })
-        continue
-      }
-
-      const st = session.stacks.find(s => s.instanceId === id)
-      if (st && st.kind === targetChip.kind) {
-        removedStackIds.push(st.instanceId)
-        items.push(...JSON.parse(JSON.stringify(st.items)))
-      }
-    }
-
-    if (items.length < 2)
+    const plan = planMergeSelectedWithChip(session, this.state.selectedIds, targetChip)
+    if (!plan)
       return
-
-    const hasBack = targetChip.flippable && Boolean(targetChip.backConfig)
-    const maxZ = session.stacks.reduce((max, s) => Math.max(max, s.zIndex), -1)
-
-    const newStack: PlacedStack = {
-      instanceId: crypto.randomUUID(),
-      entityType: targetChip.entityType,
-      name: `Стопка ${targetChip.kind}`,
-      packInstanceId: targetChip.packInstanceId,
-      kind: targetChip.kind,
-      worldPos: { ...targetChip.worldPos },
-      aspectW: targetChip.config.aspectW,
-      aspectH: targetChip.config.aspectH,
-      scale: targetChip.config.scale,
-      rotation: targetChip.rotation,
-      zIndex: maxZ + 1,
-      isFlipped: hasBack,
-      locked: false,
-      gmOnly: targetChip.gmOnly,
-      teamId: targetChip.teamId,
-      items,
-    }
 
     // Если среди несомых были стопки, удаляем их; для одиночных фишек сработает undo
-    if (removedStackIds.length > 0) {
-      session.stacks = session.stacks.filter(s => !removedStackIds.includes(s.instanceId))
+    if (plan.removedStackIds.length > 0) {
+      session.stacks = session.stacks.filter(s => !plan.removedStackIds.includes(s.instanceId))
     }
 
-    this.dispatch({
-      type: 'group_into_stack',
-      removedChipIds,
-      stack: newStack,
-    })
+    this.dispatch(plan.command)
 
     this.cancelGhostMove()
     this.state.selectedIds = []
@@ -848,16 +542,14 @@ class TabletopApplication {
   }
 
   flipStackById = (stackId: string) => {
-    const stack = this.state.session?.stacks.find(s => s.instanceId === stackId)
-    if (!stack)
+    const session = this.state.session
+    if (!session)
       return
-    const reversed = [...stack.items].reverse()
-    this.dispatch({
-      type: 'update_stack_items',
-      stackId,
-      items: reversed,
-      isFlipped: !stack.isFlipped,
-    })
+    const command = planFlipStack(session, stackId)
+    if (!command)
+      return
+
+    this.dispatch(command)
     this.state.contextMenu.visible = false
   }
 
