@@ -2,8 +2,13 @@ import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
 import { getAudioContext } from '@/services/audio'
 
-type Surface = 'card' | 'chip'
+type EntitySoundType = 'card' | 'chip' | 'field'
+type SoundDirection = 'up' | 'down' | 'neutral'
 type NoiseFilterType = 'bandpass' | 'highpass' | 'lowpass'
+
+const MAX_MULTI_DURATION = 2
+const MULTI_SECONDS_PER_ENTITY = 0.0385
+const MAX_MULTI_VOICES = 120
 
 const noiseBuffers = new WeakMap<AudioContext, AudioBuffer>()
 
@@ -74,26 +79,44 @@ function scheduleTone(
   osc.stop(start + duration + 0.02)
 }
 
-function chipClick(ctx: AudioContext, start: number, pitch = 1, level = 0.05) {
-  scheduleNoise(ctx, start, 0.026, 2600 * pitch, 3.2, level)
-  scheduleTone(ctx, start, 1450 * pitch, 0.03, level * 0.8, {
+function chipClick(
+  ctx: AudioContext,
+  start: number,
+  pitch = 1,
+  level = 0.05,
+  stretch = 1,
+) {
+  scheduleNoise(ctx, start, 0.026 * stretch, 2600 * pitch, 3.2, level)
+  scheduleTone(ctx, start, 1450 * pitch, 0.03 * stretch, level * 0.8, {
     endFrequency: 720 * pitch,
     type: 'triangle',
   })
 }
 
-function cardRustle(ctx: AudioContext, start: number, pitch = 1, level = 0.045) {
-  scheduleNoise(ctx, start, 0.075, 1900 * pitch, 0.8, level)
-  scheduleNoise(ctx, start, 0.06, 3600 * pitch, 1.2, level * 0.5)
+function cardRustle(
+  ctx: AudioContext,
+  start: number,
+  pitch = 1,
+  level = 0.045,
+  stretch = 1,
+) {
+  scheduleNoise(ctx, start, 0.075 * stretch, 1900 * pitch, 0.8, level)
+  scheduleNoise(ctx, start, 0.06 * stretch, 3600 * pitch, 1.2, level * 0.5)
 }
 
-function fieldThud(ctx: AudioContext, start: number, level = 0.15) {
-  scheduleTone(ctx, start, 96, 0.17, level, {
-    endFrequency: 45,
+function fieldThud(
+  ctx: AudioContext,
+  start: number,
+  pitch = 1,
+  level = 0.15,
+  stretch = 1,
+) {
+  scheduleTone(ctx, start, 96 * pitch, 0.17 * stretch, level, {
+    endFrequency: 45 * pitch,
     type: 'sine',
   })
-  scheduleNoise(ctx, start, 0.13, 320, 0.6, level * 0.5, 'lowpass')
-  scheduleNoise(ctx, start, 0.045, 1650, 1.6, level * 0.3)
+  scheduleNoise(ctx, start, 0.13 * stretch, 320 * pitch, 0.6, level * 0.5, 'lowpass')
+  scheduleNoise(ctx, start, 0.045 * stretch, 1650 * pitch, 1.6, level * 0.3)
 }
 
 function clothRustle(ctx: AudioContext, start: number) {
@@ -101,48 +124,88 @@ function clothRustle(ctx: AudioContext, start: number) {
   scheduleNoise(ctx, start + 0.025, 0.11, 1550, 0.8, 0.026)
 }
 
-function collectStack(ctx: AudioContext, surface: Surface, count: number) {
-  const sounds = Math.max(1, Math.min(count, 20))
-  const interval = Math.min(0.04, 0.45 / sounds)
-  for (let i = 0; i < sounds; i++) {
-    const start = ctx.currentTime + 0.012 + i * interval
-    const pitch = 1 + i * 0.045
-    if (surface === 'card')
-      cardRustle(ctx, start, pitch, 0.032)
-    else
-      chipClick(ctx, start, pitch, 0.04)
+function entitySoundType(value: string | undefined): EntitySoundType {
+  if (value === 'card' || value === 'field')
+    return value
+  return 'chip'
+}
+
+function playEntityVoice(
+  ctx: AudioContext,
+  type: EntitySoundType,
+  start: number,
+  pitch = 1,
+  levelScale = 1,
+  stretch = 1,
+) {
+  if (type === 'card') {
+    cardRustle(ctx, start, pitch, 0.045 * levelScale, stretch)
+  }
+  else if (type === 'field') {
+    fieldThud(ctx, start, pitch, 0.15 * levelScale, stretch)
+  }
+  else {
+    chipClick(ctx, start, pitch, 0.05 * levelScale, stretch)
   }
 }
 
-function splitStack(ctx: AudioContext, surface: Surface, count: number) {
-  const sounds = Math.max(1, Math.min(count, 20))
-  const interval = Math.min(0.036, 0.42 / sounds)
-  for (let i = 0; i < sounds; i++) {
-    const start = ctx.currentTime + 0.012 + i * interval
-    const pitch = Math.max(0.7, 1.35 - i * 0.04)
-    if (surface === 'card')
-      cardRustle(ctx, start, pitch, 0.032)
+function playEntitySingle(ctx: AudioContext, type: EntitySoundType) {
+  playEntityVoice(ctx, type, ctx.currentTime + 0.008)
+}
+
+function playEntitySequence(
+  ctx: AudioContext,
+  type: EntitySoundType,
+  direction: SoundDirection,
+  count: number,
+) {
+  const totalDuration = Math.min(
+    MAX_MULTI_DURATION,
+    Math.max(0.16, count * MULTI_SECONDS_PER_ENTITY),
+  )
+  const voices = Math.max(2, Math.min(count, MAX_MULTI_VOICES))
+  const levelScale = Math.min(1, 1.4 / Math.sqrt(voices))
+  const now = ctx.currentTime + 0.012
+  const span = Math.max(0, totalDuration - 0.06)
+
+  for (let i = 0; i < voices; i++) {
+    const progress = voices > 1
+      ? i / (voices - 1)
+      : 0
+    let pitch = 1
+    if (direction === 'up')
+      pitch = 0.82 + progress * 0.8
+    else if (direction === 'down')
+      pitch = 1.62 - progress * 0.8
     else
-      chipClick(ctx, start, pitch, 0.04)
+      pitch = 0.92 + Math.random() * 0.16
+
+    const jitter = direction === 'neutral'
+      ? (Math.random() - 0.5) / voices
+      : 0
+    const position = Math.max(0, Math.min(1, progress + jitter))
+    playEntityVoice(
+      ctx,
+      type,
+      now + position * span,
+      pitch,
+      levelScale,
+      1.45,
+    )
   }
 }
 
-function shuffleStack(ctx: AudioContext, surface: Surface, count: number) {
-  const now = ctx.currentTime + 0.01
-  if (surface === 'card') {
-    const rounds = Math.max(2, Math.min(count, 6))
-    for (let i = 0; i < rounds; i++) {
-      const start = now + i * 0.045
-      scheduleNoise(ctx, start, 0.09, 1500 + i * 260, 0.7, 0.03)
-      scheduleNoise(ctx, start + 0.018, 0.06, 3300 + i * 200, 1.1, 0.018)
-    }
+function playEntityAction(
+  ctx: AudioContext,
+  type: EntitySoundType,
+  count: number,
+  direction: SoundDirection,
+) {
+  if (count <= 1) {
+    playEntitySingle(ctx, type)
     return
   }
-  const clicks = Math.max(2, Math.min(count, 12))
-  for (let i = 0; i < clicks; i++) {
-    const start = now + Math.random() * 0.28
-    chipClick(ctx, start, 0.88 + Math.random() * 0.38, 0.034)
-  }
+  playEntitySequence(ctx, type, direction, count)
 }
 
 function attentionSound(ctx: AudioContext) {
@@ -175,12 +238,6 @@ function diceRoll(ctx: AudioContext, count: number) {
   }
 }
 
-function surfaceOf(entityType: string | undefined): Surface {
-  return entityType === 'card'
-    ? 'card'
-    : 'chip'
-}
-
 function withAudio(callback: (ctx: AudioContext) => void) {
   try {
     const ctx = getAudioContext()
@@ -193,29 +250,28 @@ function withAudio(callback: (ctx: AudioContext) => void) {
   }
 }
 
-function moveSoundForCommand(ctx: AudioContext, cmd: TabletopCommand, session: TabletopSession) {
-  if (cmd.type !== 'move_entities' && cmd.type !== 'rotate_entities')
-    return
-  let hasField = false
-  let hasCard = false
+function playMoveEntitiesSound(
+  ctx: AudioContext,
+  cmd: Extract<TabletopCommand, { type: 'move_entities' | 'rotate_entities' }>,
+  session: TabletopSession,
+) {
+  const counts: Record<EntitySoundType, number> = { card: 0, chip: 0, field: 0 }
   for (const update of cmd.updates) {
     if (update.kind === 'field') {
-      hasField = true
+      counts.field += 1
       continue
     }
     const entity = update.kind === 'chip'
       ? session.chips.find(item => item.instanceId === update.id)
       : session.stacks.find(item => item.instanceId === update.id)
-    if (entity?.entityType === 'card')
-      hasCard = true
+    counts[entitySoundType(entity?.entityType)] += 1
   }
-  const start = ctx.currentTime + 0.008
-  if (hasField)
-    fieldThud(ctx, start)
-  else if (hasCard)
-    cardRustle(ctx, start)
-  else
-    chipClick(ctx, start)
+  for (const type of ['card', 'chip', 'field'] as const) {
+    const count = counts[type]
+    if (count <= 0)
+      continue
+    playEntityAction(ctx, type, count, 'neutral')
+  }
 }
 
 export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: TabletopSession): void {
@@ -223,67 +279,87 @@ export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: Ta
     switch (cmd.type) {
       case 'move_entities':
       case 'rotate_entities':
-        moveSoundForCommand(ctx, cmd, sessionBefore)
+        playMoveEntitiesSound(ctx, cmd, sessionBefore)
         break
 
-      case 'group_into_stack': {
-        const surface = surfaceOf(cmd.stack.entityType)
-        collectStack(ctx, surface, cmd.stack.items.length)
+      case 'play_from_hand':
+        playEntitySingle(ctx, entitySoundType(cmd.chip.entityType))
         break
-      }
+
+      case 'group_into_stack':
+        playEntityAction(
+          ctx,
+          entitySoundType(cmd.stack.entityType),
+          cmd.stack.items.length,
+          'up',
+        )
+        break
 
       case 'merge_into_stack': {
         const target = sessionBefore.stacks.find(item => item.instanceId === cmd.targetStackId)
         const incoming = Math.max(1, cmd.newItems.length - (target?.items.length ?? 0))
-        collectStack(ctx, surfaceOf(target?.entityType), incoming)
+        playEntityAction(
+          ctx,
+          entitySoundType(target?.entityType),
+          incoming,
+          'up',
+        )
         break
       }
 
       case 'update_stack_items': {
         const stack = sessionBefore.stacks.find(item => item.instanceId === cmd.stackId)
-        const surface = surfaceOf(stack?.entityType)
+        const type = entitySoundType(stack?.entityType)
         if (cmd.spawnedStacks?.length) {
-          splitStack(ctx, surface, cmd.spawnedStacks[0]?.items.length ?? 1)
+          const splitStack = cmd.spawnedStacks[0]
+          playEntityAction(
+            ctx,
+            entitySoundType(splitStack?.entityType ?? stack?.entityType),
+            splitStack?.items.length ?? 1,
+            'down',
+          )
         }
         else if (cmd.spawnedChips?.length) {
-          moveSoundForCommand(ctx, {
-            type: 'move_entities',
-            updates: cmd.spawnedChips.map(chip => ({
-              id: chip.instanceId,
-              kind: 'chip',
-              x: chip.worldPos.x,
-              y: chip.worldPos.y,
-            })),
-          }, {
-            ...sessionBefore,
-            chips: cmd.spawnedChips,
-          })
+          playEntityAction(
+            ctx,
+            entitySoundType(cmd.spawnedChips[0]?.entityType ?? stack?.entityType),
+            cmd.spawnedChips.length,
+            'down',
+          )
         }
-        else if (cmd.isFlipped === undefined) {
-          shuffleStack(ctx, surface, Math.max(1, cmd.items.length))
+        else if (cmd.isFlipped === undefined && cmd.items.length > 1) {
+          playEntityAction(ctx, type, cmd.items.length, 'neutral')
         }
         break
       }
 
       case 'ungroup_stack': {
         const stack = sessionBefore.stacks.find(item => item.instanceId === cmd.stackId)
+        const type = entitySoundType(stack?.entityType)
         if (cmd.spawnedChips?.length) {
-          moveSoundForCommand(ctx, {
-            type: 'move_entities',
-            updates: cmd.spawnedChips.map(chip => ({
-              id: chip.instanceId,
-              kind: 'chip',
-              x: chip.worldPos.x,
-              y: chip.worldPos.y,
-            })),
-          }, {
-            ...sessionBefore,
-            chips: cmd.spawnedChips,
-          })
+          playEntityAction(
+            ctx,
+            entitySoundType(cmd.spawnedChips[0]?.entityType ?? stack?.entityType),
+            cmd.spawnedChips.length,
+            'down',
+          )
         }
         else if (stack) {
-          splitStack(ctx, surfaceOf(stack.entityType), Math.max(1, cmd.chips.length))
+          playEntityAction(ctx, type, Math.max(1, cmd.chips.length), 'down')
         }
+        break
+      }
+
+      case 'unmerge_from_stack': {
+        const target = sessionBefore.stacks.find(item => item.instanceId === cmd.targetStackId)
+        const removedCount = cmd.restoredChips.length
+          + cmd.restoredStacks.reduce((sum, stack) => sum + stack.items.length, 0)
+        playEntityAction(
+          ctx,
+          entitySoundType(target?.entityType),
+          Math.max(1, removedCount),
+          'down',
+        )
         break
       }
 
