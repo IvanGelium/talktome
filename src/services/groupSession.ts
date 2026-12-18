@@ -1,11 +1,15 @@
 import type { PacketTypeValue } from '@/core/codec'
 import type { Bytes, UserIdentity } from '@/core/crypto'
+import type { OnlineMemberState } from '@/features/groups/protocol/memberHandlers'
 import type { ChatMessage } from '@/types/chat'
 import type { GroupChannel, GroupRecord, UserProfile } from '@/types/user'
 import { reactive, readonly } from 'vue'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
-import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { handleMemberPacket } from '@/features/groups/protocol/memberHandlers'
+import { handleMessagePacket } from '@/features/groups/protocol/messageHandlers'
+import { handleRoomPacket } from '@/features/groups/protocol/roomHandlers'
 import { createGroupSyncController } from '@/features/groups/protocol/syncHandlers'
 import { handleTransferPacket } from '@/features/groups/protocol/transferHandlers'
 import { PeerMesh } from '@/network/peerMesh'
@@ -18,13 +22,7 @@ import { useFileShare } from '@/services/fileShare'
 import { useUserStore } from '@/store/useUserStore'
 import { isDefaultAvatar } from '@/utils/defaultUser'
 
-export interface OnlineMemberState {
-  peerId: string
-  nickname: string
-  avatarId: string
-  activeVoiceChannelId: string | null
-  lastSeen: number
-}
+export type { OnlineMemberState }
 
 interface GroupSessionState {
   activeGroupId: string | null
@@ -451,110 +449,45 @@ export function useGroupSession() {
       if (handledSync)
         return
 
-      switch (packet.type) {
-        case PacketType.MEMBER_REMOVE: {
-          const targetId = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          if (!targetId)
-            break
+      const handledMember = await handleMemberPacket(packet, authorHex, {
+        onlineMembers: sessionState.onlineMembers,
+        getCurrentUserId: () => userStore.profile.value?.id ?? null,
+        getGroupId: () => activeGroup?.id ?? null,
+        leaveGroup: leaveGroupSession,
+        removeGroup: groupId => userStore.removeGroup(groupId),
+        removeMemberFromGroup: (groupId, peerId) => userStore.removeMemberFromGroup(groupId, peerId),
+        upsertPeer: peer => userStore.upsertPeer(peer),
+        getPeerCustomVolume: peerId =>
+          userStore.peers.value.find(peer => peer.id === peerId)?.customVolume ?? 100,
+        ensureAssetSynced: (assetKey, targetPeerId) => {
+          void ensureAssetSynced(assetKey, targetPeerId)
+        },
+      })
+      if (handledMember)
+        return
 
-          // Если исключили нас самих — выходим из группы и удаляем её локально
-          if (targetId === userStore.profile.value?.id) {
-            const kickedGroupId = activeGroup.id
-            leaveGroupSession()
-            await userStore.removeGroup(kickedGroupId)
-            break
-          }
+      const handledRoom = await handleRoomPacket(packet, authorHex, {
+        getGroupId: () => activeGroup?.id ?? null,
+        getGroupCoverKey: () => activeGroup?.coverKey,
+        applyRemoteGroupMeta: (groupId, meta) => userStore.applyRemoteGroupMeta(groupId, meta),
+        ensureAssetSynced: (assetKey, targetPeerId) => {
+          void ensureAssetSynced(assetKey, targetPeerId)
+        },
+      })
+      if (handledRoom)
+        return
 
-          // Иначе удаляем указанного пира из локального списка участников группы
-          await userStore.removeMemberFromGroup(activeGroup.id, targetId)
-          sessionState.onlineMembers.delete(targetId)
-          break
-        }
-
-        case PacketType.CHAT_IMAGE: {
-          const messageId = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          const mime = PacketCodec.decodeText(packet.fields.get(TlvTag.MIME_TYPE)) || 'image/webp'
-          const imgBytes = packet.fields.get(TlvTag.RAW_BYTES)
-          if (!messageId || !imgBytes)
-            break
-
-          const blob = new Blob([imgBytes], { type: mime })
-          const cacheCfg = userStore.profile.value?.cache
-          if (cacheCfg?.cacheChatImages !== false) {
-            await mediaDbService.saveMedia(messageId, blob, cacheCfg?.maxCachedImages ?? 100)
-          }
-
-          const targetMsg = sessionState.channelMessages.find(m => m.id === messageId)
-          if (targetMsg) {
-            targetMsg.imageUrl = URL.createObjectURL(blob)
-          }
-          break
-        }
-
-        case PacketType.PEER_STATE: {
-          const json = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          if (!json)
-            break
-          const info = JSON.parse(json) as OnlineMemberState
-          sessionState.onlineMembers.set(authorHex, {
-            ...info,
-            peerId: authorHex,
-            lastSeen: Date.now(),
-          })
-
-          await userStore.upsertPeer({
-            id: authorHex,
-            nickname: info.nickname,
-            avatarId: info.avatarId,
-            lastSeen: Date.now(),
-            customVolume: userStore.peers.value.find(p => p.id === authorHex)?.customVolume ?? 100,
-          })
-
-          void ensureAssetSynced(info.avatarId, authorHex)
-          break
-        }
-
-        case PacketType.ROOM_EVENT: {
-          const json = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          if (!json)
-            break
-          const meta = JSON.parse(json) as {
-            name: string
-            coverKey?: string
-            channels: GroupChannel[]
-            updatedAt: number
-          }
-          await userStore.applyRemoteGroupMeta(activeGroup.id, meta)
-
-          const targetCover = meta.coverKey || activeGroup.coverKey
-          if (targetCover) {
-            void ensureAssetSynced(targetCover, authorHex)
-          }
-          break
-        }
-
-        case PacketType.MSG: {
-          const channelIdHex = PacketCodec.toHex(packet.channelId)
-          const timestamp = PacketCodec.extractTimestamp(packet.packetId)
-          const msg = decodeChatMessage(packet)
-          if (!msg)
-            break
-          await callDbService.saveMessagePacket({
-            packetIdHex,
-            groupId: activeGroup.id,
-            channelIdHex,
-            timestamp,
-            rawPacket: rawBytes,
-          })
-          if (userStore.state.activeTextChannelId === channelIdHex) {
-            sessionState.channelMessages.push(msg)
-          }
-
-          if (authorHex !== userStore.profile.value?.id)
-            playMessageSound()
-          break
-        }
-      }
+      await handleMessagePacket(packet, authorHex, rawBytes, {
+        getGroupId: () => activeGroup?.id ?? null,
+        getCurrentUserId: () => userStore.profile.value?.id ?? null,
+        getActiveTextChannelId: () => userStore.state.activeTextChannelId,
+        getChannelMessages: () => sessionState.channelMessages,
+        saveMessagePacket: record => callDbService.saveMessagePacket(record),
+        playMessageSound,
+        getCacheSettings: () => userStore.profile.value?.cache,
+        saveCachedImage: (messageId, blob, limit) => mediaDbService.saveMedia(messageId, blob, limit),
+        createObjectUrl: blob => URL.createObjectURL(blob),
+      })
     }
     catch (err) {
       console.warn(`[GroupSession] Ошибка обработки пакета от ${fromPeerId}:`, err)
