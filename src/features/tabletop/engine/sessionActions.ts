@@ -1,6 +1,6 @@
 import type { GamepackChipTemplate, TabletopGamepack, Vec2 } from '@/features/tabletop/types/gamepack'
 import type { ChipStackItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
-import { SPECTATORS_TEAM_ID } from '@/features/tabletop/types/session'
+import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
 function cloneJson<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj))
@@ -9,18 +9,17 @@ function cloneJson<T>(obj: T): T {
 // --- Проверка прав ---
 
 export function isGameMaster(session: TabletopSession, peerId: string): boolean {
-  return session.gmPeerIds.includes(peerId)
+  return session.hostPeerId === peerId
 }
 
-export function getPlayerTeamId(session: TabletopSession, peerId: string): string {
-  const team = session.teams.find(t => t.participants.includes(peerId))
-  return team ? team.id : SPECTATORS_TEAM_ID
+export function getPlayerTeamId(session: TabletopSession, peerId: string): string | null {
+  return getPlayerSlot(session, peerId)?.teamId ?? null
 }
 
 export function canInteractWithChip(
   session: TabletopSession,
   peerId: string,
-  target: { gmOnly: boolean, teamId: string | null },
+  target: { gmOnly: boolean, teamId: string | null, packInstanceId?: string },
 ): boolean {
   if (isGameMaster(session, peerId))
     return true
@@ -28,28 +27,28 @@ export function canInteractWithChip(
     return false
 
   const playerTeam = getPlayerTeamId(session, peerId)
-  if (session.rules.restrictChipsToTeam && playerTeam === SPECTATORS_TEAM_ID) {
-    return false
+  const pack = target.packInstanceId
+    ? session.spawnedPacks.find(item => item.instanceId === target.packInstanceId)
+    : undefined
+  if (pack?.restrictToTeams) {
+    if (!playerTeam || !pack.teamIds.includes(playerTeam))
+      return false
+    if (target.teamId !== null && target.teamId !== playerTeam)
+      return false
   }
 
-  if (!session.rules.restrictChipsToTeam || target.teamId === null) {
-    return true
-  }
-
-  return playerTeam === target.teamId
+  return true
 }
 
 // --- Управление командами ---
 
 export function joinTeam(session: TabletopSession, peerId: string, targetTeamId: string) {
-  for (const team of session.teams) {
-    team.participants = team.participants.filter(id => id !== peerId)
-  }
-  const target = session.teams.find(t => t.id === targetTeamId)
-    ?? session.teams.find(t => t.id === SPECTATORS_TEAM_ID)
-  if (target && !target.participants.includes(peerId)) {
-    target.participants.push(peerId)
-  }
+  const slot = getPlayerSlot(session, peerId)
+  if (!slot)
+    return
+  slot.teamId = session.teams.some(team => team.id === targetTeamId)
+    ? targetTeamId
+    : null
 }
 
 // --- Спавн одиночной фишки из шаблона ---
@@ -106,7 +105,6 @@ export function spawnPackScene(
         id: crypto.randomUUID(),
         name: pTeam.name,
         color: pTeam.color,
-        participants: [],
         canDraw: pTeam.canDraw,
       }
       session.teams.push(existing)

@@ -1,5 +1,6 @@
 import type { PacketTypeValue } from '@/core/codec'
 import type { Bytes, UserIdentity } from '@/core/crypto'
+import type { TabletopNetMessage } from '@/features/tabletop/net/protocol'
 // src/services/rtc.ts
 import type { WatchPartySyncState } from '@/services/videoProviders'
 import type { ChatMessage } from '@/types/chat'
@@ -27,6 +28,7 @@ export interface PeerStatePayload {
 export interface TabletopSyncState {
   isActive: boolean
   hostPeerId: string
+  sessionId: string
   title: string
 }
 
@@ -41,6 +43,7 @@ export interface RtcCallbacks {
   onChatImage?: (messageId: string, blob: Blob) => void
   onWatchPartyUpdate?: (state: WatchPartySyncState | null) => void
   onTabletopUpdate?: (state: TabletopSyncState | null) => void
+  onTabletopPacket?: (peerId: string, message: TabletopNetMessage) => void
 }
 
 let mesh: PeerMesh | null = null
@@ -372,6 +375,16 @@ export async function connectToRoom(params: {
           callbacks.onTabletopUpdate?.(ttState)
           break
         }
+        case PacketType.TABLETOP_NET: {
+          const json = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          if (!json)
+            break
+          try {
+            callbacks.onTabletopPacket?.(peerId, JSON.parse(json) as TabletopNetMessage)
+          }
+          catch {}
+          break
+        }
         default:
           // Неизвестные типы пакетов молча игнорируем (Forward Compatibility)
           break
@@ -608,4 +621,14 @@ export function sendTabletopState(ttState: TabletopSyncState | null, targetPeerI
     ],
   ])
   void sendBinaryEvent(PacketType.TABLETOP, fields, targetPeerId)
+}
+
+export function sendTabletopPacket(message: TabletopNetMessage, targetPeerId?: string): void {
+  const fields = new Map<number, Bytes>([
+    [
+      TlvTag.TEXT,
+      PacketCodec.encodeText(JSON.stringify(message)),
+    ],
+  ])
+  void sendBinaryEvent(PacketType.TABLETOP_NET, fields, targetPeerId)
 }

@@ -25,6 +25,7 @@ export const PacketType = {
   FILE_CHUNK_DATA: 16, // Ответ с куском файла [fileId, offset, rawBytes]
   FILE_STOP: 17, // Раздающий закрыл раздачу файла [fileId]
   CHAT_IMAGE_REQ: 18, // Запрос картинки из локального кэша по messageId
+  TABLETOP_NET: 19, // Авторитетные команды и снимок состояния настолки
 } as const
 
 export type PacketTypeValue = (typeof PacketType)[keyof typeof PacketType] | number

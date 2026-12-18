@@ -21,7 +21,10 @@ const myHand = computed(() => {
   const session = TtApp.state.session
   if (!session)
     return []
-  return session.hands[TtApp.state.localPeerId] ?? []
+  const slotId = TtApp.getLocalSlotId()
+  return slotId
+    ? (session.hands[slotId] ?? [])
+    : []
 })
 
 const isCarrying = computed(() => TtApp.state.ghostMove.active)

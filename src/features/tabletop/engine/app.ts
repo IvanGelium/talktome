@@ -3,8 +3,9 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopTeam } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import { reactive } from 'vue'
+import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
 import { executeDiceRoll } from '@/features/tabletop/engine/diceRoller'
@@ -13,6 +14,7 @@ import { TabletopInputController } from '@/features/tabletop/engine/inputControl
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
+import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 import {
   canGroupSelectedIntoStack,
   canMergeSelectedIntoStack,
@@ -20,7 +22,6 @@ import {
   canTakeAnySelectedToHand,
 } from '@/features/tabletop/model/selectors'
 import {
-  createDrawnChips,
   planDrawFromStack,
   planFlipStack,
   planGroupSelectedIntoStack,
@@ -41,6 +42,7 @@ class TabletopApplication {
     isHoveringHandZone: false,
     editingChipId: null,
     localPeerId: 'local-host',
+    localNickname: '',
     activeTool: 'hand',
     selectedIds: [],
     contextMenu: {
@@ -118,25 +120,116 @@ class TabletopApplication {
     this.actionHandlers[actionId]?.()
   }
 
-  dispatch(cmd: TabletopCommand, options?: { fromNetwork?: boolean, skipUndo?: boolean }) {
+  getLocalSlotId(): string | null {
     const session = this.state.session
     if (!session)
-      return
+      return null
+    return getPlayerSlot(session, this.state.localPeerId)?.slotId ?? null
+  }
 
-    if (!options?.fromNetwork && !options?.skipUndo) {
-      const inverse = buildInverseCommand(session, cmd)
-      if (inverse) {
+  async dispatch(
+    cmd: TabletopCommand,
+    options?: { fromNetwork?: boolean, skipUndo?: boolean },
+  ): Promise<boolean> {
+    const session = this.state.session
+    if (!session)
+      return false
+
+    if (options?.fromNetwork) {
+      applyCommandToSession(session, cmd)
+      return true
+    }
+
+    const inverse = options?.skipUndo
+      ? null
+      : buildInverseCommand(session, cmd)
+
+    if (this.network && !this.network.isHost) {
+      const accepted = await this.network.submitIntent(cmd)
+      if (accepted && inverse) {
         this.undoStack.push({ forward: cmd, inverse })
         if (this.undoStack.length > 30)
           this.undoStack.shift()
       }
+      return accepted
+    }
+
+    const validationError = validateTabletopCommand(session, this.state.localPeerId, cmd)
+    if (validationError) {
+      console.warn(`[Tabletop] Команда отклонена: ${validationError}`)
+      return false
     }
 
     applyCommandToSession(session, cmd)
+    session.revision += 1
 
-    if (!options?.fromNetwork && this.network) {
-      this.network.sendCommand(cmd)
+    if (inverse) {
+      this.undoStack.push({ forward: cmd, inverse })
+      if (this.undoStack.length > 30)
+        this.undoStack.shift()
     }
+
+    if (this.network?.isHost)
+      this.network.broadcastCommit(cmd, this.state.localPeerId)
+
+    return true
+  }
+
+  async applyHostIntent(actorPeerId: string, requestId: string, cmd: TabletopCommand): Promise<void> {
+    const session = this.state.session
+    if (!session)
+      return
+    const validationError = validateTabletopCommand(session, actorPeerId, cmd)
+    if (validationError) {
+      this.network?.rejectIntent?.(requestId, validationError)
+      return
+    }
+
+    applyCommandToSession(session, cmd)
+    session.revision += 1
+    this.network?.broadcastCommit(cmd, actorPeerId, requestId)
+  }
+
+  applyAuthoritativeCommit(revision: number, hostEpoch: number, cmd: TabletopCommand): boolean {
+    const session = this.state.session
+    if (!session || session.hostEpoch !== hostEpoch)
+      return false
+    applyCommandToSession(session, cmd, {
+      omitOtherHands: true,
+      localSlotId: getPlayerSlot(session, this.state.localPeerId)?.slotId ?? null,
+    })
+    session.revision = revision
+    return true
+  }
+
+  applyAuthoritativeSnapshot(snapshot: TabletopSession): void {
+    this.undoStack = []
+    this.state.selectedIds = []
+    this.state.contextMenu.visible = false
+    this.state.stackPopup.visible = false
+    this.state.ghostMove.active = false
+    this.state.session = snapshot
+    this.camera.x = this.camera.targetX = snapshot.worldSize.x * 0.5
+    this.camera.y = this.camera.targetY = snapshot.worldSize.y * 0.5
+    if (this.canvas) {
+      const rect = this.canvas.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        const fitZoom = Math.min(
+          rect.width / Math.max(snapshot.worldSize.x, 1),
+          rect.height / Math.max(snapshot.worldSize.y, 1),
+        )
+        this.camera.zoom = this.camera.targetZoom = fitZoom * 0.8
+      }
+    }
+  }
+
+  clearSession(): void {
+    this.undoStack = []
+    this.state.selectedIds = []
+    this.state.contextMenu.visible = false
+    this.state.stackPopup.visible = false
+    this.state.ghostMove.active = false
+    this.state.session = null
   }
 
   undo = () => {
@@ -167,6 +260,9 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
+    const slotId = this.getLocalSlotId()
+    if (!slotId)
+      return
 
     const validChipIds = getCarriedChipIds(session, this.state.selectedIds)
 
@@ -176,18 +272,21 @@ class TabletopApplication {
     if (validChipIds.length === 0)
       return
 
-    this.dispatch({
+    void this.dispatch({
       type: 'take_to_hand',
-      peerId: this.state.localPeerId,
+      slotId,
       chipIds: validChipIds,
     })
   }
 
-  playHandItemToGhost = (handIndex: number, faceDown = false, clientX?: number, clientY?: number) => {
+  playHandItemToGhost = async (handIndex: number, faceDown = false, clientX?: number, clientY?: number) => {
     const session = this.state.session
     if (!session || !this.canvas)
       return
-    const item = getHandItem(session, this.state.localPeerId, handIndex)
+    const slotId = this.getLocalSlotId()
+    if (!slotId)
+      return
+    const item = getHandItem(session, slotId, handIndex)
     if (!item)
       return
 
@@ -202,12 +301,14 @@ class TabletopApplication {
     const spawnedChip = createPlacedChipFromHand(session, item, spawnWorld, faceDown)
 
     this.state.isHoveringHandZone = false
-    this.dispatch({
+    const accepted = await this.dispatch({
       type: 'play_from_hand',
-      peerId: this.state.localPeerId,
+      slotId,
       itemIndex: handIndex,
       chip: spawnedChip,
     })
+    if (!accepted)
+      return
 
     this.state.selectedIds = [spawnedChip.instanceId]
     this.startGhostMove(screenX, screenY)
@@ -219,7 +320,7 @@ class TabletopApplication {
 
     const record = executeDiceRoll(groups, modifier, {
       peerId: this.state.localPeerId,
-      peerName: this.state.localPeerId, // при интеграции со звонилкой подставишь ник участника
+      peerName: this.state.localNickname || this.state.localPeerId,
       presetName,
     })
 
@@ -232,17 +333,26 @@ class TabletopApplication {
   addDicePreset = (name: string, groups: DiceGroup[], modifier = 0) => {
     if (!this.state.session)
       return
-    this.state.session.dicePresets.push(createDicePreset(name, groups, modifier))
+    void this.dispatch({
+      type: 'set_dice_presets',
+      presets: [
+        ...this.state.session.dicePresets,
+        createDicePreset(name, groups, modifier),
+      ],
+    })
   }
 
   removeDicePreset = (presetId: string) => {
     if (!this.state.session)
       return
-    this.state.session.dicePresets = withoutDicePreset(this.state.session.dicePresets, presetId)
+    void this.dispatch({
+      type: 'set_dice_presets',
+      presets: withoutDicePreset(this.state.session.dicePresets, presetId),
+    })
   }
 
-  initNewSession(hostPeerId: string) {
-    const session = createDefaultSession(hostPeerId)
+  initNewSession(hostPeerId: string, hostNickname = 'Мастер', sessionId?: string) {
+    const session = createDefaultSession(hostPeerId, hostNickname, sessionId)
     this.state.session = session
     this.camera.x = this.camera.targetX = session.worldSize.x * 0.5
     this.camera.y = this.camera.targetY = session.worldSize.y * 0.5
@@ -356,7 +466,7 @@ class TabletopApplication {
     this.state.contextMenu.visible = false
   }
 
-  drawFromStackToGhost = (stackId: string, count: number, from: 'top' | 'bottom' | 'random', screenX?: number, screenY?: number) => {
+  drawFromStackToGhost = async (stackId: string, count: number, from: 'top' | 'bottom' | 'random', screenX?: number, screenY?: number) => {
     const session = this.state.session
     if (!session)
       return
@@ -364,15 +474,12 @@ class TabletopApplication {
     if (!plan)
       return
 
-    this.dispatch(plan.command)
-
-    // Спавним вытянутые карты с небольшим веерным сдвигом и сразу запускаем ghostMove
-    const maxZ = session.chips.reduce((max, c) => Math.max(max, c.zIndex), -1)
-    const spawnedChips = createDrawnChips(plan.stack, plan.drawnItems, maxZ)
-    session.chips.push(...spawnedChips)
+    const accepted = await this.dispatch(plan.command)
+    if (!accepted)
+      return
 
     this.state.stackPopup.visible = false
-    this.state.selectedIds = spawnedChips.map(chip => chip.instanceId)
+    this.state.selectedIds = plan.spawnedChips.map(chip => chip.instanceId)
     this.startGhostMove(screenX, screenY)
   }
 
@@ -397,7 +504,7 @@ class TabletopApplication {
     this.state.stackPopup.visible = false
   }
 
-  splitStackInHalf = (stackId: string) => {
+  splitStackInHalf = async (stackId: string) => {
     const session = this.state.session
     if (!session)
       return
@@ -405,8 +512,8 @@ class TabletopApplication {
     if (!plan)
       return
 
-    this.dispatch(plan.command)
-    session.stacks.push(plan.newStack)
+    if (!await this.dispatch(plan.command))
+      return
     this.state.contextMenu.visible = false
   }
 
@@ -434,12 +541,7 @@ class TabletopApplication {
     if (!plan)
       return
 
-    // Если среди несомых были стопки, удаляем их; для одиночных фишек сработает undo
-    if (plan.removedStackIds.length > 0) {
-      session.stacks = session.stacks.filter(s => !plan.removedStackIds.includes(s.instanceId))
-    }
-
-    this.dispatch(plan.command)
+    void this.dispatch(plan.command)
 
     this.cancelGhostMove()
     this.state.selectedIds = []
@@ -462,28 +564,37 @@ class TabletopApplication {
   }
 
   addFieldToTable(assetKey: string, name: string) {
-    if (!this.state.session)
+    const session = this.state.session
+    if (!session)
       return
-    const { worldSize } = this.state.session
-    this.state.session.fields.push({
-      instanceId: crypto.randomUUID(),
-      packInstanceId: '',
-      name,
-      fieldAssetKey: assetKey,
-      patternType: 'stretch',
-      worldPos: { x: 0, y: 0 },
-      size: { x: worldSize.x, y: worldSize.y },
-      tileScale: { x: 4, y: 4 },
-      rotation: 0,
-      zIndex: this.state.session.fields.length,
-      locked: false,
+    const { worldSize } = session
+    void this.dispatch({
+      type: 'spawn_pack_entities',
+      teams: [],
+      fields: [
+        {
+          instanceId: crypto.randomUUID(),
+          packInstanceId: '',
+          name,
+          fieldAssetKey: assetKey,
+          patternType: 'stretch',
+          worldPos: { x: 0, y: 0 },
+          size: { x: worldSize.x, y: worldSize.y },
+          tileScale: { x: 4, y: 4 },
+          rotation: 0,
+          zIndex: session.fields.length,
+          locked: false,
+        },
+      ],
+      chips: [],
+      stacks: [],
     })
   }
 
   spawnPack(pack: TabletopGamepack) {
-    if (!this.state.session)
-      return
     const session = this.state.session
+    if (!session)
+      return
 
     // 1. Вычисляем общий размер (Bounding Box) сцены пака
     let minX = Infinity
@@ -512,7 +623,6 @@ class TabletopApplication {
       maxY = Math.max(maxY, pc.worldPos.y + hh)
     }
 
-    // Если пак не пустой — нормализуем смещение и проверяем границы стола
     const hasBounds = Number.isFinite(minX) && Number.isFinite(minY)
     const offsetX = hasBounds
       ? -minX
@@ -526,62 +636,49 @@ class TabletopApplication {
     const packH = hasBounds
       ? Math.max(1, maxY - minY)
       : 0
+    const worldSize = {
+      x: Math.max(session.worldSize.x, Math.ceil(packW)),
+      y: Math.max(session.worldSize.y, Math.ceil(packH)),
+    }
 
-    // Если стол меньше пака — растягиваем стол под размер пака
-    if (packW > session.worldSize.x)
-      session.worldSize.x = Math.ceil(packW)
-    if (packH > session.worldSize.y)
-      session.worldSize.y = Math.ceil(packH)
-
-    // Ставим центр пака в центр камеры, но зажимаем внутри [0 .. worldSize - packSize]
     const rawAnchorX = Math.round(this.camera.x - packW * 0.5)
     const rawAnchorY = Math.round(this.camera.y - packH * 0.5)
-    const anchorX = Math.max(0, Math.min(session.worldSize.x - packW, rawAnchorX)) + offsetX
-    const anchorY = Math.max(0, Math.min(session.worldSize.y - packH, rawAnchorY)) + offsetY
-
+    const anchorX = Math.max(0, Math.min(worldSize.x - packW, rawAnchorX)) + offsetX
+    const anchorY = Math.max(0, Math.min(worldSize.y - packH, rawAnchorY)) + offsetY
     const packInstanceId = crypto.randomUUID()
 
-    // 2. Создаем команды пака
+    // 2. Команды пака
+    const createdTeams: TabletopTeam[] = []
     const teamIdMap = new Map<string, string>()
     for (const pTeam of pack.teams ?? []) {
-      let existing = session.teams.find(
-        t => t.name.toLowerCase() === pTeam.name.toLowerCase(),
-      )
+      let existing = session.teams.find(t => t.name.toLowerCase() === pTeam.name.toLowerCase())
       if (!existing) {
         existing = {
           id: crypto.randomUUID(),
           name: pTeam.name,
           color: pTeam.color,
-          participants: [],
           canDraw: pTeam.canDraw,
         }
-        session.teams.push(existing)
+        createdTeams.push(existing)
       }
       teamIdMap.set(pTeam.id, existing.id)
     }
 
-    for (const pDice of pack.dicePresets ?? []) {
-      session.dicePresets.push(pDice)
-    }
-
-    // 3. Выкладываем игровые поля с привязкой к packInstanceId
+    // 3. Игровые поля
+    const spawnedFields: PlacedField[] = []
     let maxFieldZ = session.fields.reduce((max, f) => Math.max(max, f.zIndex), -1)
     for (const pf of pack.sceneFields ?? []) {
       const tpl = pack.fieldTemplates.find(f => f.id === pf.templateId)
       if (!tpl)
         continue
       maxFieldZ += 1
-
-      session.fields.push({
+      spawnedFields.push({
         instanceId: crypto.randomUUID(),
         packInstanceId,
         name: tpl.name,
         fieldAssetKey: tpl.fieldAssetKey,
         patternType: tpl.patternType,
-        worldPos: {
-          x: anchorX + pf.worldPos.x,
-          y: anchorY + pf.worldPos.y,
-        },
+        worldPos: { x: anchorX + pf.worldPos.x, y: anchorY + pf.worldPos.y },
         size: { ...pf.size },
         tileScale: tpl.tileScale
           ? { ...tpl.tileScale }
@@ -592,13 +689,10 @@ class TabletopApplication {
       })
     }
 
-    // 4. Группируем одинаковые kind в одной точке в стопки, одиночные кладем как PlacedChip
+    // 4. Группируем одинаковые kind в стопки, одиночные кладём как PlacedChip
     const spawnedChips: PlacedChip[] = []
     const spawnedStacks: PlacedStack[] = []
-    const spawnedFields: PlacedField[] = []
-    const createdTeams: TabletopTeam[] = []
     const buckets = new Map<string, PlacedChip[]>()
-
     let maxChipZ = session.chips.reduce((max, c) => Math.max(max, c.zIndex), -1)
     let maxStackZ = session.stacks.reduce((max, s) => Math.max(max, s.zIndex), -1)
 
@@ -607,14 +701,9 @@ class TabletopApplication {
       if (!tpl)
         continue
       maxChipZ += 1
-
       const backTpl = tpl.flippable && tpl.backId
         ? pack.chipBacks.find(b => b.id === tpl.backId)
         : undefined
-      const mappedTeamId = pc.teamId
-        ? (teamIdMap.get(pc.teamId) ?? null)
-        : null
-
       const chipObj: PlacedChip = {
         instanceId: crypto.randomUUID(),
         packInstanceId,
@@ -629,13 +718,12 @@ class TabletopApplication {
         canTakeToHand: tpl.canTakeToHand,
         isFlipped: pc.isFlipped ?? false,
         gmOnly: pc.gmOnly ?? false,
-        worldPos: {
-          x: anchorX + pc.worldPos.x,
-          y: anchorY + pc.worldPos.y,
-        },
+        worldPos: { x: anchorX + pc.worldPos.x, y: anchorY + pc.worldPos.y },
         rotation: pc.rotation,
         zIndex: maxChipZ,
-        teamId: mappedTeamId,
+        teamId: pc.teamId
+          ? (teamIdMap.get(pc.teamId) ?? null)
+          : null,
         label: pc.label,
       }
 
@@ -688,13 +776,25 @@ class TabletopApplication {
       }
     }
 
-    this.dispatch({
+    void this.dispatch({
       type: 'spawn_pack_entities',
       teams: createdTeams,
       fields: spawnedFields,
       chips: spawnedChips,
       stacks: spawnedStacks,
-      worldSize: { x: session.worldSize.x, y: session.worldSize.y },
+      worldSize,
+      spawnedPack: {
+        instanceId: packInstanceId,
+        packId: pack.id,
+        name: pack.name,
+        restrictToTeams: Boolean(pack.restrictToTeams),
+        teamIds: [
+          ...new Set(teamIdMap.values()),
+        ],
+      },
+      dicePresets: pack.dicePresets
+        ? JSON.parse(JSON.stringify(pack.dicePresets))
+        : undefined,
     })
   }
 
@@ -706,19 +806,15 @@ class TabletopApplication {
       return
 
     if (target.packInstanceId) {
-      this.removePackInstance(target.packInstanceId)
+      void this.removePackInstance(target.packInstanceId)
     }
     else {
-      this.state.session.fields = this.state.session.fields.filter(f => f.instanceId !== instanceId)
+      void this.dispatch({ type: 'remove_field', instanceId })
     }
   }
 
-  removePackInstance(packInstanceId: string) {
-    if (!this.state.session)
-      return
-    this.state.session.fields = this.state.session.fields.filter(f => f.packInstanceId !== packInstanceId)
-    this.state.session.chips = this.state.session.chips.filter(c => c.packInstanceId !== packInstanceId)
-    this.state.session.stacks = this.state.session.stacks.filter(s => s.packInstanceId !== packInstanceId)
+  async removePackInstance(packInstanceId: string): Promise<void> {
+    await this.dispatch({ type: 'remove_pack_instance', packInstanceId })
   }
 
   startGhostMove = (screenX?: number, screenY?: number) => {

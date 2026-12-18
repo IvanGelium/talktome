@@ -204,6 +204,11 @@ function handleRemoveBackTpl(id: string) {
   if (selectedBackTplId.value === id)
     selectedBackTplId.value = null
 }
+
+function setRestrictToTeams(value: boolean) {
+  if (PackEditorApp.state.pack)
+    PackEditorApp.state.pack.restrictToTeams = value
+}
 </script>
 
 <template>
@@ -229,6 +234,13 @@ function handleRemoveBackTpl(id: string) {
           class="text-input"
           placeholder="Краткое описание"
         >
+        <UiToggle
+          theme="tabletop"
+          label="Только для команд пака"
+          description="Игроки вне команд не смогут взаимодействовать с сущностями этого пака"
+          :model-value="Boolean(PackEditorApp.state.pack.restrictToTeams)"
+          @update:model-value="setRestrictToTeams"
+        />
       </div>
 
       <!-- Вкладки редактора -->

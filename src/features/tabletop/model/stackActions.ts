@@ -6,6 +6,7 @@ export interface DrawStackPlan {
   command: TabletopCommand
   stack: PlacedStack
   drawnItems: ChipStackItem[]
+  spawnedChips: PlacedChip[]
 }
 
 export interface SplitStackPlan {
@@ -129,6 +130,11 @@ export function planDrawFromStack(
       drawnItems.push(itemsCopy.splice(idx, 1)[0]!)
     }
   }
+  const spawnedChips = createDrawnChips(
+    stack,
+    drawnItems,
+    session.chips.reduce((maxZ, chip) => Math.max(maxZ, chip.zIndex), -1),
+  )
 
   // Если в колоде осталась 1 карта — превращаем её обратно в одиночный PlacedChip
   if (itemsCopy.length <= 1) {
@@ -156,16 +162,28 @@ export function planDrawFromStack(
         ]
       : []
     return {
-      command: { type: 'ungroup_stack', stackId: stack.instanceId, chips: restoredChips },
+      command: {
+        type: 'ungroup_stack',
+        stackId: stack.instanceId,
+        chips: restoredChips,
+        spawnedChips,
+      },
       stack,
       drawnItems,
+      spawnedChips,
     }
   }
 
   return {
-    command: { type: 'update_stack_items', stackId: stack.instanceId, items: itemsCopy },
+    command: {
+      type: 'update_stack_items',
+      stackId: stack.instanceId,
+      items: itemsCopy,
+      spawnedChips,
+    },
     stack,
     drawnItems,
+    spawnedChips,
   }
 }
 
@@ -294,7 +312,12 @@ export function planSplitStack(
   }
 
   return {
-    command: { type: 'update_stack_items', stackId, items: bottomHalf },
+    command: {
+      type: 'update_stack_items',
+      stackId,
+      items: bottomHalf,
+      spawnedStacks: [newStack],
+    },
     newStack,
   }
 }
@@ -418,6 +441,7 @@ export function planMergeSelectedWithChip(
     command: {
       type: 'group_into_stack',
       removedChipIds,
+      removedStackIds,
       stack: newStack,
     },
     removedStackIds,

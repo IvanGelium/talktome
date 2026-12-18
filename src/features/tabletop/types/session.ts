@@ -35,19 +35,26 @@ export interface TabletopPaintConfig {
 }
 
 export interface SessionRules {
-  restrictChipsToTeam: boolean // true: двигать фишку могут только участники её команды и GM
   allowAllToDraw: boolean // если false — рисуют только GM и команды с флагом canDraw
   snapChipsToGrid: boolean
 }
 
-export const SPECTATORS_TEAM_ID = 'spectators'
+export const TABLETOP_MAX_PLAYERS = 10
 
 export interface TabletopTeam {
   id: string
   name: string
   color: string
-  participants: string[]
   canDraw: boolean
+}
+
+export interface PlayerSlot {
+  slotId: string
+  seatIndex: number
+  peerId: string | null
+  nickname: string
+  teamId: string | null
+  color: string
 }
 
 export interface PlacedField {
@@ -132,6 +139,9 @@ export interface TabletopSession {
   id: string
   name: string
   updatedAt: number
+  hostPeerId: string
+  hostEpoch: number
+  revision: number
   dicePresets: DiceRollPreset[]
   diceHistory: DiceRollRecord []
 
@@ -144,7 +154,7 @@ export interface TabletopSession {
   rules: SessionRules
 
   // Участники и права
-  gmPeerIds: string[] // список ID мастеров (GM)
+  playerSlots: PlayerSlot[]
   teams: TabletopTeam[]
 
   // Содержимое стола
@@ -160,6 +170,8 @@ export interface SpawnedPack {
   instanceId: string
   packId: string
   name: string
+  restrictToTeams: boolean
+  teamIds: string[]
 }
 
 export interface ChipStackItem {

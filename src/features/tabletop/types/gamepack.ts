@@ -81,6 +81,7 @@ export interface TabletopGamepack {
   version: string
   updatedAt: number
   maxActivePlayers: number
+  restrictToTeams?: boolean
   dicePresets?: DiceRollPreset[]
 
   // Библиотека шаблонов пака

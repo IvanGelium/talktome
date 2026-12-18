@@ -14,6 +14,7 @@ import { microphoneOptionsFromProfile } from '@/features/call/microphoneOptions'
 import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
 import { callUnreadKey, clearChatUnread } from '@/features/chat/unread'
 import { useGroupSession } from '@/features/groups/session'
+import { startHostingTabletop, stopTabletopNetworking } from '@/features/tabletop/net/session'
 import {
   acquireMicrophone,
   getProcessedStream,
@@ -319,11 +320,17 @@ export function useCallStore() {
     }
     const ttState: TabletopSyncState = {
       isActive: true,
-      hostPeerId: state.myPeerId || 'local',
+      hostPeerId: profile.value?.id ?? state.myPeerId ?? 'local',
+      sessionId: crypto.randomUUID(),
       title,
     }
     state.tabletop = ttState
     state.isTabletopMinimized = false
+    startHostingTabletop({
+      sessionId: ttState.sessionId,
+      hostPeerId: ttState.hostPeerId,
+      hostNickname: profile.value?.nickname ?? 'Мастер',
+    })
     sendTabletopState(ttState)
   }
 
@@ -340,6 +347,7 @@ export function useCallStore() {
     state.tabletop = null
     state.isTabletopMinimized = false
     sendTabletopState(null)
+    stopTabletopNetworking()
   }
   function toggleMute() {
     state.isMuted = !state.isMuted
@@ -492,6 +500,7 @@ export function useCallStore() {
     state.isWatchPartyMinimized = false
     state.tabletop = null
     state.isTabletopMinimized = false
+    stopTabletopNetworking()
     activeCallRoomKey = null
   }
   async function postChatMessage(params: {

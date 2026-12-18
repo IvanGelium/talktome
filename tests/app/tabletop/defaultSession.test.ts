@@ -2,10 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 
 describe('createDefaultSession', () => {
-  it('creates an empty table with the host as game master', () => {
+  it('creates an empty table with ten slots and the host in the first seat', () => {
     const session = createDefaultSession('host-peer')
 
-    expect(session.gmPeerIds).toEqual(['host-peer'])
+    expect(session.hostPeerId).toBe('host-peer')
+    expect(session.playerSlots).toHaveLength(10)
+    expect(session.playerSlots[0]).toMatchObject({
+      slotId: 'slot-0',
+      seatIndex: 0,
+      peerId: 'host-peer',
+    })
+    expect(session.playerSlots.filter(slot => slot.peerId !== null)).toHaveLength(1)
     expect(session.worldSize).toEqual({ x: 40, y: 30 })
     expect(session.chips).toEqual([])
     expect(session.stacks).toEqual([])

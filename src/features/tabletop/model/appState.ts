@@ -35,6 +35,7 @@ export interface StackPopupState {
 export interface TabletopAppState {
   session: TabletopSession | null
   localPeerId: string
+  localNickname?: string
   activeTool: 'hand' | 'paint' | 'ruler'
   selectedIds: string[]
   contextMenu: ContextMenuState

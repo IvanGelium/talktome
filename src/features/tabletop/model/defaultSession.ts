@@ -1,10 +1,18 @@
 import type { TabletopSession } from '@/features/tabletop/types/session'
+import { createPlayerSlots } from '@/features/tabletop/model/playerSlots'
 
-export function createDefaultSession(hostPeerId: string): TabletopSession {
+export function createDefaultSession(
+  hostPeerId: string,
+  hostNickname = 'Мастер',
+  sessionId: string = crypto.randomUUID(),
+): TabletopSession {
   return {
-    id: crypto.randomUUID(),
+    id: sessionId,
     name: 'Новый стол',
     updatedAt: Date.now(),
+    hostPeerId,
+    hostEpoch: 1,
+    revision: 0,
     worldSize: { x: 40, y: 30 },
     baseColor: '#ffffff',
     outColor: '#e8dfd1', // теплый бежевый фон
@@ -32,11 +40,10 @@ export function createDefaultSession(hostPeerId: string): TabletopSession {
       allowCustomColor: true,
     },
     rules: {
-      restrictChipsToTeam: false,
       allowAllToDraw: true,
       snapChipsToGrid: false,
     },
-    gmPeerIds: [hostPeerId],
+    playerSlots: createPlayerSlots(hostPeerId, hostNickname),
     teams: [],
     fields: [],
     chips: [],

@@ -63,4 +63,38 @@ describe('tabletop commands', () => {
 
     expect(buildInverseCommand(session, command)).toBeNull()
   })
+
+  it('removes chips taken by another player without exposing their hand to the client', () => {
+    const session = makeSession()
+    session.chips.push(makeChip('chip-1'), makeChip('chip-2'))
+
+    applyCommandToSession(session, {
+      type: 'take_to_hand',
+      slotId: 'slot-1',
+      chipIds: ['chip-1'],
+    }, {
+      omitOtherHands: true,
+      localSlotId: 'slot-0',
+    })
+
+    expect(session.chips.map(chip => chip.instanceId)).toEqual(['chip-2'])
+    expect(session.hands['slot-1']).toBeUndefined()
+  })
+
+  it('restores a played chip for another player without needing their hand locally', () => {
+    const session = makeSession()
+    const chip = makeChip('played-chip')
+
+    applyCommandToSession(session, {
+      type: 'play_from_hand',
+      slotId: 'slot-1',
+      itemIndex: 0,
+      chip,
+    }, {
+      omitOtherHands: true,
+      localSlotId: 'slot-0',
+    })
+
+    expect(session.chips).toEqual([chip])
+  })
 })

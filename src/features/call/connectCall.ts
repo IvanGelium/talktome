@@ -5,8 +5,15 @@ import type { PeerStatePayload } from '@/services/rtc'
 import type { CallState } from '@/types/call'
 import type { ChatMessage } from '@/types/chat'
 import type { GroupRecord, PeerRecord, UserProfile } from '@/types/user'
+import { useToast } from '@/composables/useToast'
 import { CryptoEngine } from '@/core/crypto'
 import { callUnreadKey, markChatUnread } from '@/features/chat/unread'
+import {
+  handleTabletopNetMessage,
+  handleTabletopPeerLeave,
+  joinTabletopSession,
+  stopTabletopNetworking,
+} from '@/features/tabletop/net/session'
 import {
   applySpeakerToElement,
   getProcessedStream,
@@ -44,6 +51,7 @@ export async function connectCallRoom(
 ): Promise<void> {
   const { state, profile, savedPeers, groupSession, peerStopWatchers } = deps
   const navigation = useNavigationStore()
+  const toast = useToast()
 
   deps.leaveCall()
   state.isChatCollapsed = await deps.loadCallChatCollapsed(params.roomId)
@@ -113,6 +121,11 @@ export async function connectCallRoom(
           state.activeScreenStream = null
         }
         delete state.peers[peerId]
+        if (handleTabletopPeerLeave(peerId)) {
+          state.tabletop = null
+          state.isTabletopMinimized = false
+          toast.show('Мастер покинул стол. Игровая сессия завершена', 'error')
+        }
       },
       onPeerStateUpdate: (peerId, data) => {
         const knownFriend = savedPeers.value.find(peer => peer.id === data.userId)
@@ -195,7 +208,19 @@ export async function connectCallRoom(
           if (state.watchParty) {
             state.isWatchPartyMinimized = true
           }
+          joinTabletopSession({
+            sessionId: tabletop.sessionId,
+            hostPeerId: tabletop.hostPeerId,
+            localPeerId: profile.value?.id ?? state.myPeerId ?? 'local',
+            localNickname: profile.value?.nickname ?? 'Игрок',
+          })
         }
+        else {
+          stopTabletopNetworking()
+        }
+      },
+      onTabletopPacket: (peerId, message) => {
+        handleTabletopNetMessage(peerId, message)
       },
     },
   })

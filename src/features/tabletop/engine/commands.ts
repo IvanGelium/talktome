@@ -1,9 +1,10 @@
-import type { DiceRollRecord } from '@/features/tabletop/types/dice'
+import type { DiceRollPreset, DiceRollRecord } from '@/features/tabletop/types/dice'
 import type {
   ChipStackItem,
   PlacedChip,
   PlacedField,
   PlacedStack,
+  SpawnedPack,
   TabletopGrid,
   TabletopSession,
   TabletopTeam,
@@ -41,37 +42,62 @@ export type TabletopCommand
     chips: PlacedChip[]
     stacks: PlacedStack[]
     worldSize?: Vec2
+    spawnedPack?: SpawnedPack
+    dicePresets?: DiceRollPreset[]
   }
   | {
     type: 'remove_pack_instance'
     packInstanceId: string
   }
   | {
+    type: 'remove_field'
+    instanceId: string
+  }
+  | {
     type: 'take_to_hand'
-    peerId: string
+    slotId: string
     chipIds: string[]
   }
   | {
     type: 'play_from_hand'
-    peerId: string
+    slotId: string
     itemIndex: number
     chip: PlacedChip
   }
   | {
     type: 'group_into_stack'
     removedChipIds: string[]
+    removedStackIds?: string[]
     stack: PlacedStack
   }
   | {
     type: 'ungroup_stack'
     stackId: string
     chips: PlacedChip[]
+    spawnedChips?: PlacedChip[]
   }
   | {
     type: 'update_stack_items'
     stackId: string
     items: ChipStackItem[]
     isFlipped?: boolean
+    spawnedChips?: PlacedChip[]
+    spawnedStacks?: PlacedStack[]
+  }
+  | {
+    type: 'assign_slot'
+    slotId: string
+    peerId: string | null
+    nickname: string
+  }
+  | {
+    type: 'set_slot_team'
+    slotId: string
+    teamId: string | null
+  }
+  | {
+    type: 'set_dice_presets'
+    presets: DiceRollPreset[]
   }
   | {
     type: 'dice_roll'
@@ -104,10 +130,21 @@ export interface UndoEntry {
 }
 
 export interface TabletopNetworkAdapter {
-  // Отправка команды в PacketType.TABLETOP
-  sendCommand: (cmd: TabletopCommand) => void
+  /** true — этот клиент является авторитетным хостом стола. */
+  isHost: boolean
+  /** Клиент отправляет намерение хосту; Promise сообщает, принял ли хост команду. */
+  submitIntent: (cmd: TabletopCommand) => Promise<boolean>
+  /** Хост рассылает подтверждённую команду. */
+  broadcastCommit: (cmd: TabletopCommand, actorPeerId: string, requestId?: string) => void
+  rejectIntent?: (requestId: string, reason: string) => void
   // Запрос недостающей картинки поля через PacketType.ASSET_REQ
   requestAsset?: (assetKey: string) => void
+}
+
+export interface ApplyCommandOptions {
+  /** Клиент получает только свою руку и не должен материализовать чужие. */
+  omitOtherHands?: boolean
+  localSlotId?: string | null
 }
 
 /**
@@ -238,7 +275,11 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
 /**
  * Применяет команду к состоянию стола (используется и для локальных действий, и для входящих пакетов)
  */
-export function applyCommandToSession(session: TabletopSession, cmd: TabletopCommand): void {
+export function applyCommandToSession(
+  session: TabletopSession,
+  cmd: TabletopCommand,
+  options?: ApplyCommandOptions,
+): void {
   switch (cmd.type) {
     case 'move_entities': {
       for (const u of cmd.updates) {
@@ -332,6 +373,10 @@ export function applyCommandToSession(session: TabletopSession, cmd: TabletopCom
       session.chips.push(...cmd.chips)
       if (cmd.stacks)
         session.stacks.push(...cmd.stacks)
+      if (cmd.spawnedPack)
+        session.spawnedPacks.push(cmd.spawnedPack)
+      if (cmd.dicePresets)
+        session.dicePresets.push(...cmd.dicePresets)
       break
     }
 
@@ -339,32 +384,42 @@ export function applyCommandToSession(session: TabletopSession, cmd: TabletopCom
       session.fields = session.fields.filter(f => f.packInstanceId !== cmd.packInstanceId)
       session.chips = session.chips.filter(c => c.packInstanceId !== cmd.packInstanceId)
       session.stacks = session.stacks.filter(s => s.packInstanceId !== cmd.packInstanceId)
-      for (const peerId of Object.keys(session.hands)) {
-        session.hands[peerId] = (session.hands[peerId] ?? []).filter(
+      session.spawnedPacks = session.spawnedPacks.filter(pack => pack.instanceId !== cmd.packInstanceId)
+      for (const handId of Object.keys(session.hands)) {
+        session.hands[handId] = (session.hands[handId] ?? []).filter(
           h => h.packInstanceId !== cmd.packInstanceId,
         )
       }
       break
     }
+    case 'remove_field': {
+      session.fields = session.fields.filter(f => f.instanceId !== cmd.instanceId)
+      break
+    }
     case 'take_to_hand': {
-      const hand = session.hands[cmd.peerId] ?? (session.hands[cmd.peerId] = [])
+      const showHand = !options?.omitOtherHands || options.localSlotId === cmd.slotId
+      const hand = showHand
+        ? (session.hands[cmd.slotId] ?? (session.hands[cmd.slotId] = []))
+        : null
       const remaining: PlacedChip[] = []
       for (const c of session.chips) {
         if (cmd.chipIds.includes(c.instanceId) && c.canTakeToHand) {
-          hand.push({
-            id: crypto.randomUUID(),
-            packInstanceId: c.packInstanceId,
-            name: c.name,
-            entityType: c.entityType ?? 'chip',
-            kind: c.kind,
-            config: c.config,
-            backConfig: c.backConfig,
-            flippable: c.flippable,
-            canTakeToHand: c.canTakeToHand,
-            gmOnly: c.gmOnly,
-            teamId: c.teamId,
-            label: c.label,
-          })
+          if (hand) {
+            hand.push({
+              id: crypto.randomUUID(),
+              packInstanceId: c.packInstanceId,
+              name: c.name,
+              entityType: c.entityType ?? 'chip',
+              kind: c.kind,
+              config: c.config,
+              backConfig: c.backConfig,
+              flippable: c.flippable,
+              canTakeToHand: c.canTakeToHand,
+              gmOnly: c.gmOnly,
+              teamId: c.teamId,
+              label: c.label,
+            })
+          }
         }
         else {
           remaining.push(c)
@@ -375,7 +430,11 @@ export function applyCommandToSession(session: TabletopSession, cmd: TabletopCom
     }
 
     case 'play_from_hand': {
-      const hand = session.hands[cmd.peerId]
+      const hand = session.hands[cmd.slotId]
+      if (options?.omitOtherHands && options.localSlotId !== cmd.slotId) {
+        session.chips.push(cmd.chip)
+        break
+      }
       if (hand && cmd.itemIndex >= 0 && cmd.itemIndex < hand.length) {
         hand.splice(cmd.itemIndex, 1)
         session.chips.push(cmd.chip)
@@ -385,13 +444,16 @@ export function applyCommandToSession(session: TabletopSession, cmd: TabletopCom
 
     case 'group_into_stack': {
       session.chips = session.chips.filter(c => !cmd.removedChipIds.includes(c.instanceId))
+      if (cmd.removedStackIds?.length) {
+        session.stacks = session.stacks.filter(s => !cmd.removedStackIds!.includes(s.instanceId))
+      }
       session.stacks.push(cmd.stack)
       break
     }
 
     case 'ungroup_stack': {
       session.stacks = session.stacks.filter(s => s.instanceId !== cmd.stackId)
-      session.chips.push(...cmd.chips)
+      session.chips.push(...cmd.chips, ...(cmd.spawnedChips ?? []))
       break
     }
 
@@ -405,6 +467,42 @@ export function applyCommandToSession(session: TabletopSession, cmd: TabletopCom
           session.stacks = session.stacks.filter(item => item.instanceId !== cmd.stackId)
         }
       }
+      if (cmd.spawnedChips?.length)
+        session.chips.push(...cmd.spawnedChips)
+      if (cmd.spawnedStacks?.length)
+        session.stacks.push(...cmd.spawnedStacks)
+      break
+    }
+
+    case 'assign_slot': {
+      const slot = session.playerSlots.find(item => item.slotId === cmd.slotId)
+      if (!slot)
+        break
+      if (cmd.peerId) {
+        for (const other of session.playerSlots) {
+          if (other.slotId !== slot.slotId && other.peerId === cmd.peerId) {
+            other.peerId = null
+            other.nickname = ''
+          }
+        }
+      }
+      slot.peerId = cmd.peerId
+      slot.nickname = cmd.peerId ? cmd.nickname : ''
+      break
+    }
+
+    case 'set_slot_team': {
+      const slot = session.playerSlots.find(item => item.slotId === cmd.slotId)
+      if (!slot)
+        break
+      slot.teamId = cmd.teamId && session.teams.some(team => team.id === cmd.teamId)
+        ? cmd.teamId
+        : null
+      break
+    }
+
+    case 'set_dice_presets': {
+      session.dicePresets = cmd.presets
       break
     }
 
