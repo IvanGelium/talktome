@@ -1,4 +1,3 @@
-// services/apps/tabletop/shapesRegistry.ts
 
 export interface BaseShapeDef {
   id: string

@@ -1,4 +1,3 @@
-// services/apps/tabletop/commands.ts
 import type { DiceRollRecord } from '@/features/tabletop/types/dice'
 import type {
   ChipStackItem,

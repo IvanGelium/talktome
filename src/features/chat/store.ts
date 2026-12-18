@@ -1,5 +1,4 @@
 import type { ChatFileOffer, ChatMessage, ChatReplyRef } from '@/types/chat'
-// src/stores/useChatStore.ts
 import { computed, reactive, readonly } from 'vue'
 import { PacketCodec } from '@/core/codec'
 import { useDirectSession } from '@/features/direct/session'

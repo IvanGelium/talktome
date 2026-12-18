@@ -1,4 +1,3 @@
-// services/apps/tabletop/chipBaker.ts
 import type {
   AnchorBoxConfig,
   AnchorSlot,
