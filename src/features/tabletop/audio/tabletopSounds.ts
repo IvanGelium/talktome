@@ -208,6 +208,18 @@ function playEntityAction(
   playEntitySequence(ctx, type, direction, count)
 }
 
+function dominantEntityType(counts: Record<EntitySoundType, number>): EntitySoundType | null {
+  let result: EntitySoundType | null = null
+  let maxCount = 0
+  for (const type of ['field', 'card', 'chip'] as const) {
+    if (counts[type] > maxCount) {
+      result = type
+      maxCount = counts[type]
+    }
+  }
+  return result
+}
+
 function attentionSound(ctx: AudioContext) {
   const start = ctx.currentTime + 0.01
   scheduleTone(ctx, start, 1480, 0.1, 0.06, {
@@ -266,12 +278,9 @@ function playMoveEntitiesSound(
       : session.stacks.find(item => item.instanceId === update.id)
     counts[entitySoundType(entity?.entityType)] += 1
   }
-  for (const type of ['card', 'chip', 'field'] as const) {
-    const count = counts[type]
-    if (count <= 0)
-      continue
-    playEntityAction(ctx, type, count, 'neutral')
-  }
+  const type = dominantEntityType(counts)
+  if (type)
+    playEntitySingle(ctx, type)
 }
 
 export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: TabletopSession): void {
@@ -285,6 +294,19 @@ export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: Ta
       case 'play_from_hand':
         playEntitySingle(ctx, entitySoundType(cmd.chip.entityType))
         break
+
+      case 'flip_chips': {
+        const counts: Record<EntitySoundType, number> = { card: 0, chip: 0, field: 0 }
+        for (const update of cmd.updates) {
+          const chip = sessionBefore.chips.find(item => item.instanceId === update.id)
+          if (chip)
+            counts[entitySoundType(chip.entityType)] += 1
+        }
+        const type = dominantEntityType(counts)
+        if (type)
+          playEntitySingle(ctx, type)
+        break
+      }
 
       case 'group_into_stack':
         playEntityAction(
@@ -329,6 +351,9 @@ export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: Ta
         }
         else if (cmd.isFlipped === undefined && cmd.items.length > 1) {
           playEntityAction(ctx, type, cmd.items.length, 'neutral')
+        }
+        else if (cmd.isFlipped !== undefined) {
+          playEntitySingle(ctx, type)
         }
         break
       }

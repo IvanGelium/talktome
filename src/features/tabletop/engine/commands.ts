@@ -1,4 +1,4 @@
-import type { DiceRollPreset, DiceRollRecord } from '@/features/tabletop/types/dice'
+import type { DiceGroup, DiceRollPreset, DiceRollRecord } from '@/features/tabletop/types/dice'
 import type {
   ChipStackItem,
   PlacedChip,
@@ -101,6 +101,28 @@ export type TabletopCommand
     presets: DiceRollPreset[]
   }
   | {
+    type: 'request_dice_roll'
+    groups: DiceGroup[]
+    modifier: number
+    presetName?: string
+  }
+  | {
+    type: 'request_shuffle_stack'
+    stackId: string
+  }
+  | {
+    type: 'request_draw_from_stack'
+    stackId: string
+    count: number
+    from: 'top' | 'bottom' | 'random'
+  }
+  | {
+    type: 'request_merge_into_stack'
+    targetStackId: string
+    selectedIds: string[]
+    mode: 'top' | 'bottom' | 'random'
+  }
+  | {
     type: 'dice_roll'
     record: DiceRollRecord
   }
@@ -133,8 +155,8 @@ export interface UndoEntry {
 export interface TabletopNetworkAdapter {
   /** true — этот клиент является авторитетным хостом стола. */
   isHost: boolean
-  /** Клиент отправляет намерение хосту; Promise сообщает, принял ли хост команду. */
-  submitIntent: (cmd: TabletopCommand) => Promise<boolean>
+  /** Клиент отправляет намерение хосту; Promise возвращает применённую команду или null. */
+  submitIntent: (cmd: TabletopCommand) => Promise<TabletopCommand | null>
   /** Хост рассылает подтверждённую команду. */
   broadcastCommit: (cmd: TabletopCommand, actorPeerId: string, requestId?: string) => void
   rejectIntent?: (requestId: string, reason: string) => void

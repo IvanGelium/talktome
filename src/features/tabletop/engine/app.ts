@@ -9,7 +9,7 @@ import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSoun
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
-import { executeDiceRoll } from '@/features/tabletop/engine/diceRoller'
+import { isHostRandomRequest, resolveHostRandomRequest } from '@/features/tabletop/engine/hostIntents'
 import { DEFAULT_KEYBINDINGS } from '@/features/tabletop/engine/hotkeys'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
@@ -23,12 +23,9 @@ import {
   canTakeAnySelectedToHand,
 } from '@/features/tabletop/model/selectors'
 import {
-  planDrawFromStack,
   planFlipStack,
   planGroupSelectedIntoStack,
-  planMergeSelectedIntoStack,
   planMergeSelectedWithChip,
-  planShuffleStack,
   planSplitStack,
 } from '@/features/tabletop/model/stackActions'
 import { GraphicsContext } from './renderer'
@@ -137,15 +134,15 @@ class TabletopApplication {
   async dispatch(
     cmd: TabletopCommand,
     options?: { fromNetwork?: boolean, skipUndo?: boolean },
-  ): Promise<boolean> {
+  ): Promise<TabletopCommand | null> {
     const session = this.state.session
     if (!session)
-      return false
+      return null
 
     if (options?.fromNetwork) {
       playTabletopCommandSound(cmd, session)
       applyCommandToSession(session, cmd)
-      return true
+      return cmd
     }
 
     const inverse = options?.skipUndo
@@ -153,51 +150,87 @@ class TabletopApplication {
       : buildInverseCommand(session, cmd)
 
     if (this.network && !this.network.isHost) {
-      const accepted = await this.network.submitIntent(cmd)
-      if (accepted && inverse) {
-        this.undoStack.push({ forward: cmd, inverse })
+      const beforeSnapshot = !options?.skipUndo
+        && !inverse
+        && isHostRandomRequest(cmd)
+        ? JSON.parse(JSON.stringify(session)) as TabletopSession
+        : null
+      const applied = await this.network.submitIntent(cmd)
+      if (!applied)
+        return null
+      const undoInverse = inverse
+        ?? (beforeSnapshot
+          ? buildInverseCommand(beforeSnapshot, applied)
+          : null)
+      if (undoInverse) {
+        this.undoStack.push({ forward: applied, inverse: undoInverse })
         if (this.undoStack.length > 30)
           this.undoStack.shift()
       }
-      return accepted
+      return applied
     }
 
-    const validationError = validateTabletopCommand(session, this.state.localPeerId, cmd)
+    let action = cmd
+    if (isHostRandomRequest(cmd)) {
+      const resolved = resolveHostRandomRequest(session, this.state.localPeerId, cmd)
+      if (typeof resolved === 'string') {
+        console.warn(`[Tabletop] Не удалось выполнить случайное действие: ${resolved}`)
+        return null
+      }
+      action = resolved
+    }
+
+    const validationError = validateTabletopCommand(session, this.state.localPeerId, action)
     if (validationError) {
       console.warn(`[Tabletop] Команда отклонена: ${validationError}`)
-      return false
+      return null
     }
 
-    playTabletopCommandSound(cmd, session)
-    applyCommandToSession(session, cmd)
+    const actionInverse = options?.skipUndo
+      ? null
+      : buildInverseCommand(session, action)
+
+    playTabletopCommandSound(action, session)
+    applyCommandToSession(session, action)
     session.revision += 1
 
-    if (inverse) {
-      this.undoStack.push({ forward: cmd, inverse })
+    if (actionInverse) {
+      this.undoStack.push({ forward: action, inverse: actionInverse })
       if (this.undoStack.length > 30)
         this.undoStack.shift()
     }
 
     if (this.network?.isHost)
-      this.network.broadcastCommit(cmd, this.state.localPeerId)
+      this.network.broadcastCommit(action, this.state.localPeerId)
 
-    return true
+    return action
   }
 
   async applyHostIntent(actorPeerId: string, requestId: string, cmd: TabletopCommand): Promise<void> {
     const session = this.state.session
     if (!session)
       return
-    const validationError = validateTabletopCommand(session, actorPeerId, cmd)
+
+    let action = cmd
+    if (isHostRandomRequest(cmd)) {
+      const resolved = resolveHostRandomRequest(session, actorPeerId, cmd)
+      if (typeof resolved === 'string') {
+        this.network?.rejectIntent?.(requestId, resolved)
+        return
+      }
+      action = resolved
+    }
+
+    const validationError = validateTabletopCommand(session, actorPeerId, action)
     if (validationError) {
       this.network?.rejectIntent?.(requestId, validationError)
       return
     }
 
-    playTabletopCommandSound(cmd, session)
-    applyCommandToSession(session, cmd)
+    playTabletopCommandSound(action, session)
+    applyCommandToSession(session, action)
     session.revision += 1
-    this.network?.broadcastCommit(cmd, actorPeerId, requestId)
+    this.network?.broadcastCommit(action, actorPeerId, requestId)
   }
 
   applyAuthoritativeCommit(revision: number, hostEpoch: number, cmd: TabletopCommand): boolean {
@@ -341,16 +374,11 @@ class TabletopApplication {
   rollDice = (groups: DiceGroup[], modifier = 0, presetName?: string) => {
     if (!this.state.session || groups.length === 0)
       return
-
-    const record = executeDiceRoll(groups, modifier, {
-      peerId: this.state.localPeerId,
-      peerName: this.state.localNickname || this.state.localPeerId,
+    void this.dispatch({
+      type: 'request_dice_roll',
+      groups,
+      modifier,
       presetName,
-    })
-
-    this.dispatch({
-      type: 'dice_roll',
-      record,
     })
   }
 
@@ -529,34 +557,38 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
-    const plan = planDrawFromStack(session, stackId, count, from)
-    if (!plan)
+
+    const applied = await this.dispatch({
+      type: 'request_draw_from_stack',
+      stackId,
+      count,
+      from,
+    })
+    if (!applied)
       return
 
-    const accepted = await this.dispatch(plan.command)
-    if (!accepted)
-      return
-
+    const spawnedChips = applied.type === 'update_stack_items' || applied.type === 'ungroup_stack'
+      ? (applied.spawnedChips ?? [])
+      : []
     this.state.stackPopup.visible = false
-    this.state.selectedIds = plan.spawnedChips.map(chip => chip.instanceId)
+    this.state.selectedIds = spawnedChips.map(chip => chip.instanceId)
     this.startGhostMove(screenX, screenY)
   }
 
   // Подмешивание текущих выделенных сущностей в целевую стопку
-  mergeSelectedIntoStack = (targetStackId: string, mode: 'top' | 'bottom' | 'random') => {
+  mergeSelectedIntoStack = async (targetStackId: string, mode: 'top' | 'bottom' | 'random') => {
     const session = this.state.session
     if (!session)
       return
-    const command = planMergeSelectedIntoStack(
-      session,
-      this.state.selectedIds,
-      targetStackId,
-      mode,
-    )
-    if (!command)
-      return
 
-    this.dispatch(command)
+    const applied = await this.dispatch({
+      type: 'request_merge_into_stack',
+      targetStackId,
+      selectedIds: [...this.state.selectedIds],
+      mode,
+    })
+    if (!applied)
+      return
 
     this.cancelGhostMove()
     this.state.selectedIds = []
@@ -580,11 +612,10 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
-    const command = planShuffleStack(session, stackId)
-    if (!command)
+    if (!session.stacks.some(stack => stack.instanceId === stackId))
       return
 
-    this.dispatch(command)
+    void this.dispatch({ type: 'request_shuffle_stack', stackId })
     this.state.contextMenu.visible = false
   }
 

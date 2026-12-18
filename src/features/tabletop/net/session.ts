@@ -33,7 +33,7 @@ const ASSET_RETRY_MS = 5000
 const MAX_SHARED_ASSET_BYTES = 12 * 1024 * 1024
 
 interface PendingIntent {
-  resolve: (accepted: boolean) => void
+  resolve: (command: TabletopCommand | null) => void
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -76,7 +76,11 @@ function clearAssetRequests(conn: Connection): void {
   conn.assetRequests.clear()
 }
 
-function resolvePending(conn: Connection, requestId: string | undefined, accepted: boolean): void {
+function resolvePending(
+  conn: Connection,
+  requestId: string | undefined,
+  command: TabletopCommand | null,
+): void {
   if (!requestId)
     return
   const pending = conn.pendingIntents.get(requestId)
@@ -84,13 +88,13 @@ function resolvePending(conn: Connection, requestId: string | undefined, accepte
     return
   clearTimeout(pending.timer)
   conn.pendingIntents.delete(requestId)
-  pending.resolve(accepted)
+  pending.resolve(command)
 }
 
 function resetPending(conn: Connection): void {
   for (const pending of conn.pendingIntents.values()) {
     clearTimeout(pending.timer)
-    pending.resolve(false)
+    pending.resolve(null)
   }
   conn.pendingIntents.clear()
   conn.pendingHostRequests.clear()
@@ -383,16 +387,16 @@ function createNetworkAdapter(): NonNullable<Parameters<typeof TtApp.setNetworkA
       return connection?.isHost ?? false
     },
 
-    submitIntent(cmd: TabletopCommand): Promise<boolean> {
+    submitIntent(cmd: TabletopCommand): Promise<TabletopCommand | null> {
       const conn = connection
       if (!conn || conn.isHost)
-        return Promise.resolve(false)
+        return Promise.resolve(null)
 
       const requestId = newRequestId()
-      return new Promise<boolean>((resolve) => {
+      return new Promise<TabletopCommand | null>((resolve) => {
         const timer = setTimeout(() => {
           if (conn.pendingIntents.delete(requestId)) {
-            resolve(false)
+            resolve(null)
             if (connection === conn)
               requestSnapshot()
           }
@@ -660,7 +664,7 @@ function applySnapshot(conn: Connection, message: TabletopSnapshot): void {
   for (const [revision, commit] of [...conn.bufferedCommits]) {
     if (revision <= message.revision) {
       conn.bufferedCommits.delete(revision)
-      resolvePending(conn, commit.requestId, true)
+      resolvePending(conn, commit.requestId, commit.command)
     }
   }
   drainBufferedCommits(conn)
@@ -677,7 +681,7 @@ function drainBufferedCommits(conn: Connection): void {
     if (commit.hostEpoch !== conn.hostEpoch)
       break
     TtApp.applyAuthoritativeCommit(commit.revision, commit.hostEpoch, commit.command)
-    resolvePending(conn, commit.requestId, true)
+    resolvePending(conn, commit.requestId, commit.command)
     if (commit.command.type === 'assign_slot')
       requestSnapshot()
     expected += 1
@@ -700,13 +704,13 @@ function handleCommit(conn: Connection, message: TabletopCommit): void {
 
   const session = TtApp.state.session
   if (!session || message.revision <= session.revision) {
-    resolvePending(conn, message.requestId, true)
+    resolvePending(conn, message.requestId, message.command)
     return
   }
 
   if (message.revision === session.revision + 1) {
     TtApp.applyAuthoritativeCommit(message.revision, message.hostEpoch, message.command)
-    resolvePending(conn, message.requestId, true)
+    resolvePending(conn, message.requestId, message.command)
     drainBufferedCommits(conn)
     if (message.command.type === 'assign_slot')
       requestSnapshot()
@@ -725,7 +729,7 @@ function handleReject(conn: Connection, message: TabletopReject): void {
     toast.show(message.reason || 'Мастер отклонил подключение к столу', 'error')
     return
   }
-  resolvePending(conn, message.requestId, false)
+  resolvePending(conn, message.requestId, null)
   toast.show(message.reason || 'Мастер отклонил действие', 'error')
   requestSnapshot()
 }
