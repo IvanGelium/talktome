@@ -9,8 +9,9 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { useImageInput } from '@/composables/useImageInput'
 import { playRecordedSample, recordMicSample } from '@/services/audio'
+import { callDbService } from '@/services/db/callDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { useGroupSession } from '@/services/groupSession'
-import { dbService } from '@/services/indexDb'
 import { useCallStore } from '@/store/useCallStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
@@ -18,7 +19,7 @@ import { AVATARS, isDefaultAvatar } from '@/utils/defaultUser'
 
 const { profile, updateProfile, updateAudioSettings, updateCacheSettings } = useUserStore()
 const { syncAudioSettings, syncProfileState } = useCallStore()
-const { openCall } = useNavigationStore()
+const { openCall, openTabletopPackEditor } = useNavigationStore()
 const { imageBlob, previewUrl, clear: clearUploadedImage } = useImageInput('avatar')
 
 const nickname = ref(profile.value?.nickname ?? '')
@@ -97,7 +98,7 @@ async function handleSave() {
 
     if (imageBlob.value) {
       const customKey = crypto.randomUUID()
-      await dbService.saveAsset(customKey, 'custom-avatar', 'room-cover', imageBlob.value)
+      await mediaDbService.saveAsset(customKey, 'custom-avatar', 'room-cover', imageBlob.value)
       finalAvatarId = customKey
     }
 
@@ -132,7 +133,7 @@ async function handleSave() {
 }
 
 async function handleDownloadBackup() {
-  await dbService.downloadBackupFile()
+  await callDbService.downloadBackupFile()
 }
 
 function triggerRestoreFile() {
@@ -147,7 +148,7 @@ async function handleRestoreFile(event: Event) {
 
   try {
     const text = await file.text()
-    await dbService.importBackup(JSON.parse(text))
+    await callDbService.importBackup(JSON.parse(text))
     window.location.reload()
   }
   catch (err) {
@@ -164,7 +165,7 @@ async function handleWipeDatabase() {
     }, 4000)
     return
   }
-  await dbService.wipeDatabase()
+  await callDbService.wipeDatabase()
   localStorage.removeItem('talktome:files:stopped')
   localStorage.removeItem('talktome:files:completed')
   window.location.reload()
@@ -376,6 +377,19 @@ async function handlePlayTest() {
         <UiButton variant="danger" size="sm" @click="handleWipeDatabase">
           <AppIcon name="trash" :size="14" />
           {{ confirmWipeStep ? 'Нажмите ещё раз для подтверждения!' : 'Сбросить все данные' }}
+        </UiButton>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <h3 class="settings-section__title">
+        Виртуальный стол
+      </h3>
+
+      <div class="backup-actions" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;">
+        <UiButton variant="secondary" size="sm" @click="openTabletopPackEditor">
+          <AppIcon name="dices" :size="14" />
+          Открыть редактор игровых наборов виртуального стола
         </UiButton>
       </div>
     </section>

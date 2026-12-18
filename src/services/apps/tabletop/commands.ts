@@ -1,0 +1,446 @@
+// services/apps/tabletop/commands.ts
+import type { DiceRollRecord } from '@/types/apps/tabletop/dice'
+import type {
+  ChipStackItem,
+  PlacedChip,
+  PlacedField,
+  PlacedStack,
+  TabletopGrid,
+  TabletopSession,
+  TabletopTeam,
+} from '@/types/apps/tabletop/session'
+import type { Vec2 } from '@/types/basic'
+
+export type TabletopCommand
+  = | {
+    type: 'move_entities'
+    updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number }>
+  }
+
+  | {
+    type: 'rotate_entities'
+    updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', rotation: number }>
+  }
+  | {
+    type: 'flip_chips'
+    updates: Array<{ id: string, isFlipped: boolean }>
+  }
+  | {
+    type: 'update_chip'
+    id: string
+    patch: Partial<Pick<PlacedChip, 'name' | 'config' | 'gmOnly' | 'teamId' | 'rotation' | 'zIndex' | 'canTakeToHand'>>
+  }
+  | {
+    type: 'update_field'
+    id: string
+    patch: Partial<Pick<PlacedField, 'worldPos' | 'size' | 'rotation' | 'zIndex' | 'locked' | 'patternType'>>
+  }
+  | {
+    type: 'spawn_pack_entities'
+    teams: TabletopTeam[]
+    fields: PlacedField[]
+    chips: PlacedChip[]
+    stacks: PlacedStack[]
+    worldSize?: Vec2
+  }
+  | {
+    type: 'remove_pack_instance'
+    packInstanceId: string
+  }
+  | {
+    type: 'take_to_hand'
+    peerId: string
+    chipIds: string[]
+  }
+  | {
+    type: 'play_from_hand'
+    peerId: string
+    itemIndex: number
+    chip: PlacedChip
+  }
+  | {
+    type: 'group_into_stack'
+    removedChipIds: string[]
+    stack: PlacedStack
+  }
+  | {
+    type: 'ungroup_stack'
+    stackId: string
+    chips: PlacedChip[]
+  }
+  | {
+    type: 'update_stack_items'
+    stackId: string
+    items: ChipStackItem[]
+    isFlipped?: boolean
+  }
+  | {
+    type: 'dice_roll'
+    record: DiceRollRecord
+  }
+  | {
+    type: 'update_environment'
+    patch: Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'rules'>> & {
+      grid?: Partial<TabletopGrid>
+    }
+  }
+  | {
+    type: 'merge_into_stack'
+    targetStackId: string
+    removedChipIds: string[]
+    removedStackIds: string[]
+    newItems: ChipStackItem[]
+  }
+  | {
+    type: 'unmerge_from_stack'
+    targetStackId: string
+    previousItems: ChipStackItem[]
+    restoredChips: PlacedChip[]
+    restoredStacks: PlacedStack[]
+  }
+
+export interface UndoEntry {
+  forward: TabletopCommand
+  inverse: TabletopCommand
+}
+
+export interface TabletopNetworkAdapter {
+  // Отправка команды в PacketType.TABLETOP
+  sendCommand: (cmd: TabletopCommand) => void
+  // Запрос недостающей картинки поля через PacketType.ASSET_REQ
+  requestAsset?: (assetKey: string) => void
+}
+
+/**
+ * Вычисляет обратную команду ДО применения изменений для локального стека Undo
+ */
+export function buildInverseCommand(session: TabletopSession, cmd: TabletopCommand): TabletopCommand | null {
+  switch (cmd.type) {
+    case 'move_entities': {
+      const prevUpdates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number }> = []
+      for (const u of cmd.updates) {
+        if (u.kind === 'chip') {
+          const c = session.chips.find(item => item.instanceId === u.id)
+          if (c) {
+            prevUpdates.push({
+              id: u.id,
+              kind: 'chip',
+              x: c.worldPos.x,
+              y: c.worldPos.y,
+              zIndex: c.zIndex,
+            })
+          }
+        }
+        else if (u.kind === 'field') {
+          const f = session.fields.find(item => item.instanceId === u.id)
+          if (f) {
+            prevUpdates.push({
+              id: u.id,
+              kind: 'field',
+              x: f.worldPos.x,
+              y: f.worldPos.y,
+              zIndex: f.zIndex,
+            })
+          }
+        }
+        else if (u.kind === 'stack') {
+          const s = session.stacks.find(item => item.instanceId === u.id)
+          if (s) {
+            prevUpdates.push({
+              id: u.id,
+              kind: 'stack',
+              x: s.worldPos.x,
+              y: s.worldPos.y,
+              zIndex: s.zIndex,
+            })
+          }
+        }
+      }
+      return prevUpdates.length > 0
+        ? { type: 'move_entities', updates: prevUpdates }
+        : null
+    }
+
+    case 'rotate_entities': {
+      const prevUpdates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', rotation: number }> = []
+      for (const u of cmd.updates) {
+        if (u.kind === 'chip') {
+          const c = session.chips.find(item => item.instanceId === u.id)
+          if (c)
+            prevUpdates.push({ id: u.id, kind: 'chip', rotation: c.rotation })
+        }
+        else if (u.kind === 'field') {
+          const f = session.fields.find(item => item.instanceId === u.id)
+          if (f)
+            prevUpdates.push({ id: u.id, kind: 'field', rotation: f.rotation })
+        }
+        else if (u.kind === 'stack') {
+          const s = session.stacks.find(item => item.instanceId === u.id)
+          if (s)
+            prevUpdates.push({ id: u.id, kind: 'stack', rotation: s.rotation })
+        }
+      }
+      return prevUpdates.length > 0
+        ? { type: 'rotate_entities', updates: prevUpdates }
+        : null
+    }
+
+    case 'flip_chips': {
+      const prevUpdates = cmd.updates
+        .map((u) => {
+          const c = session.chips.find(item => item.instanceId === u.id)
+          return c
+            ? { id: u.id, isFlipped: c.isFlipped }
+            : null
+        })
+        .filter((x): x is { id: string, isFlipped: boolean } => x !== null)
+      return prevUpdates.length > 0
+        ? { type: 'flip_chips', updates: prevUpdates }
+        : null
+    }
+
+    case 'group_into_stack': {
+      const restoredChips = session.chips
+        .filter(c => cmd.removedChipIds.includes(c.instanceId))
+        .map(c => JSON.parse(JSON.stringify(c)) as PlacedChip)
+      return {
+        type: 'ungroup_stack',
+        stackId: cmd.stack.instanceId,
+        chips: restoredChips,
+      }
+    }
+
+    case 'merge_into_stack': {
+      const target = session.stacks.find(s => s.instanceId === cmd.targetStackId)
+      if (!target)
+        return null
+      // Сохраняем исходный состав целевой стопки и все поглощенные карты/стопки
+      const restoredChips = session.chips
+        .filter(c => cmd.removedChipIds.includes(c.instanceId))
+        .map(c => JSON.parse(JSON.stringify(c)) as PlacedChip)
+      const restoredStacks = session.stacks
+        .filter(s => cmd.removedStackIds.includes(s.instanceId))
+        .map(s => JSON.parse(JSON.stringify(s)) as PlacedStack)
+
+      return {
+        type: 'unmerge_from_stack',
+        targetStackId: cmd.targetStackId,
+        previousItems: JSON.parse(JSON.stringify(target.items)) as ChipStackItem[],
+        restoredChips,
+        restoredStacks,
+      }
+    }
+
+    default:
+      return null
+  }
+}
+
+/**
+ * Применяет команду к состоянию стола (используется и для локальных действий, и для входящих пакетов)
+ */
+export function applyCommandToSession(session: TabletopSession, cmd: TabletopCommand): void {
+  switch (cmd.type) {
+    case 'move_entities': {
+      for (const u of cmd.updates) {
+        if (u.kind === 'chip') {
+          const c = session.chips.find(item => item.instanceId === u.id)
+          if (c) {
+            c.worldPos.x = u.x
+            c.worldPos.y = u.y
+            if (u.zIndex !== undefined)
+              c.zIndex = u.zIndex
+          }
+        }
+        else if (u.kind === 'field') {
+          const f = session.fields.find(item => item.instanceId === u.id)
+          if (f) {
+            f.worldPos.x = u.x
+            f.worldPos.y = u.y
+            if (u.zIndex !== undefined)
+              f.zIndex = u.zIndex
+          }
+        }
+        else if (u.kind === 'stack') {
+          const s = session.stacks.find(item => item.instanceId === u.id)
+          if (s) {
+            s.worldPos.x = u.x
+            s.worldPos.y = u.y
+            if (u.zIndex !== undefined)
+              s.zIndex = u.zIndex
+          }
+        }
+      }
+      break
+    }
+
+    case 'rotate_entities': {
+      for (const u of cmd.updates) {
+        if (u.kind === 'chip') {
+          const c = session.chips.find(item => item.instanceId === u.id)
+          if (c)
+            c.rotation = u.rotation
+        }
+        else if (u.kind === 'field') {
+          const f = session.fields.find(item => item.instanceId === u.id)
+          if (f)
+            f.rotation = u.rotation
+        }
+        else if (u.kind === 'stack') {
+          const s = session.stacks.find(item => item.instanceId === u.id)
+          if (s)
+            s.rotation = u.rotation
+        }
+      }
+      break
+    }
+
+    case 'flip_chips': {
+      for (const u of cmd.updates) {
+        const c = session.chips.find(item => item.instanceId === u.id)
+        if (c && c.flippable)
+          c.isFlipped = u.isFlipped
+      }
+      break
+    }
+
+    case 'update_chip': {
+      const c = session.chips.find(item => item.instanceId === cmd.id)
+      if (c)
+        Object.assign(c, cmd.patch)
+      break
+    }
+
+    case 'update_field': {
+      const f = session.fields.find(item => item.instanceId === cmd.id)
+      if (f)
+        Object.assign(f, cmd.patch)
+      break
+    }
+
+    case 'spawn_pack_entities': {
+      if (cmd.worldSize) {
+        session.worldSize.x = Math.max(session.worldSize.x, cmd.worldSize.x)
+        session.worldSize.y = Math.max(session.worldSize.y, cmd.worldSize.y)
+      }
+
+      for (const team of cmd.teams) {
+        if (!session.teams.some(t => t.id === team.id)) {
+          session.teams.push(team)
+        }
+      }
+      session.fields.push(...cmd.fields)
+      session.chips.push(...cmd.chips)
+      if (cmd.stacks)
+        session.stacks.push(...cmd.stacks)
+      break
+    }
+
+    case 'remove_pack_instance': {
+      session.fields = session.fields.filter(f => f.packInstanceId !== cmd.packInstanceId)
+      session.chips = session.chips.filter(c => c.packInstanceId !== cmd.packInstanceId)
+      session.stacks = session.stacks.filter(s => s.packInstanceId !== cmd.packInstanceId)
+      for (const peerId of Object.keys(session.hands)) {
+        session.hands[peerId] = (session.hands[peerId] ?? []).filter(
+          h => h.packInstanceId !== cmd.packInstanceId,
+        )
+      }
+      break
+    }
+    case 'take_to_hand': {
+      const hand = session.hands[cmd.peerId] ?? (session.hands[cmd.peerId] = [])
+      const remaining: PlacedChip[] = []
+      for (const c of session.chips) {
+        if (cmd.chipIds.includes(c.instanceId) && c.canTakeToHand) {
+          hand.push({
+            id: crypto.randomUUID(),
+            packInstanceId: c.packInstanceId,
+            name: c.name,
+            entityType: c.entityType ?? 'chip',
+            kind: c.kind,
+            config: c.config,
+            backConfig: c.backConfig,
+            flippable: c.flippable,
+            canTakeToHand: c.canTakeToHand,
+            gmOnly: c.gmOnly,
+            teamId: c.teamId,
+            label: c.label,
+          })
+        }
+        else {
+          remaining.push(c)
+        }
+      }
+      session.chips = remaining
+      break
+    }
+
+    case 'play_from_hand': {
+      const hand = session.hands[cmd.peerId]
+      if (hand && cmd.itemIndex >= 0 && cmd.itemIndex < hand.length) {
+        hand.splice(cmd.itemIndex, 1)
+        session.chips.push(cmd.chip)
+      }
+      break
+    }
+
+    case 'group_into_stack': {
+      session.chips = session.chips.filter(c => !cmd.removedChipIds.includes(c.instanceId))
+      session.stacks.push(cmd.stack)
+      break
+    }
+
+    case 'ungroup_stack': {
+      session.stacks = session.stacks.filter(s => s.instanceId !== cmd.stackId)
+      session.chips.push(...cmd.chips)
+      break
+    }
+
+    case 'update_stack_items': {
+      const s = session.stacks.find(item => item.instanceId === cmd.stackId)
+      if (s) {
+        s.items = cmd.items
+        if (cmd.isFlipped !== undefined)
+          s.isFlipped = cmd.isFlipped
+        if (s.items.length === 0) {
+          session.stacks = session.stacks.filter(item => item.instanceId !== cmd.stackId)
+        }
+      }
+      break
+    }
+
+    case 'dice_roll': {
+      session.diceHistory.unshift(cmd.record)
+      if (session.diceHistory.length > 50)
+        session.diceHistory.length = 50
+      break
+    }
+
+    case 'update_environment': {
+      const { grid, ...rest } = cmd.patch
+      Object.assign(session, rest)
+      if (grid)
+        Object.assign(session.grid, grid)
+      break
+    }
+
+    case 'merge_into_stack': {
+      session.chips = session.chips.filter(c => !cmd.removedChipIds.includes(c.instanceId))
+      session.stacks = session.stacks.filter(s => !cmd.removedStackIds.includes(s.instanceId))
+      const target = session.stacks.find(s => s.instanceId === cmd.targetStackId)
+      if (target) {
+        target.items = cmd.newItems
+      }
+      break
+    }
+    case 'unmerge_from_stack': {
+      const target = session.stacks.find(s => s.instanceId === cmd.targetStackId)
+      if (target) {
+        target.items = cmd.previousItems
+      }
+      session.chips.push(...cmd.restoredChips)
+      session.stacks.push(...cmd.restoredStacks)
+      break
+    }
+  }
+}

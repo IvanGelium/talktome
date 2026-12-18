@@ -18,8 +18,8 @@ import {
   stopMicStream,
   watchStreamVolume,
 } from '@/services/audio'
+import { callDbService } from '@/services/db/callDb'
 import { useGroupSession } from '@/services/groupSession'
-import { dbService } from '@/services/indexDb'
 import {
   broadcastMyState,
   connectToRoom,
@@ -163,7 +163,7 @@ export function useCallStore() {
 
   // Загрузка последних сообщений правого чата комнаты из IndexedDB
   async function loadCallChatHistory(roomId: string, roomKey: CryptoKey) {
-    const records = await dbService.getGroupMessages(`call:${roomId}`)
+    const records = await callDbService.getGroupMessages(`call:${roomId}`)
     const list: ChatMessage[] = []
     for (const rec of records) {
       try {
@@ -198,7 +198,7 @@ export function useCallStore() {
       ]),
     })
 
-    await dbService.saveMessagePacket({
+    await callDbService.saveMessagePacket({
       packetIdHex,
       groupId: `call:${roomId}`,
       channelIdHex: roomId,
@@ -380,12 +380,14 @@ export function useCallStore() {
     state.isTabletopMinimized = false
     sendTabletopState(ttState)
   }
+
   function toggleTabletopMinimized() {
     state.isTabletopMinimized = !state.isTabletopMinimized
     if (!state.isTabletopMinimized && state.watchParty) {
       state.isWatchPartyMinimized = true
     }
   }
+
   function stopTabletop() {
     if (!state.tabletop)
       return

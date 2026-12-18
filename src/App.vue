@@ -1,5 +1,7 @@
 <script setup vapor lang="ts">
 import { onMounted } from 'vue'
+import GamepackEditor from '@/components/apps/tabletop/GamepackEditor.vue'
+import TabletopStage from '@/components/apps/tabletop/tabletopStage.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
 import Header from '@/components/layout/Header.vue'
 import Sidebar from '@/components/layout/Sidebar.vue'
@@ -7,6 +9,7 @@ import AboutView from '@/components/views/aboutView.vue'
 import CallView from '@/components/views/CallView.vue'
 import GroupSettingsView from '@/components/views/GroupSettingsView.vue'
 import SettingsView from '@/components/views/SettingsView.vue'
+import { PackEditorApp } from '@/services/apps/tabletop/packEditor'
 import { useDirectSession } from '@/services/directSession'
 import { useGroupSession } from '@/services/groupSession'
 import { useCallStore } from '@/store/useCallStore'
@@ -138,6 +141,7 @@ onMounted(async () => {
         <GroupSettingsView v-else-if="screen === 'group-settings'" />
         <SettingsView v-else-if="screen === 'settings'" />
         <AboutView v-else-if="screen === 'about'" />
+        <GamepackEditor v-else-if="screen === 'pack-editor'" />
       </main>
       <ChatPanel v-if="callStore.isInCall.value" mode="sidebar" />
     </div>

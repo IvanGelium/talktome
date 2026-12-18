@@ -2,9 +2,12 @@
 defineProps<{
   label?: string
   description?: string
+  modelValue?: boolean
 }>()
 
-const model = defineModel<boolean>({ required: true })
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean]
+}>()
 </script>
 
 <template>
@@ -13,7 +16,12 @@ const model = defineModel<boolean>({ required: true })
       <span v-if="label" class="ui-toggle__label">{{ label }}</span>
       <span v-if="description" class="ui-toggle__desc">{{ description }}</span>
     </div>
-    <input v-model="model" type="checkbox" class="ui-toggle__native">
+    <input
+      :checked="Boolean(modelValue)"
+      type="checkbox"
+      class="ui-toggle__native"
+      @change="emit('update:modelValue', ($event.target as HTMLInputElement).checked)"
+    >
     <span class="ui-toggle__track">
       <span class="ui-toggle__thumb" />
     </span>

@@ -11,8 +11,9 @@ import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
 import { getAudioContext, playMessageSound, stopMicStream } from '@/services/audio'
+import { callDbService } from '@/services/db/callDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { useFileShare } from '@/services/fileShare'
-import { dbService } from '@/services/indexDb'
 import { useUserStore } from '@/store/useUserStore'
 
 export type DirectCallStatus = 'idle' | 'calling' | 'ringing' | 'in-call'
@@ -241,7 +242,7 @@ export function useDirectSession() {
 
     seenDmPackets.add(packetIdHex)
 
-    await dbService.saveMessagePacket({
+    await callDbService.saveMessagePacket({
       packetIdHex,
       groupId: contextId,
       channelIdHex: 'dm',
@@ -254,7 +255,7 @@ export function useDirectSession() {
       uiMsg.imageUrl = URL.createObjectURL(imageBlob)
       const cacheCfg = userStore.profile.value?.cache
       if (cacheCfg?.cacheChatImages !== false) {
-        await dbService.saveMedia(msg.id, imageBlob, cacheCfg?.maxCachedImages ?? 100)
+        await mediaDbService.saveMedia(msg.id, imageBlob, cacheCfg?.maxCachedImages ?? 100)
       }
     }
 
@@ -427,7 +428,7 @@ export function useDirectSession() {
           return
         const msg = JSON.parse(json) as ChatMessage
         const ts = PacketCodec.extractTimestamp(packet.packetId)
-        await dbService.saveMessagePacket({
+        await callDbService.saveMessagePacket({
           packetIdHex,
           groupId: contextId,
           channelIdHex: 'dm',
@@ -446,7 +447,7 @@ export function useDirectSession() {
         const blob = new Blob([imgBytes], { type: mime })
         const cacheCfg = userStore.profile.value?.cache
         if (cacheCfg?.cacheChatImages !== false) {
-          await dbService.saveMedia(messageId, blob, cacheCfg?.maxCachedImages ?? 100)
+          await mediaDbService.saveMedia(messageId, blob, cacheCfg?.maxCachedImages ?? 100)
         }
         const targetMsg = dmState.messages.find(m => m.id === messageId)
         if (targetMsg) {
@@ -474,7 +475,7 @@ export function useDirectSession() {
       }
       else if (packet.type === PacketType.SYNC_REQ) {
         const sinceTs = Number(PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))) || 0
-        const delta = await dbService.getMessagesSince(contextId, sinceTs)
+        const delta = await callDbService.getMessagesSince(contextId, sinceTs)
         for (const pkt of delta) {
           dmMesh?.sendPacket(pkt, { toPeerId: authorHex })
         }
@@ -520,7 +521,7 @@ export function useDirectSession() {
     }
   }
   async function loadDirectHistory(contextId: string, pairKey: CryptoKey): Promise<void> {
-    const records = await dbService.getGroupMessages(contextId)
+    const records = await callDbService.getGroupMessages(contextId)
     const list: ChatMessage[] = []
     for (const rec of records) {
       try {
@@ -529,7 +530,7 @@ export function useDirectSession() {
         if (json) {
           const msg = JSON.parse(json) as ChatMessage
           if (msg.hasImage) {
-            const cachedBlob = await dbService.getMediaBlob(msg.id)
+            const cachedBlob = await mediaDbService.getMediaBlob(msg.id)
             if (cachedBlob) {
               msg.imageUrl = URL.createObjectURL(cachedBlob)
             }
@@ -548,7 +549,7 @@ export function useDirectSession() {
   ): Promise<void> {
     if (!dmMesh || !activeFriendId)
       return
-    const existing = await dbService.getGroupMessages(contextId)
+    const existing = await callDbService.getGroupMessages(contextId)
     const lastTs = existing.reduce((max, r) => Math.max(max, r.timestamp), 0)
     const req = await PacketCodec.pack({
       type: PacketType.SYNC_REQ,

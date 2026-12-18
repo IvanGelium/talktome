@@ -9,7 +9,7 @@ import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
 import { getAudioContext } from '@/services/audio'
-import { dbService } from '@/services/indexDb'
+import { callDbService } from '@/services/db/callDb'
 
 export interface PeerStatePayload {
   senderId?: string
@@ -162,7 +162,7 @@ export async function connectToRoom(params: {
   async function requestCallDeltaSync(targetRoomId: string) {
     if (!mesh || !activeIdentity || !activeRoomKey)
       return
-    const existing = await dbService.getGroupMessages(`call:${targetRoomId}`)
+    const existing = await callDbService.getGroupMessages(`call:${targetRoomId}`)
     const lastTs = existing.reduce((max, r) => Math.max(max, r.timestamp), 0)
 
     const req = await PacketCodec.pack({
@@ -224,7 +224,7 @@ export async function connectToRoom(params: {
                 continue
 
               const msg = JSON.parse(json) as ChatMessage
-              await dbService.saveMessagePacket({
+              await callDbService.saveMessagePacket({
                 packetIdHex: idHex,
                 groupId: `call:${roomId}`,
                 channelIdHex: roomId,
@@ -250,7 +250,7 @@ export async function connectToRoom(params: {
 
         case PacketType.SYNC_REQ: {
           const sinceTs = Number(PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))) || 0
-          const delta = await dbService.getMessagesSince(`call:${roomId}`, sinceTs)
+          const delta = await callDbService.getMessagesSince(`call:${roomId}`, sinceTs)
           if (delta.length === 0)
             break
 

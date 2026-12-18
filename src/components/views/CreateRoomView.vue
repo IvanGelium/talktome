@@ -2,8 +2,9 @@
 import { onMounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { callDbService } from '@/services/db/callDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { useGroupSession } from '@/services/groupSession'
-import { dbService } from '@/services/indexDb'
 import { useCallStore } from '@/store/useCallStore'
 import { useChatStore } from '@/store/useChatStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
@@ -13,7 +14,7 @@ const userStore = useUserStore()
 const groupSession = useGroupSession()
 const callStore = useCallStore()
 const chatStore = useChatStore()
-const { defaultGroupIdForRoom, openCall, openChat, openGroupSettings } = useNavigationStore()
+const { openCall, openChat, openGroupSettings } = useNavigationStore()
 
 const selectedGroupId = ref<string>('')
 const kind = ref<'voice' | 'text'>('voice')
@@ -23,8 +24,7 @@ const coverPreviewUrl = ref<string | null>(null)
 
 onMounted(() => {
   selectedGroupId.value
-    = defaultGroupIdForRoom.value
-      || userStore.state.activeGroupId
+    = userStore.state.activeGroupId
       || userStore.groups.value[0]?.id
       || ''
 })
@@ -53,7 +53,7 @@ async function handleCreateRoom() {
 
   if (coverFile.value) {
     coverKey = `room-cover-${crypto.randomUUID()}`
-    await dbService.saveAsset(coverKey, cleanName, 'room-cover', coverFile.value)
+    await mediaDbService.saveAsset(coverKey, cleanName, 'room-cover', coverFile.value)
   }
 
   // Если целевая группа уже активна в сессии — создаем и рассылаем пирам по P2P

@@ -1,6 +1,6 @@
 <script setup lang="ts" vapor>
 import { onUnmounted, ref, watch } from 'vue'
-import { assetVersions, dbService } from '@/services/indexDb'
+import { assetVersions, mediaDbService } from '@/services/db/mediaDb'
 import { getDefaultAvatarUrl, isDefaultAvatar } from '@/utils/defaultUser'
 
 const props = defineProps<{
@@ -41,13 +41,13 @@ watch(
     // Если storeType не указан (как в Header.vue), по умолчанию ищем в 'assets'
     const primaryStore = props.storeType ?? 'assets'
     let blob = primaryStore === 'assets'
-      ? await dbService.getAssetBlob(newKey)
-      : await dbService.getMediaBlob(newKey)
+      ? await mediaDbService.getAssetBlob(newKey)
+      : await mediaDbService.getMediaBlob(newKey)
 
     if (!blob) {
       blob = primaryStore === 'assets'
-        ? await dbService.getMediaBlob(newKey)
-        : await dbService.getAssetBlob(newKey)
+        ? await mediaDbService.getMediaBlob(newKey)
+        : await mediaDbService.getAssetBlob(newKey)
     }
 
     if (blob) {

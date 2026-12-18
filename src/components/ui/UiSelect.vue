@@ -1,22 +1,30 @@
-<script setup vapor lang="ts">
-export interface SelectOption {
-  value: string
+<script setup vapor lang="ts" generic="T extends string | number | undefined">
+export interface SelectOption<V extends string | number = string | number> {
+  value: V
   label: string
 }
 
 defineProps<{
   label?: string
-  options: SelectOption[]
+  placeholder?: string
+  options: readonly SelectOption[]
 }>()
 
-const model = defineModel<string>({ required: true })
+const model = defineModel<T>({ required: true })
 </script>
 
 <template>
   <label class="ui-select">
     <span v-if="label" class="ui-select__label">{{ label }}</span>
     <div class="ui-select__wrapper">
-      <select v-model="model" class="ui-select__field">
+      <select
+        v-model="model"
+        class="ui-select__field"
+        :class="{ 'ui-select__field--placeholder': model === undefined }"
+      >
+        <option v-if="placeholder !== undefined || model === undefined" :value="undefined" disabled>
+          {{ placeholder ?? 'Выберите значение' }}
+        </option>
         <option v-for="opt in options" :key="opt.value" :value="opt.value">
           {{ opt.label }}
         </option>
@@ -55,6 +63,10 @@ const model = defineModel<string>({ required: true })
   cursor: pointer;
   appearance: none;
   transition: border-color var(--transition-fast);
+}
+
+.ui-select__field--placeholder {
+  color: var(--text-muted);
 }
 
 .ui-select__field:focus {

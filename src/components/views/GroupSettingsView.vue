@@ -4,8 +4,8 @@ import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { useGroupSession } from '@/services/groupSession'
-import { dbService } from '@/services/indexDb'
 import { useCallStore } from '@/store/useCallStore'
 import { useChatStore } from '@/store/useChatStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
@@ -116,10 +116,10 @@ async function handleSaveGroup() {
     let coverKey = currentGroup.value.coverKey
     if (coverFile.value) {
       if (coverKey) {
-        await dbService.deleteAsset(coverKey)
+        await mediaDbService.deleteAsset(coverKey)
       }
       coverKey = `group-cover-${crypto.randomUUID()}`
-      await dbService.saveAsset(coverKey, cleanName, 'room-cover', coverFile.value)
+      await mediaDbService.saveAsset(coverKey, cleanName, 'room-cover', coverFile.value)
     }
 
     const updated = {
@@ -149,7 +149,7 @@ async function handleSaveGroup() {
     let coverKey: string | undefined
     if (coverFile.value) {
       coverKey = `group-cover-${crypto.randomUUID()}`
-      await dbService.saveAsset(coverKey, cleanName, 'room-cover', coverFile.value)
+      await mediaDbService.saveAsset(coverKey, cleanName, 'room-cover', coverFile.value)
     }
 
     const transport = {
@@ -184,7 +184,7 @@ async function handleDeleteGroup() {
     return
   const id = currentGroup.value.id
   if (currentGroup.value.coverKey) {
-    await dbService.deleteAsset(currentGroup.value.coverKey)
+    await mediaDbService.deleteAsset(currentGroup.value.coverKey)
   }
   if (callStore.state.groupId === id) {
     callStore.leaveCall()

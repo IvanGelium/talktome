@@ -1,0 +1,53 @@
+export type TabletopActionId
+  = | 'tool_hand'
+    | 'tool_paint'
+    | 'tool_ruler'
+    | 'flip_selected'
+    | 'move_selected'
+    | 'rotate_cw'
+    | 'rotate_ccw'
+    | 'take_to_hand'
+    | 'group_stack'
+    | 'undo'
+    | 'toggle_fullscreen'
+    | 'cancel_action'
+
+// Комбинация хранится в формате "Ctrl+KeyZ", "Shift+KeyF", "KeyE", "Escape"
+export type KeybindingMap = Record<string, TabletopActionId>
+
+export const DEFAULT_KEYBINDINGS: KeybindingMap = {
+  'Digit1': 'tool_hand',
+  'Digit2': 'tool_paint',
+  'Digit3': 'tool_ruler',
+  'KeyF': 'flip_selected',
+  'KeyM': 'move_selected',
+  'KeyE': 'rotate_cw',
+  'KeyQ': 'rotate_ccw',
+  'KeyH': 'take_to_hand',
+  'KeyG': 'group_stack',
+  'Ctrl+KeyZ': 'undo',
+  'Meta+KeyZ': 'undo', // Cmd+Z для macOS
+  'F11': 'toggle_fullscreen',
+  'Escape': 'cancel_action',
+}
+
+export function serializeKeyEvent(e: KeyboardEvent): string {
+  const parts: string[] = []
+  if (e.ctrlKey)
+    parts.push('Ctrl')
+  if (e.metaKey)
+    parts.push('Meta')
+  if (e.altKey)
+    parts.push('Alt')
+  if (e.shiftKey)
+    parts.push('Shift')
+  parts.push(e.code)
+  return parts.join('+')
+}
+
+export function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement))
+    return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}

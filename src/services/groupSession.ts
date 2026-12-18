@@ -9,8 +9,9 @@ import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
 import { playMessageSound } from '@/services/audio'
+import { callDbService } from '@/services/db/callDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { useFileShare } from '@/services/fileShare'
-import { dbService } from '@/services/indexDb'
 import { useUserStore } from '@/store/useUserStore'
 import { isDefaultAvatar } from '@/utils/defaultUser'
 
@@ -111,7 +112,7 @@ export function useGroupSession() {
     if (requestedAssets.has(assetKey))
       return
 
-    const existing = await dbService.getAssetBlob(assetKey)
+    const existing = await mediaDbService.getAssetBlob(assetKey)
     if (existing)
       return
 
@@ -268,7 +269,7 @@ export function useGroupSession() {
   async function loadChannelHistory(groupId: string, channelId: string): Promise<void> {
     if (!activeGroupKey)
       return
-    const records = await dbService.getGroupMessages(groupId)
+    const records = await callDbService.getGroupMessages(groupId)
     const filtered = records.filter(r => r.channelIdHex === channelId)
 
     const decodedMessages: ChatMessage[] = []
@@ -279,7 +280,7 @@ export function useGroupSession() {
         if (json) {
           const msg = JSON.parse(json) as ChatMessage
           if (msg.hasImage) {
-            const cachedBlob = await dbService.getMediaBlob(msg.id)
+            const cachedBlob = await mediaDbService.getMediaBlob(msg.id)
             if (cachedBlob) {
               msg.imageUrl = URL.createObjectURL(cachedBlob)
             }
@@ -330,7 +331,7 @@ export function useGroupSession() {
 
     seenPackets.add(packetIdHex)
 
-    await dbService.saveMessagePacket({
+    await callDbService.saveMessagePacket({
       packetIdHex,
       groupId: activeGroup.id,
       channelIdHex: channelId,
@@ -343,7 +344,7 @@ export function useGroupSession() {
       uiMsg.imageUrl = URL.createObjectURL(imageBlob)
       const cacheCfg = userStore.profile.value?.cache
       if (cacheCfg?.cacheChatImages !== false) {
-        await dbService.saveMedia(msg.id, imageBlob, cacheCfg?.maxCachedImages ?? 100)
+        await mediaDbService.saveMedia(msg.id, imageBlob, cacheCfg?.maxCachedImages ?? 100)
       }
     }
 
@@ -408,7 +409,7 @@ export function useGroupSession() {
   async function requestDeltaSync(groupId: string): Promise<void> {
     if (!groupMesh || !activeIdentity || !activeGroupKey)
       return
-    const existing = await dbService.getGroupMessages(groupId)
+    const existing = await callDbService.getGroupMessages(groupId)
     const lastTs = existing.reduce((max, item) => Math.max(max, item.timestamp), 0)
     const packet = await PacketCodec.pack({
       type: PacketType.SYNC_REQ,
@@ -532,7 +533,7 @@ export function useGroupSession() {
           const blob = new Blob([imgBytes], { type: mime })
           const cacheCfg = userStore.profile.value?.cache
           if (cacheCfg?.cacheChatImages !== false) {
-            await dbService.saveMedia(messageId, blob, cacheCfg?.maxCachedImages ?? 100)
+            await mediaDbService.saveMedia(messageId, blob, cacheCfg?.maxCachedImages ?? 100)
           }
 
           const targetMsg = sessionState.channelMessages.find(m => m.id === messageId)
@@ -570,7 +571,7 @@ export function useGroupSession() {
           if (!assetKey || !groupMesh)
             break
 
-          const blob = await dbService.getAssetBlob(assetKey)
+          const blob = await mediaDbService.getAssetBlob(assetKey)
           if (!blob)
             break
 
@@ -604,7 +605,7 @@ export function useGroupSession() {
             break
 
           const blob = new Blob([assetBytes], { type: mime })
-          await dbService.saveAsset(assetKey, 'synced-asset', 'room-cover', blob)
+          await mediaDbService.saveAsset(assetKey, 'synced-asset', 'room-cover', blob)
           requestedAssets.delete(assetKey)
           break
         }
@@ -635,7 +636,7 @@ export function useGroupSession() {
           if (!json)
             break
           const msg = JSON.parse(json) as ChatMessage
-          await dbService.saveMessagePacket({
+          await callDbService.saveMessagePacket({
             packetIdHex,
             groupId: activeGroup.id,
             channelIdHex,
@@ -653,7 +654,7 @@ export function useGroupSession() {
         case PacketType.SYNC_REQ: {
           const sinceStr = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
           const sinceTs = Number(sinceStr) || 0
-          const delta = await dbService.getMessagesSince(activeGroup.id, sinceTs)
+          const delta = await callDbService.getMessagesSince(activeGroup.id, sinceTs)
           if (delta.length === 0)
             break
 
@@ -693,7 +694,7 @@ export function useGroupSession() {
               const idHex = PacketCodec.toHex(unpacked.packetId)
               const chHex = PacketCodec.toHex(unpacked.channelId)
               const ts = PacketCodec.extractTimestamp(unpacked.packetId)
-              await dbService.saveMessagePacket({
+              await callDbService.saveMessagePacket({
                 packetIdHex: idHex,
                 groupId: activeGroup.id,
                 channelIdHex: chHex,

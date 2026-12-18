@@ -13,7 +13,8 @@ import type {
 import { computed, reactive, readonly } from 'vue'
 import { PacketCodec } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
-import { dbService } from '@/services/indexDb'
+import { callDbService } from '@/services/db/callDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { normalizeUserProfile } from '@/utils/defaultUser'
 
 const PUBLIC_APP_URL = 'https://natone.ru'
@@ -40,27 +41,27 @@ export function useUserStore() {
     if (state.isInitialized)
       return
 
-    await dbService.ensureReady()
+    await callDbService.ensureReady()
 
     // 1. Инициализируем или загружаем криптопаспорт (Ed25519)
-    let currentIdentity = await dbService.getIdentity()
+    let currentIdentity = await callDbService.getIdentity()
     if (!currentIdentity) {
       currentIdentity = await CryptoEngine.generateIdentity()
-      await dbService.saveIdentity(currentIdentity)
+      await callDbService.saveIdentity(currentIdentity)
     }
     state.identity = currentIdentity
     const cryptoUserId = PacketCodec.toHex(currentIdentity.publicKeyRaw)
 
     // 2. Загружаем профиль, глобальные контакты и группы
     const [rawProfile, savedPeers, savedGroups] = await Promise.all([
-      dbService.getProfile(),
-      dbService.getAllPeers(),
-      dbService.getAllGroups(),
+      callDbService.getProfile(),
+      callDbService.getAllPeers(),
+      callDbService.getAllGroups(),
     ])
 
     const validProfile = normalizeUserProfile(cryptoUserId, rawProfile)
     if (!rawProfile || JSON.stringify(rawProfile) !== JSON.stringify(validProfile)) {
-      await dbService.saveProfile(validProfile)
+      await callDbService.saveProfile(validProfile)
     }
 
     state.profile = validProfile
@@ -99,14 +100,14 @@ export function useUserStore() {
     if (!state.profile)
       return
     Object.assign(state.profile, patch)
-    await dbService.saveProfile(state.profile)
+    await callDbService.saveProfile(state.profile)
   }
 
   async function updateAudioSettings(patch: Partial<AudioSettings>) {
     if (!state.profile)
       return
     Object.assign(state.profile.audio, patch)
-    await dbService.saveProfile(state.profile)
+    await callDbService.saveProfile(state.profile)
   }
 
   async function updateCacheSettings(patch: Partial<CacheSettings>) {
@@ -116,7 +117,7 @@ export function useUserStore() {
       state.profile.cache = { cacheChatImages: true, maxCachedImages: 100 }
     }
     Object.assign(state.profile.cache, patch)
-    await dbService.saveProfile(state.profile)
+    await callDbService.saveProfile(state.profile)
   }
 
   // --- Глобальные контакты ---
@@ -132,12 +133,12 @@ export function useUserStore() {
     else {
       state.peers.unshift(peer)
     }
-    await dbService.savePeer(peer)
+    await callDbService.savePeer(peer)
   }
 
   async function removePeer(peerId: string) {
     state.peers = state.peers.filter(p => p.id !== peerId)
-    await dbService.deletePeer(peerId)
+    await callDbService.deletePeer(peerId)
   }
 
   // --- Управление Группами ---
@@ -210,18 +211,18 @@ export function useUserStore() {
     else {
       state.groups.unshift(plainGroup)
     }
-    await dbService.saveGroup(plainGroup)
+    await callDbService.saveGroup(plainGroup)
   }
 
   async function removeGroup(groupId: string) {
     const target = state.groups.find(g => g.id === groupId)
     state.groups = state.groups.filter(g => g.id !== groupId)
-    await dbService.deleteGroup(groupId)
+    await callDbService.deleteGroup(groupId)
 
     if (target) {
       for (const ch of target.channels) {
         if (ch.coverKey) {
-          await dbService.deleteAsset(ch.coverKey)
+          await mediaDbService.deleteAsset(ch.coverKey)
         }
       }
     }
@@ -250,7 +251,7 @@ export function useUserStore() {
 
     if (!group.channels.some(c => c.id === newChannel.id)) {
       group.channels.push(newChannel)
-      await dbService.saveGroup(group)
+      await callDbService.saveGroup(group)
     }
     return newChannel
   }
@@ -262,7 +263,7 @@ export function useUserStore() {
       return
 
     group.memberIds.push(memberId)
-    await dbService.saveGroup(group)
+    await callDbService.saveGroup(group)
   }
 
   function buildGroupInviteUrl(group: GroupRecord): string {
@@ -285,7 +286,7 @@ export function useUserStore() {
       return
 
     group.memberIds = group.memberIds.filter(id => id !== memberId)
-    await dbService.saveGroup(JSON.parse(JSON.stringify(group)))
+    await callDbService.saveGroup(JSON.parse(JSON.stringify(group)))
   }
 
   async function joinGroupByInviteString(rawInput: string): Promise<GroupRecord | null> {

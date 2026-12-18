@@ -1,6 +1,6 @@
 import type { SoundItem } from '@/utils/defaultSounds'
 import { getAudioContext } from '@/services/audio'
-import { dbService } from '@/services/indexDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 import {
   DEFAULT_SOUNDS_LIST,
   getDefaultSoundUrl,
@@ -37,7 +37,7 @@ class SoundService {
       arrayBuffer = await response.arrayBuffer()
     }
     else {
-      const blob = await dbService.getAssetBlob(key)
+      const blob = await mediaDbService.getAssetBlob(key)
       if (!blob)
         return null
       arrayBuffer = await blob.arrayBuffer()
@@ -94,7 +94,7 @@ class SoundService {
   }
 
   async getAllAvailableSounds(): Promise<SoundItem[]> {
-    const customAssets = await dbService.getAllAssetsByType('sound')
+    const customAssets = await mediaDbService.getAllAssetsByType('sound')
     const customList: SoundItem[] = customAssets.map(item => ({
       key: item.key,
       name: item.name,

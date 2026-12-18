@@ -1,4 +1,4 @@
-<script setup vapor lang="ts">
+<!-- <script setup vapor lang="ts">
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useCallStore } from '@/store/useCallStore'
@@ -31,7 +31,6 @@ const {
       </div>
     </header>
 
-    <!-- Слот под будущий рендерер (4 слоя canvas) -->
     <div class="tabletop-stage__canvas-slot">
       <slot>
         <div class="tabletop-stage__placeholder">
@@ -103,4 +102,4 @@ const {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
-</style>
+</style> -->

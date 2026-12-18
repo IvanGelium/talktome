@@ -1,0 +1,68 @@
+import type { DBSchema, IDBPDatabase } from 'idb'
+import type { TabletopGamepack } from '@/types/apps/tabletop/gamepack'
+import type { TabletopSession } from '@/types/apps/tabletop/session'
+import { openDB } from 'idb'
+import { reactive, toRaw } from 'vue'
+
+const DB_NAME = 'tabletop-db-v1'
+const DB_VERSION = 1
+
+interface TabletopDb extends DBSchema {
+  gamepacks: {
+    key: string
+    value: TabletopGamepack
+    indexes: { 'by-updated': number }
+  }
+  sessions: {
+    key: string
+    value: TabletopSession
+    indexes: { 'by-updated': number }
+  }
+}
+
+class TabletopDbService {
+  private dbPromise: Promise<IDBPDatabase<TabletopDb>>
+
+  constructor() {
+    this.dbPromise = this.initTabletopDb()
+  }
+
+  private initTabletopDb(): Promise<IDBPDatabase<TabletopDb>> {
+    return openDB<TabletopDb>(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains('gamepacks')) {
+          const packStore = db.createObjectStore('gamepacks', { keyPath: 'id' })
+          packStore.createIndex('by-updated', 'updatedAt')
+        }
+        if (!db.objectStoreNames.contains('sessions')) {
+          const sessionStore = db.createObjectStore('sessions', { keyPath: 'id' })
+          sessionStore.createIndex('by-updated', 'updatedAt')
+        }
+      },
+    })
+  }
+
+  async savePack(pack: TabletopGamepack): Promise<void> {
+    const db = await this.dbPromise
+    const cleanPack: TabletopGamepack = JSON.parse(JSON.stringify(toRaw(pack)))
+    cleanPack.updatedAt = Date.now()
+    await db.put('gamepacks', cleanPack)
+  }
+
+  async getPack(id: string): Promise<TabletopGamepack | undefined> {
+    const db = await this.dbPromise
+    return db.get('gamepacks', id)
+  }
+
+  async getAllPacks(): Promise<TabletopGamepack[]> {
+    const db = await this.dbPromise
+    return db.getAllFromIndex('gamepacks', 'by-updated')
+  }
+
+  async deletePack(id: string): Promise<void> {
+    const db = await this.dbPromise
+    await db.delete('gamepacks', id)
+  }
+}
+
+export const tabletopDbService = new TabletopDbService()

@@ -7,7 +7,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { getMicMixerDestination } from '@/services/audio'
-import { dbService } from '@/services/indexDb'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { soundService } from '@/services/soundService'
 import { useCallStore } from '@/store/useCallStore'
 import { useUserStore } from '@/store/useUserStore'
@@ -76,12 +76,12 @@ onChange(async (files) => {
 
   const cleanName = file.name.replace(/\.[^/.]+$/, '').slice(0, 24)
   const key = crypto.randomUUID()
-  await dbService.saveAsset(key, cleanName, 'sound', file)
+  await mediaDbService.saveAsset(key, cleanName, 'sound', file)
   await loadSounds()
 })
 
 async function deleteCustomSound(key: string) {
-  await dbService.deleteAsset(key)
+  await mediaDbService.deleteAsset(key)
   await loadSounds()
 }
 </script>

@@ -1,20 +1,20 @@
 <script setup vapor lang="ts">
 import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
 import { computed, ref, watch } from 'vue'
+import TabletopStage from '@/components/apps/tabletop/tabletopStage.vue'
 import AddVideoModal from '@/components/call/AddVideoModal.vue'
 import ParticipantCard from '@/components/call/ParticipantCard.vue'
 import SoundpadModal from '@/components/call/SoundpadModal.vue'
 import TableTopMiniCard from '@/components/call/TableTopMiniCard.vue'
 import WatchPartyMiniCard from '@/components/call/WatchPartyMiniCard.vue'
 import WatchPartyPlayer from '@/components/call/WatchPartyPlayer.vue'
+
 import AppIcon from '@/components/ui/AppIcon.vue'
+
 import UiButton from '@/components/ui/UiButton.vue'
-
 import UiDialog from '@/components/ui/UiDialog.vue'
-
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { useCallStore } from '@/store/useCallStore'
-import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
 const { peers, upsertPeer } = useUserStore()
@@ -29,9 +29,9 @@ const {
   changePeerVolume,
   leaveCall,
   startWatchParty,
-  // startTabletop,
+  startTabletop,
   toggleWatchPartyMinimized,
-  // toggleTabletopMinimized,
+  toggleTabletopMinimized,
 } = useCallStore()
 
 // const linkCopied = ref(false)
@@ -153,6 +153,7 @@ watch(
     <div v-if="!isInCall" class="empty-stage">
       <h2>Нет активного звонка или чата</h2>
       <p>Выбери комнату слева или создай группу, чтобы позвать друзей</p>
+      <TabletopStage />
     </div>
 
     <!-- Активный звонок -->
@@ -248,7 +249,6 @@ watch(
             <!-- :srcObject.prop="callState.activeScreenStream" -->
           </div>
         </div>
-
         <template v-if="callState.tabletop && !callState.isTabletopMinimized">
           <div v-if="!isCarouselCollapsed" class="participants-carousel">
             <ParticipantCard
@@ -260,7 +260,7 @@ watch(
             />
           </div>
           <div class="tabletop-screen">
-            Настолка
+            <TabletopStage />
           </div>
         </template>
 
@@ -286,14 +286,14 @@ watch(
 
           {{ callState.isMuted ? 'Включить микрофон' : 'Микрофон' }}
         </UiButton>
-        <!--
+
         <UiButton
           :variant="callState.tabletop ? 'primary' : 'secondary'"
           @click="callState.tabletop ? toggleTabletopMinimized() : startTabletop()"
         >
           <AppIcon name="dices" :size="18" />
-          Настолки
-        </UiButton> -->
+          Виртуальный стол
+        </UiButton>
 
         <UiButton
           :variant="callState.watchParty ? 'primary' : 'secondary'"
