@@ -1,19 +1,19 @@
 <script setup vapor lang="ts">
 import type { CallParticipant } from '@/types/call'
 import { computed, ref, watch } from 'vue'
-import TabletopStage from '@/features/tabletop/ui/tabletopStage.vue'
 import AddVideoModal from '@/components/call/AddVideoModal.vue'
 import ParticipantCard from '@/components/call/ParticipantCard.vue'
 import SoundpadModal from '@/components/call/SoundpadModal.vue'
 import TableTopMiniCard from '@/components/call/TableTopMiniCard.vue'
 import WatchPartyMiniCard from '@/components/call/WatchPartyMiniCard.vue'
 import WatchPartyPlayer from '@/components/call/WatchPartyPlayer.vue'
-
 import AppIcon from '@/components/ui/AppIcon.vue'
 
 import UiButton from '@/components/ui/UiButton.vue'
+
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
+import TabletopStage from '@/features/tabletop/ui/tabletopStage.vue'
 import { useCallStore } from '@/store/useCallStore'
 import { useUserStore } from '@/store/useUserStore'
 

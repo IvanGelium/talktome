@@ -2,8 +2,8 @@ import type { ChatFileOffer, ChatMessage, ChatReplyRef } from '@/types/chat'
 // src/stores/useChatStore.ts
 import { computed, reactive, readonly } from 'vue'
 import { PacketCodec } from '@/core/codec'
+import { useGroupSession } from '@/features/groups/session'
 import { useDirectSession } from '@/services/directSession'
-import { useGroupSession } from '@/services/groupSession'
 import { useUserStore } from '@/store/useUserStore'
 
 export type ChatContextMode = 'group-channel' | 'dm' | null

@@ -8,6 +8,7 @@ import { useCallTimer } from '@/composables/useCallTimer'
 import { PacketCodec } from '@/core/codec'
 import { connectCallRoom } from '@/features/call/connectCall'
 import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { useGroupSession } from '@/features/groups/session'
 import {
   getProcessedStream,
   initMicStream,
@@ -16,7 +17,6 @@ import {
   stopMicStream,
 } from '@/services/audio'
 import { callDbService } from '@/services/db/callDb'
-import { useGroupSession } from '@/services/groupSession'
 import {
   broadcastMyState,
   disconnectFromRoom,

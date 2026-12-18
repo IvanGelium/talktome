@@ -1,6 +1,6 @@
 import type { ComputedRef } from 'vue'
 import type { UserIdentity } from '@/core/crypto'
-import type { useGroupSession } from '@/services/groupSession'
+import type { useGroupSession } from '@/features/groups/session'
 import type { PeerStatePayload } from '@/services/rtc'
 import type { CallState } from '@/types/call'
 import type { ChatMessage } from '@/types/chat'
