@@ -1,0 +1,186 @@
+import type { ComputedRef } from 'vue'
+import type { UserIdentity } from '@/core/crypto'
+import type { useGroupSession } from '@/services/groupSession'
+import type { PeerStatePayload } from '@/services/rtc'
+import type { CallState } from '@/types/call'
+import type { ChatMessage } from '@/types/chat'
+import type { GroupRecord, PeerRecord, UserProfile } from '@/types/user'
+import { CryptoEngine } from '@/core/crypto'
+import {
+  applySpeakerToElement,
+  getProcessedStream,
+  playJoinSound,
+  playMessageSound,
+  setMuted,
+  watchStreamVolume,
+} from '@/services/audio'
+import { connectToRoom, setPeerVolume } from '@/services/rtc'
+import { preloadYouTubeApi } from '@/services/videoplayers/youtubeAdapter'
+
+export interface ConnectCallRoomDeps {
+  state: CallState
+  profile: ComputedRef<UserProfile | null>
+  savedPeers: ComputedRef<PeerRecord[]>
+  groupSession: ReturnType<typeof useGroupSession>
+  leaveCall: () => void
+  startTimer: () => void
+  setupAudio: () => Promise<void>
+  loadCallChatHistory: (roomId: string, roomKey: CryptoKey) => Promise<void>
+  persistCallChatMessage: (roomId: string, message: ChatMessage) => Promise<void>
+  getMyPublicState: () => PeerStatePayload
+  setActiveCallRoomKey: (key: CryptoKey | null) => void
+  peerStopWatchers: Map<string, () => void>
+}
+
+export async function connectCallRoom(
+  params: { groupId: string, roomId: string, roomName?: string },
+  targetGroup: GroupRecord,
+  identity: UserIdentity,
+  deps: ConnectCallRoomDeps,
+): Promise<void> {
+  const { state, profile, savedPeers, groupSession, peerStopWatchers } = deps
+
+  deps.leaveCall()
+
+  deps.startTimer()
+  preloadYouTubeApi().catch(() => {})
+  if (!getProcessedStream()) {
+    await deps.setupAudio()
+    if (!getProcessedStream())
+      return
+  }
+
+  const channel = targetGroup.channels.find(item => item.id === params.roomId)
+  state.groupId = targetGroup.id
+  state.roomId = params.roomId
+  state.roomName = params.roomName || channel?.name || `Комната #${params.roomId.slice(0, 6)}`
+  state.isMuted = false
+  setMuted(false)
+
+  // Убеждаемся, что подключены к P2P-лобби этой группы и отмечаем, в какой комнате сидим
+  if (groupSession.state.activeGroupId !== targetGroup.id) {
+    await groupSession.joinGroupSession(targetGroup)
+  }
+  await groupSession.setActiveVoiceChannel(params.roomId)
+
+  const roomKey = await CryptoEngine.importGroupKey(targetGroup.secretKeyBase64)
+  deps.setActiveCallRoomKey(roomKey)
+
+  // Подгружаем историю правого чата этой голосовой комнаты
+  await deps.loadCallChatHistory(params.roomId, roomKey)
+
+  state.myPeerId = await connectToRoom({
+    roomId: params.roomId,
+    identity,
+    roomKey,
+    transportMode: targetGroup.transport.mode,
+    signalingUrl: targetGroup.transport.signalingUrl,
+    nostrRelays: targetGroup.transport.nostrRelays,
+    iceServers: targetGroup.transport.iceServers,
+    localAudioStream: getProcessedStream(),
+    getMyState: () => deps.getMyPublicState(),
+    getWatchPartyState: () => state.watchParty,
+    getTabletopState: () => state.tabletop,
+    callbacks: {
+      onPeerJoin: (peerId) => {
+        if (!state.peers[peerId]) {
+          state.peers[peerId] = {
+            peerId,
+            userId: peerId,
+            nickname: 'Подключение...',
+            avatarId: 'dog',
+            isSpeaking: false,
+            isMuted: false,
+            volume: 100,
+          }
+        }
+        playJoinSound()
+      },
+      onPeerLeave: (peerId) => {
+        const stopWatching = peerStopWatchers.get(peerId)
+        if (stopWatching) {
+          stopWatching()
+          peerStopWatchers.delete(peerId)
+        }
+        if (state.activeSharerId === peerId) {
+          state.activeSharerId = null
+          state.activeScreenStream = null
+        }
+        delete state.peers[peerId]
+      },
+      onPeerStateUpdate: (peerId, data) => {
+        const knownFriend = savedPeers.value.find(peer => peer.id === data.userId)
+        const initialVolume = state.peers[peerId]?.volume ?? knownFriend?.customVolume ?? 100
+
+        state.peers[peerId] = {
+          peerId,
+          userId: data.userId,
+          nickname: data.nickname,
+          avatarId: data.avatarId,
+          isMuted: data.isMuted,
+          isSpeaking: state.peers[peerId]?.isSpeaking ?? false,
+          volume: initialVolume,
+        }
+
+        setPeerVolume(peerId, initialVolume)
+
+        if (data.isSharingScreen) {
+          state.activeSharerId = peerId
+        }
+        else if (state.activeSharerId === peerId) {
+          state.activeSharerId = null
+          state.activeScreenStream = null
+        }
+      },
+      onScreenStream: (peerId, stream) => {
+        state.activeSharerId = stream ? peerId : null
+        state.activeScreenStream = stream
+      },
+      onAudioElementCreated: (_peerId, audioElement) => {
+        applySpeakerToElement(audioElement, profile.value?.audio.outputDeviceId)
+      },
+      onAudioStream: (peerId, stream) => {
+        const stopWatching = peerStopWatchers.get(peerId)
+        if (stopWatching)
+          stopWatching()
+
+        const stop = watchStreamVolume(stream, (isSpeaking) => {
+          if (state.peers[peerId]) {
+            state.peers[peerId].isSpeaking = isSpeaking
+          }
+        })
+        peerStopWatchers.set(peerId, stop)
+      },
+      onChatMessage: (message) => {
+        if (!state.messages.some(item => item.id === message.id)) {
+          state.messages.push(message)
+          playMessageSound()
+          state.messages.sort((a, b) => a.timestamp - b.timestamp)
+          if (state.roomId) {
+            void deps.persistCallChatMessage(state.roomId, message)
+          }
+        }
+      },
+      onChatImage: (messageId, blob) => {
+        const url = URL.createObjectURL(blob)
+        const targetMessage = state.messages.find(item => item.id === messageId)
+        if (targetMessage) {
+          targetMessage.imageUrl = url
+        }
+      },
+      onWatchPartyUpdate: (watchParty) => {
+        state.watchParty = watchParty
+      },
+      onTabletopUpdate: (tabletop) => {
+        state.tabletop = tabletop
+        if (tabletop) {
+          state.isTabletopMinimized = false
+          if (state.watchParty) {
+            state.isWatchPartyMinimized = true
+          }
+        }
+      },
+    },
+  })
+  playJoinSound()
+}

@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import type { CallParticipant } from '@/components/call/ParticipantCard.vue'
+import type { CallParticipant } from '@/types/call'
 import { computed, ref, watch } from 'vue'
 import TabletopStage from '@/components/apps/tabletop/tabletopStage.vue'
 import AddVideoModal from '@/components/call/AddVideoModal.vue'

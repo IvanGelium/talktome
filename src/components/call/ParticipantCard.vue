@@ -1,17 +1,7 @@
 <script setup vapor lang="ts">
+import type { CallParticipant } from '@/types/call'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
-
-export interface CallParticipant {
-  peerId: string // Временный ID пира в Trystero
-  userId: string // Постоянный UUID пользователя
-  nickname: string
-  avatarId: string
-  isSpeaking: boolean
-  isMuted: boolean
-  volume: number // Локальная громкость 0..200%
-  isLocal?: boolean
-}
 
 const props = defineProps<{
   participant: CallParticipant
