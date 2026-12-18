@@ -10,6 +10,9 @@ export class WsSignaling implements SignalingTransport {
   private myPeerId = ''
   private closedByUser = false
   private reconnectTimer: number | null = null
+  private pendingMessages: SignalMessage[] = []
+
+  private static readonly MAX_PENDING_MESSAGES = 100
 
   constructor(private readonly baseUrl: string) {}
 
@@ -37,6 +40,7 @@ export class WsSignaling implements SignalingTransport {
       ws.onopen = () => {
         // Анонсируем себя всем, кто уже сидит в комнате
         this.send({ kind: 'hello', from: this.myPeerId })
+        this.flushPendingMessages()
         resolve()
       }
 
@@ -67,8 +71,10 @@ export class WsSignaling implements SignalingTransport {
       }
 
       ws.onclose = () => {
-        this.ws = null
-        if (!this.closedByUser) {
+        const isCurrentSocket = this.ws === ws
+        if (isCurrentSocket)
+          this.ws = null
+        if (isCurrentSocket && !this.closedByUser) {
           this.scheduleReconnect()
         }
       }
@@ -87,14 +93,34 @@ export class WsSignaling implements SignalingTransport {
   }
 
   send(msg: SignalMessage): void {
+    if (this.closedByUser)
+      return
+
     if (this.ws?.readyState === WebSocket.OPEN) {
       const bytes = this.encoder.encode(JSON.stringify(msg))
+      this.ws.send(bytes)
+      return
+    }
+
+    this.pendingMessages.push(msg)
+    if (this.pendingMessages.length > WsSignaling.MAX_PENDING_MESSAGES)
+      this.pendingMessages.shift()
+  }
+
+  private flushPendingMessages(): void {
+    if (this.ws?.readyState !== WebSocket.OPEN || this.pendingMessages.length === 0)
+      return
+
+    const messages = this.pendingMessages.splice(0)
+    for (const message of messages) {
+      const bytes = this.encoder.encode(JSON.stringify(message))
       this.ws.send(bytes)
     }
   }
 
   disconnect(): void {
     this.closedByUser = true
+    this.pendingMessages = []
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null

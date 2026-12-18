@@ -9,7 +9,11 @@ export interface GroupSyncContext {
   getGroupId: () => string | null
   getGroupKey: () => CryptoKey | null
   getActiveTextChannelId: () => string | null
-  getMessagesSince: (groupId: string, sinceTimestamp: number) => Promise<Bytes[]>
+  getMessagesSince: (
+    groupId: string,
+    sinceTimestamp: number,
+    includeSameTimestamp: boolean,
+  ) => Promise<Bytes[]>
   saveMessage: (record: StoredMessageRecord) => Promise<void>
   sendEncryptedPacket: (params: {
     type: PacketTypeValue
@@ -71,14 +75,65 @@ export function createGroupSyncController(): GroupSyncController {
     switch (packet.type) {
       case PacketType.SYNC_REQ: {
         const sinceString = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-        const sinceTimestamp = Number(sinceString) || 0
+        let sinceTimestamp = 0
+        let seenIds = new Set<string>()
+        try {
+          const parsed = JSON.parse(sinceString) as unknown
+          if (parsed && typeof parsed === 'object') {
+            const cursor = parsed as { sinceTimestamp?: unknown, seenIds?: unknown }
+            sinceTimestamp = Number(cursor.sinceTimestamp) || 0
+            if (Array.isArray(cursor.seenIds)) {
+              seenIds = new Set(cursor.seenIds.filter((id): id is string => typeof id === 'string'))
+            }
+          }
+          else {
+            sinceTimestamp = Number(parsed) || 0
+          }
+        }
+        catch {
+          // Совместимость с запросами старого формата — просто timestamp.
+          sinceTimestamp = Number(sinceString) || 0
+        }
+
         const groupId = context.getGroupId()
         if (!groupId)
           break
 
-        const delta = await context.getMessagesSince(groupId, sinceTimestamp)
-        if (delta.length === 0)
+        let delta = await context.getMessagesSince(
+          groupId,
+          sinceTimestamp,
+          seenIds.size > 0,
+        )
+        if (seenIds.size > 0) {
+          const groupKey = context.getGroupKey()
+          if (groupKey) {
+            const filtered: Bytes[] = []
+            for (const packetBytes of delta) {
+              try {
+                const unpacked = await PacketCodec.unpack(packetBytes, groupKey)
+                if (!seenIds.has(PacketCodec.toHex(unpacked.packetId)))
+                  filtered.push(packetBytes)
+              }
+              catch {
+                filtered.push(packetBytes)
+              }
+            }
+            delta = filtered
+          }
+        }
+
+        if (delta.length === 0) {
+          // Подтверждаем, что у нас уже есть вся история, чтобы получатель не повторял запрос.
+          const compressed = await compressPacketsBundle([])
+          await context.sendEncryptedPacket({
+            type: PacketType.SYNC_DATA,
+            fields: new Map([
+              [TlvTag.RAW_BYTES, compressed],
+            ]),
+            toPeerId: authorHex,
+          })
           break
+        }
 
         const claimKey = `${authorHex}:${sinceTimestamp}`
         if (pendingClaims.has(claimKey))

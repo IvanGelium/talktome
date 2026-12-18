@@ -77,7 +77,7 @@ describe('group sync packet handlers', () => {
 
     await expect(controller.handle(request, 'requester', context)).resolves.toBe(true)
 
-    expect(context.getMessagesSince).toHaveBeenCalledWith('group-1', 100)
+    expect(context.getMessagesSince).toHaveBeenCalledWith('group-1', 100, false)
     expect(scheduleTimeout).toHaveBeenCalledOnce()
     expect(scheduledDelay).toBeGreaterThanOrEqual(50)
     expect(scheduledDelay).toBeLessThan(450)
@@ -94,6 +94,89 @@ describe('group sync packet handlers', () => {
     if (!compressed)
       throw new Error('Expected a compressed sync bundle')
     expect(await decompressPacketsBundle(compressed)).toEqual(packets)
+  })
+
+  it('acknowledges an empty delta so the requester can stop retrying', async () => {
+    const sendEncryptedPacket = vi.fn(async (
+      _params: Parameters<GroupSyncContext['sendEncryptedPacket']>[0],
+    ): Promise<boolean> => true)
+    const scheduleTimeout = vi.fn(() => 1)
+    const context = makeContext({
+      sendEncryptedPacket,
+      scheduleTimeout,
+    })
+    const controller = createGroupSyncController()
+    const request = makePacket(PacketType.SYNC_REQ, [
+      [
+        TlvTag.TEXT,
+        PacketCodec.encodeText('{"sinceTimestamp":100,"seenIds":["abc"]}'),
+      ],
+    ])
+
+    await controller.handle(request, 'requester', context)
+
+    expect(context.getMessagesSince).toHaveBeenCalledWith('group-1', 100, true)
+    expect(scheduleTimeout).not.toHaveBeenCalled()
+    expect(sendEncryptedPacket).toHaveBeenCalledOnce()
+    const reply = sendEncryptedPacket.mock.calls[0]?.[0]
+    expect(reply?.type).toBe(PacketType.SYNC_DATA)
+    expect(reply?.toPeerId).toBe('requester')
+    const compressed = reply?.fields.get(TlvTag.RAW_BYTES)
+    if (!compressed)
+      throw new Error('Expected an empty compressed sync bundle')
+    expect(await decompressPacketsBundle(compressed)).toEqual([])
+  })
+
+  it('filters out messages already present at the boundary timestamp', async () => {
+    let scheduled: (() => void) | undefined
+    const sendEncryptedPacket = vi.fn(async (
+      _params: Parameters<GroupSyncContext['sendEncryptedPacket']>[0],
+    ): Promise<boolean> => true)
+    const message: ChatMessage = {
+      id: 'seen-message',
+      contextId: 'group-1',
+      senderPeerId: 'requester',
+      authorName: 'Alice',
+      avatarId: 'dog',
+      html: 'one',
+      plainText: 'one',
+      timestamp: 1_763_000_000_000,
+    }
+    const seenPacket = await packChatMessage({ identity, groupKey, message })
+    const missingPacket = await packChatMessage({
+      identity,
+      groupKey,
+      message: { ...message, id: 'missing-message', timestamp: 1_763_000_000_001 },
+    })
+    const context = makeContext({
+      getGroupKey: () => groupKey,
+      getMessagesSince: vi.fn(async () => [seenPacket.rawPacket, missingPacket.rawPacket]),
+      scheduleTimeout: vi.fn((callback: () => void) => {
+        scheduled = callback
+        return 1
+      }),
+      sendEncryptedPacket,
+    })
+    const controller = createGroupSyncController()
+    const request = makePacket(PacketType.SYNC_REQ, [
+      [
+        TlvTag.TEXT,
+        PacketCodec.encodeText(JSON.stringify({
+          sinceTimestamp: message.timestamp,
+          seenIds: [seenPacket.packetIdHex],
+        })),
+      ],
+    ])
+
+    await controller.handle(request, 'requester', context)
+    scheduled?.()
+    await vi.waitFor(() => expect(sendEncryptedPacket).toHaveBeenCalledTimes(2))
+
+    const data = sendEncryptedPacket.mock.calls[1]?.[0]
+    const compressed = data?.fields.get(TlvTag.RAW_BYTES)
+    if (!compressed)
+      throw new Error('Expected a compressed sync bundle')
+    expect(await decompressPacketsBundle(compressed)).toEqual([missingPacket.rawPacket])
   })
 
   it('cancels its scheduled timer when another donor claims the same request', async () => {

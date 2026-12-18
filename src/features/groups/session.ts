@@ -50,11 +50,12 @@ let activeGroup: GroupRecord | null = null
 // Защита от дубликатов (на вырост для Gossip-режима)
 const seenPackets = new Set<string>()
 const groupSync = createGroupSyncController()
+let deltaSyncCompleted = true
+let deltaSyncRetryTimer: ReturnType<typeof setTimeout> | null = null
 
 export function useGroupSession() {
   const fileShare = useFileShare()
 
-  let hasRequestedDelta = false
   const userStore = useUserStore()
 
   async function ensureAssetSynced(assetKey?: string, targetPeerId?: string): Promise<void> {
@@ -115,9 +116,8 @@ export function useGroupSession() {
    * 1. Подключиться к P2P-лобби выбранной группы
    */
   async function joinGroupSession(group: GroupRecord): Promise<void> {
-    hasRequestedDelta = false
-
     leaveGroupSession()
+    deltaSyncCompleted = false
 
     const identity = userStore.identity.value
     const profile = userStore.profile.value
@@ -173,9 +173,10 @@ export function useGroupSession() {
         }
       }
 
-      if (!hasRequestedDelta && freshGroup) {
-        hasRequestedDelta = true
+      if (freshGroup) {
+        deltaSyncCompleted = false
         void requestDeltaSync(freshGroup.id)
+        scheduleDeltaSyncRetry(freshGroup.id)
       }
     }
 
@@ -196,6 +197,11 @@ export function useGroupSession() {
    * 2. Отключиться от текущей группы
    */
   function leaveGroupSession(): void {
+    deltaSyncCompleted = true
+    if (deltaSyncRetryTimer !== null) {
+      clearTimeout(deltaSyncRetryTimer)
+      deltaSyncRetryTimer = null
+    }
     groupSync.dispose()
 
     if (groupMesh) {
@@ -345,22 +351,47 @@ export function useGroupSession() {
   }
 
   async function requestDeltaSync(groupId: string): Promise<void> {
-    if (!groupMesh || !activeIdentity || !activeGroupKey)
+    const mesh = groupMesh
+    const identity = activeIdentity
+    const groupKey = activeGroupKey
+    if (!mesh || !identity || !groupKey)
       return
     const existing = await callDbService.getGroupMessages(groupId)
+    if (groupMesh !== mesh || activeGroupKey !== groupKey || activeGroup?.id !== groupId)
+      return
     const lastTs = existing.reduce((max, item) => Math.max(max, item.timestamp), 0)
+    const seenIds = existing
+      .filter(item => item.timestamp === lastTs)
+      .map(item => item.packetIdHex)
     const packet = await PacketCodec.pack({
       type: PacketType.SYNC_REQ,
-      identity: activeIdentity,
-      groupKey: activeGroupKey,
+      identity,
+      groupKey,
       fields: new Map([
         [
           TlvTag.TEXT,
-          PacketCodec.encodeText(String(lastTs)),
+          PacketCodec.encodeText(JSON.stringify({
+            sinceTimestamp: lastTs,
+            seenIds,
+          })),
         ],
       ]),
     })
-    groupMesh.sendPacket(packet)
+    if (groupMesh === mesh)
+      mesh.sendPacket(packet)
+  }
+
+  function scheduleDeltaSyncRetry(groupId: string): void {
+    if (deltaSyncRetryTimer !== null)
+      return
+
+    deltaSyncRetryTimer = setTimeout(() => {
+      deltaSyncRetryTimer = null
+      if (deltaSyncCompleted || activeGroup?.id !== groupId)
+        return
+      void requestDeltaSync(groupId)
+      scheduleDeltaSyncRetry(groupId)
+    }, 3000)
   }
 
   async function broadcastChannelsList(group: GroupRecord, targetPeerId?: string): Promise<void> {
@@ -439,16 +470,24 @@ export function useGroupSession() {
         getGroupId: () => activeGroup?.id ?? null,
         getGroupKey: () => activeGroupKey,
         getActiveTextChannelId: () => userStore.state.activeTextChannelId,
-        getMessagesSince: (groupId, sinceTimestamp) =>
-          callDbService.getMessagesSince(groupId, sinceTimestamp),
+        getMessagesSince: (groupId, sinceTimestamp, includeSameTimestamp) =>
+          callDbService.getMessagesSince(groupId, sinceTimestamp, includeSameTimestamp),
         saveMessage: record => callDbService.saveMessagePacket(record),
         sendEncryptedPacket: sendEncryptedGroupPacket,
         loadChannelHistory,
         scheduleTimeout: (callback, delay) => window.setTimeout(callback, delay),
         cancelTimeout: timer => window.clearTimeout(timer),
       })
-      if (handledSync)
+      if (handledSync) {
+        if (packet.type === PacketType.SYNC_DATA) {
+          deltaSyncCompleted = true
+          if (deltaSyncRetryTimer !== null) {
+            clearTimeout(deltaSyncRetryTimer)
+            deltaSyncRetryTimer = null
+          }
+        }
         return
+      }
 
       const handledMember = await handleMemberPacket(packet, authorHex, {
         onlineMembers: sessionState.onlineMembers,

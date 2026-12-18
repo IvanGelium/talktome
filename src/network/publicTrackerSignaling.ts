@@ -18,6 +18,9 @@ export class PublicTrackerSignaling implements SignalingTransport {
   private announceTimer: number | null = null
   private encoder = new TextEncoder()
   private decoder = new TextDecoder()
+  private pendingMessages: SignalMessage[] = []
+
+  private static readonly MAX_PENDING_MESSAGES = 100
 
   constructor(
     private readonly groupKey: CryptoKey,
@@ -54,6 +57,7 @@ export class PublicTrackerSignaling implements SignalingTransport {
 
       ws.onopen = () => {
         this.sockets.set(url, ws)
+        this.flushPendingMessages()
         resolve()
       }
 
@@ -121,7 +125,26 @@ export class PublicTrackerSignaling implements SignalingTransport {
   }
 
   send(msg: SignalMessage): void {
+    if (this.closedByUser)
+      return
+    if (![
+      ...this.sockets.values(),
+    ].some(ws => ws.readyState === WebSocket.OPEN)) {
+      this.pendingMessages.push(msg)
+      if (this.pendingMessages.length > PublicTrackerSignaling.MAX_PENDING_MESSAGES)
+        this.pendingMessages.shift()
+      return
+    }
     void this.broadcastToTrackers(msg)
+  }
+
+  private flushPendingMessages(): void {
+    if (this.pendingMessages.length === 0)
+      return
+    const messages = this.pendingMessages.splice(0)
+    for (const message of messages) {
+      void this.broadcastToTrackers(message)
+    }
   }
 
   private async broadcastToTrackers(msg: SignalMessage): Promise<void> {
@@ -152,6 +175,7 @@ export class PublicTrackerSignaling implements SignalingTransport {
 
   disconnect(): void {
     this.closedByUser = true
+    this.pendingMessages = []
     if (this.announceTimer !== null) {
       clearInterval(this.announceTimer)
       this.announceTimer = null

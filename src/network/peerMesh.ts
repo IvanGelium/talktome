@@ -10,7 +10,12 @@ interface PeerContext {
   ignoreOffer: boolean
   polite: boolean
   connected: boolean
+  disconnectTimer: ReturnType<typeof setTimeout> | null
+  iceRestartAttempts: number
 }
+
+export const PEER_DISCONNECT_GRACE_MS = 6000
+export const PEER_MAX_ICE_RESTARTS = 2
 
 export class PeerMesh implements RoomNetwork {
   private readonly CHUNK_LIMIT = 16384
@@ -55,6 +60,7 @@ export class PeerMesh implements RoomNetwork {
       this.removePeer(peerId)
     }
     this.activeStreams.clear()
+    this.incomingChunks.clear()
   }
 
   setLocalStream(stream: MediaStream | null): void {
@@ -225,6 +231,8 @@ export class PeerMesh implements RoomNetwork {
       ignoreOffer: false,
       polite,
       connected: false,
+      disconnectTimer: null,
+      iceRestartAttempts: 0,
     }
 
     this.peers.set(remoteId, ctx)
@@ -261,7 +269,7 @@ export class PeerMesh implements RoomNetwork {
     }
 
     pc.onnegotiationneeded = () => {
-      if (!ctx.polite) {
+      if (!ctx.polite && !ctx.makingOffer) {
         void this.createAndSendOffer(remoteId, ctx)
       }
     }
@@ -275,12 +283,55 @@ export class PeerMesh implements RoomNetwork {
 
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState
-      if (state === 'failed' || state === 'closed' || state === 'disconnected') {
+      if (state === 'connected') {
+        if (ctx.disconnectTimer !== null) {
+          clearTimeout(ctx.disconnectTimer)
+          ctx.disconnectTimer = null
+        }
+        ctx.iceRestartAttempts = 0
+      }
+      else if (state === 'closed') {
         this.removePeer(remoteId)
+      }
+      else if (state === 'disconnected' || state === 'failed') {
+        this.schedulePeerRecovery(remoteId, ctx)
       }
     }
 
     return ctx
+  }
+
+  private schedulePeerRecovery(remoteId: string, ctx: PeerContext): void {
+    if (ctx.disconnectTimer !== null)
+      return
+
+    ctx.disconnectTimer = setTimeout(() => {
+      ctx.disconnectTimer = null
+      if (this.peers.get(remoteId) !== ctx)
+        return
+
+      const state = ctx.pc.connectionState
+      if (state === 'connected' || state === 'closed')
+        return
+
+      if (ctx.iceRestartAttempts >= PEER_MAX_ICE_RESTARTS) {
+        this.removePeer(remoteId)
+        return
+      }
+
+      ctx.iceRestartAttempts += 1
+      try {
+        ctx.pc.restartIce()
+      }
+      catch (error) {
+        console.warn(`[PeerMesh] Не удалось перезапустить ICE для ${remoteId}:`, error)
+      }
+
+      if (!ctx.polite && !ctx.makingOffer && ctx.pc.signalingState === 'stable') {
+        void this.createAndSendOffer(remoteId, ctx)
+      }
+      this.schedulePeerRecovery(remoteId, ctx)
+    }, PEER_DISCONNECT_GRACE_MS)
   }
 
   private async createAndSendOffer(remoteId: string, ctx: PeerContext): Promise<void> {
@@ -393,6 +444,10 @@ export class PeerMesh implements RoomNetwork {
     if (!ctx)
       return
 
+    if (ctx.disconnectTimer !== null) {
+      clearTimeout(ctx.disconnectTimer)
+      ctx.disconnectTimer = null
+    }
     this.peers.delete(remoteId)
     ctx.reliable?.close()
     ctx.unreliable?.close()

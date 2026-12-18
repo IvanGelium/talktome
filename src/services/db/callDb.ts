@@ -2,7 +2,7 @@ import type { DBSchema, IDBPDatabase } from 'idb'
 import type { Bytes, UserIdentity } from '@/core/crypto'
 import type { GroupRecord, PeerRecord, RoomRecord, UserProfile } from '@/types/user'
 import { openDB } from 'idb'
-import { reactive, toRaw } from 'vue'
+import { toRaw } from 'vue'
 
 // export const assetVersions = reactive<Record<string, number>>({})
 
@@ -240,13 +240,17 @@ class CallDbService {
   }
 
   /** Получить дельту пакетов новее заданного timestamp (для раздачи при P2P-синке) */
-  async getMessagesSince(groupId: string, sinceTimestamp: number): Promise<Bytes[]> {
+  async getMessagesSince(
+    groupId: string,
+    sinceTimestamp: number,
+    includeSameTimestamp = false,
+  ): Promise<Bytes[]> {
     const db = await this.dbPromise
     const index = db.transaction('messages', 'readonly').store.index('by-group-ts')
     const range = IDBKeyRange.bound(
       [groupId, sinceTimestamp],
       [groupId, Number.MAX_SAFE_INTEGER],
-      true, // Исключаем сам sinceTimestamp, берем строго новее
+      !includeSameTimestamp,
       false,
     )
     const records = await index.getAll(range)
