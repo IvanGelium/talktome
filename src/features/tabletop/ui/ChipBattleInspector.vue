@@ -83,7 +83,7 @@ function saveChanges() {
           <!-- Кольцо статуса (двойная обводка для индикации состояний в бою) -->
           <div class="row-between">
             <span class="label">Индикатор / Кольцо статуса</span>
-            <UiToggle v-model="draftConfig.front.doubleStroke.enabled" />
+            <UiToggle v-model="draftConfig.front.doubleStroke.enabled" theme="tabletop" />
           </div>
 
           <template v-if="draftConfig.front.doubleStroke.enabled">
@@ -93,7 +93,7 @@ function saveChanges() {
             </div>
             <div class="control-group">
               <span class="label">Толщина кольца: {{ draftConfig.front.doubleStroke.width }}px</span>
-              <UiSlider v-model="draftConfig.front.doubleStroke.width" :min="1" :max="12" :step="1" />
+              <UiSlider v-model="draftConfig.front.doubleStroke.width" theme="tabletop" :min="1" :max="12" :step="1" />
             </div>
           </template>
 
@@ -131,7 +131,7 @@ function saveChanges() {
         <button class="cancel-btn" @click="closeInspector">
           Отмена
         </button>
-        <UiButton @click="saveChanges">
+        <UiButton theme="tabletop" @click="saveChanges">
           Применить
         </UiButton>
       </div>

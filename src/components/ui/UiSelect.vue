@@ -7,6 +7,7 @@ export interface SelectOption<V extends string | number = string | number> {
 defineProps<{
   label?: string
   placeholder?: string
+  theme?: 'app' | 'tabletop'
   options: readonly SelectOption[]
 }>()
 
@@ -14,7 +15,7 @@ const model = defineModel<T>({ required: true })
 </script>
 
 <template>
-  <label class="ui-select">
+  <label class="ui-select" :class="{ 'ui-select--tabletop': theme === 'tabletop' }">
     <span v-if="label" class="ui-select__label">{{ label }}</span>
     <div class="ui-select__wrapper">
       <select
@@ -87,5 +88,33 @@ const model = defineModel<T>({ required: true })
   color: var(--text-muted);
   pointer-events: none;
   font-size: var(--text-xs);
+}
+
+.ui-select--tabletop .ui-select__label {
+  color: var(--tt-text-secondary);
+}
+
+.ui-select--tabletop .ui-select__field {
+  background-color: var(--tt-input);
+  border-color: var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  color: var(--tt-text);
+}
+
+.ui-select--tabletop .ui-select__field:focus {
+  border-color: var(--tt-accent);
+}
+
+.ui-select--tabletop .ui-select__field--placeholder {
+  color: var(--tt-text-muted);
+}
+
+.ui-select--tabletop .ui-select__field option {
+  background-color: var(--tt-surface);
+  color: var(--tt-text);
+}
+
+.ui-select--tabletop .ui-select__wrapper::after {
+  color: var(--tt-text-secondary);
 }
 </style>

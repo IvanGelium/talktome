@@ -37,7 +37,7 @@ export interface RtcCallbacks {
   onScreenStream: (peerId: string, stream: MediaStream | null) => void
   onAudioElementCreated?: (peerId: string, audioEl: HTMLAudioElement) => void
   onAudioStream?: (peerId: string, stream: MediaStream) => void
-  onChatMessage?: (message: ChatMessage) => void
+  onChatMessage?: (message: ChatMessage, fromHistory?: boolean) => void
   onChatImage?: (messageId: string, blob: Blob) => void
   onWatchPartyUpdate?: (state: WatchPartySyncState | null) => void
   onTabletopUpdate?: (state: TabletopSyncState | null) => void
@@ -232,7 +232,7 @@ export async function connectToRoom(params: {
                 timestamp: ts,
                 rawPacket: pktBytes,
               })
-              callbacks.onChatMessage?.(msg)
+              callbacks.onChatMessage?.(msg, true)
             }
             catch {}
           }

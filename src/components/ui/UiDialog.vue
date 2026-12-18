@@ -5,11 +5,13 @@ const props = withDefaults(
   defineProps<{
     title?: string
     mode?: 'modal' | 'popup'
+    theme?: 'app' | 'tabletop'
     x?: number
     y?: number
   }>(),
   {
     mode: 'modal',
+    theme: 'app',
   },
 )
 
@@ -76,7 +78,7 @@ function onBackdropClick(e: MouseEvent) {
   <dialog
     ref="dialogRef"
     class="ui-dialog"
-    :class="`ui-dialog--${mode}`"
+    :class="[`ui-dialog--${mode}`, { 'ui-dialog--tabletop': props.theme === 'tabletop' }]"
     :style="mode === 'popup' && x !== undefined && y !== undefined ? { left: `${x}px`, top: `${y}px` } : undefined"
     @close="close"
     @click="onBackdropClick"
@@ -166,5 +168,30 @@ function onBackdropClick(e: MouseEvent) {
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
+}
+
+.ui-dialog--tabletop {
+  border-color: var(--tt-border);
+  border-radius: var(--tt-radius-lg);
+  background-color: var(--tt-surface);
+  color: var(--tt-text);
+  box-shadow: var(--tt-shadow-md);
+}
+
+.ui-dialog--tabletop.ui-dialog--modal::backdrop {
+  background: var(--tt-overlay);
+}
+
+.ui-dialog--tabletop .ui-dialog__title {
+  color: var(--tt-text);
+}
+
+.ui-dialog--tabletop .ui-dialog__close {
+  color: var(--tt-text-muted);
+}
+
+.ui-dialog--tabletop .ui-dialog__close:hover {
+  background-color: var(--tt-surface-hover);
+  color: var(--tt-text);
 }
 </style>

@@ -2,6 +2,7 @@
 withDefaults(
   defineProps<{
     variant?: 'primary' | 'secondary' | 'ghost' | 'danger'
+    theme?: 'app' | 'tabletop'
     size?: 'sm' | 'md'
     type?: 'button' | 'submit' | 'reset'
     disabled?: boolean
@@ -9,6 +10,7 @@ withDefaults(
   }>(),
   {
     variant: 'secondary',
+    theme: 'app',
     size: 'md',
     type: 'button',
     disabled: false,
@@ -25,6 +27,7 @@ withDefaults(
     :class="[
       `ui-button--${variant}`,
       `ui-button--${size}`,
+      { 'ui-button--tabletop': theme === 'tabletop' },
       { 'ui-button--block': block },
     ]"
   >
@@ -117,5 +120,51 @@ withDefaults(
 
 .ui-button--danger:hover:not(:disabled) {
   filter: brightness(1.1);
+}
+
+/* Настольная тема */
+.ui-button--tabletop {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border-radius: var(--tt-radius-md);
+}
+
+.ui-button--tabletop.ui-button--sm {
+  border-radius: var(--tt-radius-sm);
+}
+
+.ui-button--tabletop.ui-button--primary {
+  background-color: var(--tt-accent);
+  color: var(--tt-on-accent);
+  box-shadow: var(--tt-shadow-sm);
+}
+
+.ui-button--tabletop.ui-button--primary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--tt-accent) 86%, white);
+}
+
+.ui-button--tabletop.ui-button--secondary {
+  background-color: var(--tt-surface);
+  color: var(--tt-text);
+  border-color: var(--tt-border);
+  box-shadow: var(--tt-shadow-sm);
+}
+
+.ui-button--tabletop.ui-button--secondary:hover:not(:disabled) {
+  background-color: var(--tt-surface-hover);
+}
+
+.ui-button--tabletop.ui-button--ghost {
+  color: var(--tt-text-secondary);
+}
+
+.ui-button--tabletop.ui-button--ghost:hover:not(:disabled) {
+  background-color: var(--tt-surface-hover);
+  color: var(--tt-text);
+}
+
+.ui-button--tabletop.ui-button--danger {
+  background-color: var(--tt-danger);
+  color: var(--tt-on-danger);
 }
 </style>

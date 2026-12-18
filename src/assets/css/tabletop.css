@@ -13,7 +13,9 @@
   --tt-text-muted: #917d68;
   --tt-accent: #9c5b28;
   --tt-accent-soft: #f0d7b2;
+  --tt-on-accent: #fff8eb;
   --tt-danger: #b3473e;
+  --tt-on-danger: #fff8eb;
   --tt-overlay: rgba(32, 22, 14, 0.55);
   --tt-shadow-sm: 0 2px 6px rgba(73, 48, 22, 0.14);
   --tt-shadow-md: 0 10px 28px rgba(44, 28, 12, 0.2);
@@ -34,7 +36,9 @@
   --tt-text-muted: #95816b;
   --tt-accent: #dba968;
   --tt-accent-soft: rgba(219, 169, 104, 0.18);
+  --tt-on-accent: #1d160f;
   --tt-danger: #e17d70;
+  --tt-on-danger: #1d160f;
   --tt-overlay: rgba(0, 0, 0, 0.62);
   --tt-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
   --tt-shadow-md: 0 12px 34px rgba(0, 0, 0, 0.5);

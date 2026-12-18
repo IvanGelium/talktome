@@ -158,12 +158,12 @@ function handleSaveAsPreset() {
               class="preset-input"
               placeholder="Название пресета (напр. 5d6)"
             >
-            <UiButton @click="handleSaveAsPreset">
+            <UiButton theme="tabletop" @click="handleSaveAsPreset">
               ОК
             </UiButton>
           </div>
 
-          <UiButton class="roll-submit-btn" @click="handleRollPool">
+          <UiButton theme="tabletop" class="roll-submit-btn" @click="handleRollPool">
             Бросить ({{ formatFormula(pool, modifier) }})
           </UiButton>
         </div>

@@ -6,12 +6,14 @@ withDefaults(
     max?: number
     step?: number
     unit?: string
+    theme?: 'app' | 'tabletop'
   }>(),
   {
     min: 0,
     max: 200,
     step: 1,
     unit: '%',
+    theme: 'app',
   },
 )
 
@@ -19,7 +21,7 @@ const model = defineModel<number>({ required: true })
 </script>
 
 <template>
-  <label class="ui-slider">
+  <label class="ui-slider" :class="{ 'ui-slider--tabletop': theme === 'tabletop' }">
     <div v-if="label" class="ui-slider__header">
       <span class="ui-slider__label">{{ label }}</span>
       <span class="ui-slider__value">{{ model }}{{ unit }}</span>
@@ -83,5 +85,25 @@ const model = defineModel<number>({ required: true })
 .ui-slider__input::-webkit-slider-thumb:hover {
   background: var(--primary-hover);
   transform: scale(1.15);
+}
+
+.ui-slider--tabletop .ui-slider__header {
+  color: var(--tt-text-secondary);
+}
+
+.ui-slider--tabletop .ui-slider__value {
+  color: var(--tt-text);
+}
+
+.ui-slider--tabletop .ui-slider__input {
+  background: var(--tt-border);
+}
+
+.ui-slider--tabletop .ui-slider__input::-webkit-slider-thumb {
+  background: var(--tt-accent);
+}
+
+.ui-slider--tabletop .ui-slider__input::-webkit-slider-thumb:hover {
+  background: color-mix(in srgb, var(--tt-accent) 86%, white);
 }
 </style>

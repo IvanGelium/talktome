@@ -6,6 +6,7 @@ import type { CallState } from '@/types/call'
 import type { ChatMessage } from '@/types/chat'
 import type { GroupRecord, PeerRecord, UserProfile } from '@/types/user'
 import { CryptoEngine } from '@/core/crypto'
+import { callUnreadKey, markChatUnread } from '@/features/chat/unread'
 import {
   applySpeakerToElement,
   getProcessedStream,
@@ -17,6 +18,7 @@ import {
 import { mediaDbService } from '@/services/db/mediaDb'
 import { connectToRoom, setPeerVolume } from '@/services/rtc'
 import { preloadYouTubeApi } from '@/services/videoplayers/youtubeAdapter'
+import { useNavigationStore } from '@/store/useNavigationStore'
 
 export interface ConnectCallRoomDeps {
   state: CallState
@@ -41,6 +43,7 @@ export async function connectCallRoom(
   deps: ConnectCallRoomDeps,
 ): Promise<void> {
   const { state, profile, savedPeers, groupSession, peerStopWatchers } = deps
+  const navigation = useNavigationStore()
 
   deps.leaveCall()
   state.isChatCollapsed = await deps.loadCallChatCollapsed(params.roomId)
@@ -154,13 +157,19 @@ export async function connectCallRoom(
         })
         peerStopWatchers.set(peerId, stop)
       },
-      onChatMessage: (message) => {
+      onChatMessage: (message, fromHistory) => {
         if (!state.messages.some(item => item.id === message.id)) {
           state.messages.push(message)
           playMessageSound()
           state.messages.sort((a, b) => a.timestamp - b.timestamp)
           if (state.roomId) {
             void deps.persistCallChatMessage(state.roomId, message)
+          }
+          if (
+            !fromHistory
+            && (navigation.screen.value !== 'call' || state.isChatCollapsed)
+          ) {
+            markChatUnread(callUnreadKey(targetGroup.id, params.roomId))
           }
         }
       },

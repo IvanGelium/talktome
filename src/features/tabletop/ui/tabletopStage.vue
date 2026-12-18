@@ -67,23 +67,23 @@ function getSelectedField() {
     <div v-if="TtApp.state.session" class="settings-panel">
       <div class="settings-header">
         <span class="settings-title">Настройки стола</span>
-        <UiButton class="icon-button" @click="toggleSettings">
+        <UiButton theme="tabletop" class="icon-button" @click="toggleSettings">
           <AppIcon :name="showSettings ? 'chevron-up' : 'chevron-down'" />
         </UiButton>
       </div>
-      <UiButton class="icon-button" @click="TtApp.toggleFullscreen">
+      <UiButton theme="tabletop" class="icon-button" @click="TtApp.toggleFullscreen">
         Полный экран<AppIcon name="maximize" />
       </UiButton>
       <div v-if="showSettings" class="settings-body">
         <!-- Размеры и цвета стола -->
         <div class="field-group">
           <span class="field-label">Ширина: {{ TtApp.state.session.worldSize.x }}</span>
-          <UiSlider v-model="TtApp.state.session.worldSize.x" :min="5" :max="200" :step="1" />
+          <UiSlider v-model="TtApp.state.session.worldSize.x" theme="tabletop" :min="5" :max="200" :step="1" />
         </div>
 
         <div class="field-group">
           <span class="field-label">Высота: {{ TtApp.state.session.worldSize.y }}</span>
-          <UiSlider v-model="TtApp.state.session.worldSize.y" :min="5" :max="200" :step="1" />
+          <UiSlider v-model="TtApp.state.session.worldSize.y" theme="tabletop" :min="5" :max="200" :step="1" />
         </div>
 
         <div class="color-row">
@@ -101,7 +101,7 @@ function getSelectedField() {
 
         <div class="section-header">
           <span class="settings-title">Игровые поля</span>
-          <UiButton @click="openPackPicker">
+          <UiButton theme="tabletop" @click="openPackPicker">
             + Пак
           </UiButton>
         </div>
@@ -141,7 +141,7 @@ function getSelectedField() {
         <div v-if="getSelectedField()" class="selected-field-controls">
           <div class="color-row">
             <span class="field-label">Заблокировать (Lock)</span>
-            <UiToggle v-model="getSelectedField()!.locked" />
+            <UiToggle v-model="getSelectedField()!.locked" theme="tabletop" />
           </div>
 
           <div class="grid-2">
@@ -182,7 +182,7 @@ function getSelectedField() {
 
         <div class="color-row">
           <span class="settings-title">Сетка</span>
-          <UiToggle v-model="TtApp.state.session.grid.enabled" />
+          <UiToggle v-model="TtApp.state.session.grid.enabled" theme="tabletop" />
         </div>
 
         <template v-if="TtApp.state.session.grid.enabled">
@@ -191,6 +191,7 @@ function getSelectedField() {
               <span class="field-label">Форма</span>
               <UiSelect
                 v-model="TtApp.state.session.grid.gridType"
+                theme="tabletop"
                 :options="[
                   { label: 'Квадраты', value: 'quad' },
                   { label: 'Гексы', value: 'hex' },
@@ -202,6 +203,7 @@ function getSelectedField() {
               <span class="field-label">Масштаб (юниты)</span>
               <UiSelect
                 v-model="TtApp.state.session.grid.cellUnits"
+                theme="tabletop"
                 :options="[
                   { label: '1x (1 юнит)', value: 1 },
                   { label: '2x (2 юнита)', value: 2 },
@@ -216,6 +218,7 @@ function getSelectedField() {
               <span class="field-label">Вложенная сетка</span>
               <UiSelect
                 v-model="TtApp.state.session.grid.subdivisions"
+                theme="tabletop"
                 :options="[
                   { label: 'Выкл', value: 1 },
                   { label: '2x (пополам)', value: 2 },
@@ -232,12 +235,12 @@ function getSelectedField() {
 
           <div class="field-group">
             <span class="field-label">Толщина линий: {{ TtApp.state.session.grid.lineWidth }}px</span>
-            <UiSlider v-model="TtApp.state.session.grid.lineWidth" :min="1" :max="5" :step="0.5" />
+            <UiSlider v-model="TtApp.state.session.grid.lineWidth" theme="tabletop" :min="1" :max="5" :step="0.5" />
           </div>
 
           <div class="field-group">
             <span class="field-label">Прозрачность: {{ TtApp.state.session.grid.opacity }}%</span>
-            <UiSlider v-model="TtApp.state.session.grid.opacity" :min="0" :max="100" :step="5" />
+            <UiSlider v-model="TtApp.state.session.grid.opacity" theme="tabletop" :min="0" :max="100" :step="5" />
           </div>
         </template>
       </div>

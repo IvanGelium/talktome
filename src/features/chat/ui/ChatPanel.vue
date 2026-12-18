@@ -51,6 +51,7 @@ const {
   clearImageCache,
   isImageRequestPending,
   requestImage,
+  loadOlderMessages,
 } = useChatPanelActions({
   isMainMode: () => isMainMode.value,
   isDmMode: () => isDmMode.value,
@@ -72,6 +73,13 @@ const hiddenMessagesCount = computed(() =>
     !isMessageDeleted(message.id) && isMessageHidden(message.id),
   ).length,
 )
+const messagesHasOlder = computed(() => {
+  if (isMainMode.value)
+    return isDmMode.value ? directSession.state.hasOlderMessages : groupSession.state.hasOlderMessages
+  return callState.hasOlderMessages
+})
+const loadingOlderMessages = ref(false)
+let skipNextAutoScroll = false
 const chatColorKey = computed(() => {
   if (isMainMode.value) {
     if (isDmMode.value)
@@ -119,6 +127,10 @@ function handleClearImageCache() {
 watch(
   () => activeMessages.value.length,
   async () => {
+    if (skipNextAutoScroll) {
+      skipNextAutoScroll = false
+      return
+    }
     await nextTick()
     if (listRef.value) {
       listRef.value.scrollTop = listRef.value.scrollHeight
@@ -126,6 +138,38 @@ watch(
   },
   { immediate: true },
 )
+
+async function handleLoadOlder() {
+  if (loadingOlderMessages.value || !messagesHasOlder.value)
+    return
+  const list = listRef.value
+  if (!list)
+    return
+
+  const previousHeight = list.scrollHeight
+  const previousScrollTop = list.scrollTop
+  loadingOlderMessages.value = true
+  skipNextAutoScroll = true
+  try {
+    const loaded = await loadOlderMessages()
+    await nextTick()
+    if (loaded && listRef.value) {
+      listRef.value.scrollTop = previousScrollTop + (listRef.value.scrollHeight - previousHeight)
+    }
+  }
+  finally {
+    skipNextAutoScroll = false
+    loadingOlderMessages.value = false
+  }
+}
+
+function handleMessagesScroll() {
+  const list = listRef.value
+  if (!list || loadingOlderMessages.value || !messagesHasOlder.value)
+    return
+  if (list.scrollTop <= 80)
+    void handleLoadOlder()
+}
 </script>
 
 <template>
@@ -231,7 +275,21 @@ watch(
       <video ref="remoteScreenVideo" autoplay playsinline class="dm-screen-video" />
     </div>
 
-    <div v-if="!roomChatCollapsed" ref="listRef" class="chat-panel__messages">
+    <div
+      v-if="!roomChatCollapsed"
+      ref="listRef"
+      class="chat-panel__messages"
+      @scroll="handleMessagesScroll"
+    >
+      <button
+        v-if="messagesHasOlder"
+        type="button"
+        class="chat-history-more"
+        :disabled="loadingOlderMessages"
+        @click="handleLoadOlder"
+      >
+        {{ loadingOlderMessages ? 'Загружаю…' : 'Загрузить ещё 150' }}
+      </button>
       <div v-if="!activeMessages.length" class="chat-panel__empty">
         Сообщений пока нет. Напиши первым!
       </div>
@@ -491,6 +549,20 @@ watch(
   text-align: center;
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+
+.chat-history-more {
+  align-self: center;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  padding: 2px 8px;
+}
+
+.chat-history-more:hover:not(:disabled) {
+  color: var(--primary);
 }
 
 .chat-msg {

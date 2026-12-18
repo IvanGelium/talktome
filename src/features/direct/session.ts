@@ -1,6 +1,7 @@
 import type { PacketTypeValue } from '@/core/codec'
 import type { Bytes, UserIdentity } from '@/core/crypto'
 import type { MicrophoneLease } from '@/services/audio'
+import type { MessageHistoryCursor, StoredMessageRecord } from '@/services/db/callDb'
 import type { ChatMessage } from '@/types/chat'
 import type { GroupTransportConfig } from '@/types/network'
 import type { PeerRecord } from '@/types/user'
@@ -9,14 +10,16 @@ import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
 import { microphoneOptionsFromProfile } from '@/features/call/microphoneOptions'
 import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { dmUnreadKey, markChatUnread } from '@/features/chat/unread'
 import { isDirectChatBlockedByCall } from '@/features/direct/chatGuard'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
 import { acquireMicrophone, getAudioContext, playMessageSound } from '@/services/audio'
-import { callDbService } from '@/services/db/callDb'
+import { callDbService, MESSAGE_PAGE_SIZE } from '@/services/db/callDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { useFileShare } from '@/services/fileShare'
+import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
 export type DirectCallStatus = 'idle' | 'calling' | 'ringing' | 'in-call'
@@ -25,6 +28,7 @@ interface DirectSessionState {
   activeFriendId: string | null
   isFriendOnline: boolean
   messages: ChatMessage[]
+  hasOlderMessages: boolean
   callStatus: DirectCallStatus
   incomingCallFrom: PeerRecord | null
   remoteScreenStream: MediaStream | null
@@ -35,6 +39,7 @@ const dmState = reactive<DirectSessionState>({
   activeFriendId: null,
   isFriendOnline: false,
   messages: [],
+  hasOlderMessages: false,
   callStatus: 'idle',
   incomingCallFrom: null,
   remoteScreenStream: null,
@@ -45,6 +50,7 @@ let dmMesh: PeerMesh | null = null
 let inboxSignaling: WsSignaling | PublicTrackerSignaling | null = null
 let activeDmKey: CryptoKey | null = null
 let activeFriendId: string | null = null
+let dmHistoryCursor: MessageHistoryCursor | null = null
 let localAudioStream: MediaStream | null = null
 let directMicrophoneLease: MicrophoneLease | null = null
 let localScreenStream: MediaStream | null = null
@@ -95,6 +101,7 @@ function optimizeOpusSdp(sdp: string): string {
 export function useDirectSession() {
   const userStore = useUserStore()
   const fileShare = useFileShare()
+  const navigation = useNavigationStore()
 
   async function startPersonalInbox(transport?: GroupTransportConfig): Promise<void> {
     stopPersonalInbox()
@@ -224,6 +231,8 @@ export function useDirectSession() {
     dmState.activeFriendId = null
     dmState.isFriendOnline = false
     dmState.messages = []
+    dmState.hasOlderMessages = false
+    dmHistoryCursor = null
     dmState.errorMsg = null
   }
 
@@ -484,6 +493,8 @@ export function useDirectSession() {
         })
         dmState.messages.push(msg)
         playMessageSound()
+        if (navigation.screen.value !== 'dm')
+          markChatUnread(dmUnreadKey(authorHex))
       }
       else if (packet.type === PacketType.CHAT_IMAGE) {
         const messageId = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
@@ -593,8 +604,10 @@ export function useDirectSession() {
       console.warn('[DirectSession] Ошибка пакета:', err)
     }
   }
-  async function loadDirectHistory(contextId: string, pairKey: CryptoKey): Promise<void> {
-    const records = await callDbService.getGroupMessages(contextId)
+  async function decodeDirectHistory(
+    records: StoredMessageRecord[],
+    pairKey: CryptoKey,
+  ): Promise<ChatMessage[]> {
     const list: ChatMessage[] = []
     for (const rec of records) {
       try {
@@ -611,11 +624,56 @@ export function useDirectSession() {
       }
       catch {}
     }
+    return list.sort((a, b) => a.timestamp - b.timestamp)
+  }
+
+  async function loadDirectHistory(contextId: string, pairKey: CryptoKey): Promise<void> {
+    const records = await callDbService.getMessagesPage(contextId, 'dm', {
+      limit: MESSAGE_PAGE_SIZE + 1,
+    })
+    const page = records.length > MESSAGE_PAGE_SIZE
+      ? records.slice(-MESSAGE_PAGE_SIZE)
+      : records
+    const list = await decodeDirectHistory(page, pairKey)
     for (const msg of dmState.messages) {
       if (msg.imageUrl)
         URL.revokeObjectURL(msg.imageUrl)
     }
-    dmState.messages = list.sort((a, b) => a.timestamp - b.timestamp)
+    dmState.messages = list
+    dmHistoryCursor = page[0]
+      ? { timestamp: page[0].timestamp, packetIdHex: page[0].packetIdHex }
+      : null
+    dmState.hasOlderMessages = records.length > MESSAGE_PAGE_SIZE
+  }
+
+  async function loadOlderDirectMessages(): Promise<boolean> {
+    const profile = userStore.profile.value
+    if (!activeFriendId || !activeDmKey || !dmHistoryCursor || !profile)
+      return false
+
+    const { contextId } = await derivePairSecrets(profile.id, activeFriendId)
+    const records = await callDbService.getMessagesPage(contextId, 'dm', {
+      before: dmHistoryCursor,
+      limit: MESSAGE_PAGE_SIZE + 1,
+    })
+    if (records.length === 0) {
+      dmState.hasOlderMessages = false
+      return false
+    }
+
+    const page = records.length > MESSAGE_PAGE_SIZE
+      ? records.slice(-MESSAGE_PAGE_SIZE)
+      : records
+    const list = await decodeDirectHistory(page, activeDmKey)
+    dmHistoryCursor = page[0]
+      ? { timestamp: page[0].timestamp, packetIdHex: page[0].packetIdHex }
+      : dmHistoryCursor
+    dmState.messages = [
+      ...list,
+      ...dmState.messages,
+    ]
+    dmState.hasOlderMessages = records.length > MESSAGE_PAGE_SIZE
+    return list.length > 0
   }
   async function requestDmDeltaSync(
     contextId: string,
@@ -713,6 +771,7 @@ export function useDirectSession() {
     openDirectChat,
     closeDirectChat,
     sendDirectMessage,
+    loadOlderDirectMessages,
     startDirectCall,
     acceptDirectCall,
     endDirectCall,

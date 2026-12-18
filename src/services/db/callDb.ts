@@ -7,9 +7,10 @@ import { toRaw } from 'vue'
 // export const assetVersions = reactive<Record<string, number>>({})
 
 const DB_NAME = 'talktome-db-v1'
-const DB_VERSION = 3
+const DB_VERSION = 4
 // const MAX_MEDIA_FILES = 100
 const MAX_MESSAGES_PER_GROUP = 10_000
+export const MESSAGE_PAGE_SIZE = 150
 
 export interface BackupDump {
   version: number
@@ -35,6 +36,11 @@ export interface CallUiStateRecord {
   roomId: string
   chatCollapsed: boolean
   updatedAt: number
+}
+
+export interface MessageHistoryCursor {
+  timestamp: number
+  packetIdHex: string
 }
 
 interface TalkToMeDB extends DBSchema {
@@ -66,6 +72,7 @@ interface TalkToMeDB extends DBSchema {
     value: StoredMessageRecord
     indexes: {
       'by-group-ts': [string, number]
+      'by-group-channel-ts': [string, string, number, string]
     }
   }
   callUi: {
@@ -109,7 +116,7 @@ class CallDbService {
 
   private initCallDb(): Promise<IDBPDatabase<TalkToMeDB>> {
     return openDB<TalkToMeDB>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
+      upgrade(db, _oldVersion, _newVersion, transaction) {
         if (!db.objectStoreNames.contains('profile')) {
           db.createObjectStore('profile')
         }
@@ -131,6 +138,23 @@ class CallDbService {
         if (!db.objectStoreNames.contains('messages')) {
           const msgStore = db.createObjectStore('messages', { keyPath: 'packetIdHex' })
           msgStore.createIndex('by-group-ts', ['groupId', 'timestamp'])
+          msgStore.createIndex('by-group-channel-ts', [
+            'groupId',
+            'channelIdHex',
+            'timestamp',
+            'packetIdHex',
+          ])
+        }
+        else {
+          const msgStore = transaction.objectStore('messages')
+          if (!msgStore.indexNames.contains('by-group-channel-ts')) {
+            msgStore.createIndex('by-group-channel-ts', [
+              'groupId',
+              'channelIdHex',
+              'timestamp',
+              'packetIdHex',
+            ])
+          }
         }
         if (!db.objectStoreNames.contains('callUi')) {
           db.createObjectStore('callUi', { keyPath: 'roomId' })
@@ -250,6 +274,44 @@ class CallDbService {
     const index = db.transaction('messages', 'readonly').store.index('by-group-ts')
     const range = IDBKeyRange.bound([groupId, 0], [groupId, Number.MAX_SAFE_INTEGER])
     return index.getAll(range)
+  }
+
+  /**
+   * Последняя страница сообщений конкретного канала в хронологическом порядке.
+   * `before` — первое (самое старое) сообщение уже загруженной страницы.
+   */
+  async getMessagesPage(
+    groupId: string,
+    channelIdHex: string,
+    options: { limit: number, before?: MessageHistoryCursor },
+  ): Promise<StoredMessageRecord[]> {
+    const db = await this.dbPromise
+    const tx = db.transaction('messages', 'readonly')
+    const store = tx.store
+    const index = store.index('by-group-channel-ts')
+    const lower = [groupId, channelIdHex, 0, '']
+    const upper = options.before
+      ? [
+          groupId,
+          channelIdHex,
+          options.before.timestamp,
+          options.before.packetIdHex,
+        ]
+      : [
+          groupId,
+          channelIdHex,
+          Number.MAX_SAFE_INTEGER,
+          '\uFFFF',
+        ]
+    const range = IDBKeyRange.bound(lower, upper, false, Boolean(options.before))
+    const result: StoredMessageRecord[] = []
+    let cursor = await index.openCursor(range, 'prev')
+    while (cursor && result.length < options.limit) {
+      result.push(cursor.value)
+      cursor = await cursor.continue()
+    }
+    await tx.done
+    return result.reverse()
   }
 
   /** Получить дельту пакетов новее заданного timestamp (для раздачи при P2P-синке) */

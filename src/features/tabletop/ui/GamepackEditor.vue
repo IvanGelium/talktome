@@ -213,7 +213,7 @@ function handleRemoveBackTpl(id: string) {
       <div class="sidebar-section">
         <div class="section-header">
           <span class="section-title">Геймпак</span>
-          <UiButton @click="PackEditorApp.saveCurrentPack()">
+          <UiButton theme="tabletop" @click="PackEditorApp.saveCurrentPack()">
             Сохранить
           </UiButton>
         </div>
@@ -250,7 +250,7 @@ function handleRemoveBackTpl(id: string) {
         <div class="sidebar-section">
           <div class="section-header">
             <span class="section-title">Команды ({{ PackEditorApp.state.pack.teams.length }})</span>
-            <UiButton class="icon-button" @click="PackEditorApp.addTeam()">
+            <UiButton theme="tabletop" class="icon-button" @click="PackEditorApp.addTeam()">
               <AppIcon name="plus" />
             </UiButton>
           </div>
@@ -270,7 +270,7 @@ function handleRemoveBackTpl(id: string) {
         <div class="sidebar-section">
           <div class="section-header">
             <span class="section-title">Поля сцены ({{ PackEditorApp.state.pack.sceneFields.length }})</span>
-            <UiButton class="icon-button" @click="triggerFileUpload">
+            <UiButton theme="tabletop" class="icon-button" @click="triggerFileUpload">
               <AppIcon name="plus" />
             </UiButton>
             <input ref="fileInputRef" type="file" accept="image/*" class="hidden-input" @change="onFileSelected">
@@ -294,6 +294,7 @@ function handleRemoveBackTpl(id: string) {
           <!-- Настройки выбранного поля -->
           <div v-if="selectedSceneField && selectedFieldTemplate" class="sub-box">
             <UiSelect
+              theme="tabletop"
               :model-value="selectedFieldTemplate.patternType"
               :options="patternOptions"
               @update:model-value="updateFieldPattern"
@@ -326,8 +327,8 @@ function handleRemoveBackTpl(id: string) {
           <span class="section-title">Фишки на сцене ({{ PackEditorApp.state.pack.sceneChips.length }})</span>
 
           <div v-if="chipTemplateOptions.length > 0" class="spawn-row">
-            <UiSelect v-model="chipToSpawnId" :options="chipTemplateOptions" placeholder="Выберите фишку" />
-            <UiButton class="icon-button" @click="handleSpawnChipToScene">
+            <UiSelect v-model="chipToSpawnId" theme="tabletop" :options="chipTemplateOptions" placeholder="Выберите фишку" />
+            <UiButton theme="tabletop" class="icon-button" @click="handleSpawnChipToScene">
               <AppIcon name="plus" />
             </UiButton>
           </div>
@@ -354,12 +355,13 @@ function handleRemoveBackTpl(id: string) {
 
             <div class="control-group">
               <span class="control-label">Поворот: {{ selectedSceneChip.rotation }}°</span>
-              <UiSlider v-model="selectedSceneChip.rotation" :min="0" :max="360" :step="15" />
+              <UiSlider v-model="selectedSceneChip.rotation" theme="tabletop" :min="0" :max="360" :step="15" />
             </div>
 
             <div class="control-group">
               <span class="control-label">Команда владельца</span>
               <UiSelect
+                theme="tabletop"
                 :model-value="selectedSceneChip.teamId ?? ''"
                 :options="teamOptions"
                 @update:model-value="(v: string) => (selectedSceneChip!.teamId = v || undefined)"
@@ -368,12 +370,12 @@ function handleRemoveBackTpl(id: string) {
 
             <div class="row-between">
               <span class="control-label">Стартово перевернута</span>
-              <UiToggle v-model="selectedSceneChip.isFlipped" />
+              <UiToggle v-model="selectedSceneChip.isFlipped" theme="tabletop" />
             </div>
 
             <div class="row-between">
               <span class="control-label">Только для мастера (GM)</span>
-              <UiToggle v-model="selectedSceneChip.gmOnly" />
+              <UiToggle v-model="selectedSceneChip.gmOnly" theme="tabletop" />
             </div>
           </div>
         </div>
@@ -384,7 +386,7 @@ function handleRemoveBackTpl(id: string) {
         <div class="sidebar-section">
           <div class="section-header">
             <span class="section-title">Шаблоны фишек</span>
-            <UiButton class="icon-button" @click="handleAddChipTpl">
+            <UiButton theme="tabletop" class="icon-button" @click="handleAddChipTpl">
               <AppIcon name="plus" />
             </UiButton>
           </div>
@@ -411,7 +413,7 @@ function handleRemoveBackTpl(id: string) {
         <div class="sidebar-section">
           <div class="section-header">
             <span class="section-title">Шаблоны рубашек</span>
-            <UiButton class="icon-button" @click="handleAddBackTpl">
+            <UiButton theme="tabletop" class="icon-button" @click="handleAddBackTpl">
               <AppIcon name="plus" />
             </UiButton>
           </div>

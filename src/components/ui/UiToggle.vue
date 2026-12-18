@@ -2,6 +2,7 @@
 defineProps<{
   label?: string
   description?: string
+  theme?: 'app' | 'tabletop'
   modelValue?: boolean
 }>()
 
@@ -11,7 +12,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <label class="ui-toggle">
+  <label class="ui-toggle" :class="{ 'ui-toggle--tabletop': theme === 'tabletop' }">
     <div v-if="label || description" class="ui-toggle__text">
       <span v-if="label" class="ui-toggle__label">{{ label }}</span>
       <span v-if="description" class="ui-toggle__desc">{{ description }}</span>
@@ -89,5 +90,32 @@ const emit = defineEmits<{
 
 .ui-toggle__native:checked + .ui-toggle__track .ui-toggle__thumb {
   transform: translateX(18px);
+}
+
+.ui-toggle--tabletop .ui-toggle__label {
+  color: var(--tt-text);
+}
+
+.ui-toggle--tabletop .ui-toggle__desc {
+  color: var(--tt-text-secondary);
+}
+
+.ui-toggle--tabletop .ui-toggle__track {
+  background: var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.ui-toggle--tabletop .ui-toggle__thumb {
+  background: var(--tt-input);
+  box-shadow: var(--tt-shadow-sm);
+  border-radius: var(--tt-radius-sm);
+}
+
+.ui-toggle--tabletop .ui-toggle__native:checked + .ui-toggle__track {
+  background: var(--tt-accent);
+}
+
+.ui-toggle--tabletop .ui-toggle__native:checked + .ui-toggle__track .ui-toggle__thumb {
+  background: var(--tt-on-accent);
 }
 </style>

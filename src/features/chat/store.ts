@@ -1,6 +1,7 @@
 import type { ChatFileOffer, ChatMessage, ChatReplyRef } from '@/types/chat'
 import { computed, reactive, readonly } from 'vue'
 import { PacketCodec } from '@/core/codec'
+import { clearChatUnread, dmUnreadKey, groupTextUnreadKey } from '@/features/chat/unread'
 import { useDirectSession } from '@/features/direct/session'
 import { useGroupSession } from '@/features/groups/session'
 import { useUserStore } from '@/store/useUserStore'
@@ -71,6 +72,7 @@ export function useChatStore() {
     else {
       await groupSession.loadChannelHistory(groupId, channelId)
     }
+    clearChatUnread(groupTextUnreadKey(groupId, channelId))
   }
 
   /** Открыть личную переписку 1-на-1 с пиром */
@@ -85,6 +87,7 @@ export function useChatStore() {
     state.activeFriendId = friendId
     state.activeChannelId = null
     state.replyingTo = null
+    clearChatUnread(dmUnreadKey(friendId))
     return true
   }
 

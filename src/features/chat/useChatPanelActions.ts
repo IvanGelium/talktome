@@ -18,7 +18,12 @@ export interface ChatPanelActionsOptions {
 
 export function useChatPanelActions(options: ChatPanelActionsOptions) {
   const userStore = useUserStore()
-  const { postChatMessage, requestCallImage, state: callState } = useCallStore()
+  const {
+    postChatMessage,
+    requestCallImage,
+    loadOlderCallMessages,
+    state: callState,
+  } = useCallStore()
   const chatStore = useChatStore()
   const directSession = useDirectSession()
   const fileShare = useFileShare()
@@ -170,6 +175,15 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
     }, 2500)
   }
 
+  async function loadOlderMessages(): Promise<boolean> {
+    if (options.isMainMode()) {
+      if (options.isDmMode())
+        return directSession.loadOlderDirectMessages()
+      return groupSession.loadOlderGroupMessages()
+    }
+    return loadOlderCallMessages()
+  }
+
   return {
     userStore,
     fileShare,
@@ -188,5 +202,6 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
     clearImageCache,
     isImageRequestPending,
     requestImage,
+    loadOlderMessages,
   }
 }

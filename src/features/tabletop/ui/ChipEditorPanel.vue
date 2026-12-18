@@ -159,7 +159,7 @@ function removeStamp(id: string) {
         <span class="badge-label">Пропорции: {{ aspectW }}×{{ aspectH }} юн.</span>
         <div class="guide-toggle">
           <span class="control-label">Рамка якорей</span>
-          <UiToggle v-model="showGuide" />
+          <UiToggle v-model="showGuide" theme="tabletop" />
         </div>
       </div>
 
@@ -224,12 +224,12 @@ function removeStamp(id: string) {
 
           <div class="row-between">
             <span class="control-label">Переворачиваемая</span>
-            <UiToggle v-model="chip.flippable" />
+            <UiToggle v-model="chip.flippable" theme="tabletop" />
           </div>
 
           <div v-if="chip.flippable" class="control-group">
             <span class="control-label">Рубашка (совпадающие)</span>
-            <UiSelect v-model="chip.backId" :options="compatibleBacks" placeholder="Выберите рубашку" />
+            <UiSelect v-model="chip.backId" theme="tabletop" :options="compatibleBacks" placeholder="Выберите рубашку" />
           </div>
         </template>
       </div>
@@ -239,12 +239,14 @@ function removeStamp(id: string) {
         <span class="section-title">Базовая форма</span>
 
         <UiSelect
+          theme="tabletop"
           :model-value="activeSide.base.shapeId"
           :options="baseShapeOptions"
           @update:model-value="onBaseShapeChange"
         />
 
         <UiSelect
+          theme="tabletop"
           :model-value="activeSide.base.pattern"
           :options="patternOptions"
           @update:model-value="(v: string) => updatePattern(activeSide!.base, v)"
@@ -265,18 +267,18 @@ function removeStamp(id: string) {
           <span class="control-label">Обводка ({{ activeSide.base.strokeWidth }}px)</span>
           <input v-model="activeSide.base.strokeColor" type="color" class="color-picker">
         </div>
-        <UiSlider v-model="activeSide.base.strokeWidth" :min="0" :max="16" :step="1" />
+        <UiSlider v-model="activeSide.base.strokeWidth" theme="tabletop" :min="0" :max="16" :step="1" />
 
         <div class="row-between">
           <span class="control-label">Двойной контур</span>
-          <UiToggle v-model="activeSide.doubleStroke.enabled" />
+          <UiToggle v-model="activeSide.doubleStroke.enabled" theme="tabletop" />
         </div>
         <template v-if="activeSide.doubleStroke.enabled">
           <div class="row-between">
             <span class="control-label">Цвет внешнего контура</span>
             <input v-model="activeSide.doubleStroke.color" type="color" class="color-picker">
           </div>
-          <UiSlider v-model="activeSide.doubleStroke.width" :min="1" :max="12" :step="1" />
+          <UiSlider v-model="activeSide.doubleStroke.width" theme="tabletop" :min="1" :max="12" :step="1" />
         </template>
       </div>
 
@@ -286,6 +288,7 @@ function removeStamp(id: string) {
 
         <div class="grid-2">
           <UiSelect
+            theme="tabletop"
             :model-value="activeSide.anchorBox.type"
             :options="[
               { label: 'Квадрат (Quad)', value: 'quad' },
@@ -295,23 +298,23 @@ function removeStamp(id: string) {
           />
           <div class="row-between">
             <span class="control-label">Lock W=H</span>
-            <UiToggle v-model="activeSide.anchorBox.lock" />
+            <UiToggle v-model="activeSide.anchorBox.lock" theme="tabletop" />
           </div>
         </div>
 
         <div class="control-group">
           <span class="control-label">Ширина W: {{ activeSide.anchorBox.w }}</span>
-          <UiSlider v-model="activeSide.anchorBox.w" :min="20" :max="200" :step="2" />
+          <UiSlider v-model="activeSide.anchorBox.w" theme="tabletop" :min="20" :max="200" :step="2" />
         </div>
 
         <div v-if="!activeSide.anchorBox.lock" class="control-group">
           <span class="control-label">Высота H: {{ activeSide.anchorBox.h }}</span>
-          <UiSlider v-model="activeSide.anchorBox.h" :min="20" :max="200" :step="2" />
+          <UiSlider v-model="activeSide.anchorBox.h" theme="tabletop" :min="20" :max="200" :step="2" />
         </div>
 
         <div class="control-group">
           <span class="control-label">Поворот рамки: {{ activeSide.anchorBox.rot }}°</span>
-          <UiSlider v-model="activeSide.anchorBox.rot" :min="0" :max="360" :step="5" />
+          <UiSlider v-model="activeSide.anchorBox.rot" theme="tabletop" :min="0" :max="360" :step="5" />
         </div>
       </div>
 
@@ -319,7 +322,7 @@ function removeStamp(id: string) {
       <div class="section">
         <div class="row-between">
           <span class="section-title">Штампы ({{ activeSide.stamps.length }})</span>
-          <UiButton class="icon-button" @click="addStamp">
+          <UiButton theme="tabletop" class="icon-button" @click="addStamp">
             <AppIcon name="plus" />
           </UiButton>
         </div>
@@ -342,12 +345,12 @@ function removeStamp(id: string) {
         <div v-if="selectedStamp" class="sub-box">
           <div class="control-group">
             <span class="control-label">Позиция (Слот)</span>
-            <UiSelect v-model="selectedStamp.slot" :options="slotOptions" />
+            <UiSelect v-model="selectedStamp.slot" theme="tabletop" :options="slotOptions" />
           </div>
 
           <div class="control-group">
             <span class="control-label">Иконка штампа</span>
-            <UiSelect v-model="selectedStamp.shapeId" :options="shapeOptions" />
+            <UiSelect v-model="selectedStamp.shapeId" theme="tabletop" :options="shapeOptions" />
           </div>
 
           <div class="grid-2">
@@ -374,12 +377,12 @@ function removeStamp(id: string) {
 
           <div class="control-group">
             <span class="control-label">Масштаб: {{ selectedStamp.scale }}</span>
-            <UiSlider v-model="selectedStamp.scale" :min="0.1" :max="1.5" :step="0.05" />
+            <UiSlider v-model="selectedStamp.scale" theme="tabletop" :min="0.1" :max="1.5" :step="0.05" />
           </div>
 
           <div class="control-group">
             <span class="control-label">Поворот: {{ selectedStamp.rotation }}°</span>
-            <UiSlider v-model="selectedStamp.rotation" :min="0" :max="360" :step="5" />
+            <UiSlider v-model="selectedStamp.rotation" theme="tabletop" :min="0" :max="360" :step="5" />
           </div>
         </div>
       </div>
@@ -388,7 +391,7 @@ function removeStamp(id: string) {
       <div v-if="mode === 'chip' && activeSide.cardLayout" class="section">
         <div class="row-between">
           <span class="section-title">Карточный текст (ККИ)</span>
-          <UiToggle v-model="activeSide.cardLayout.enabled" />
+          <UiToggle v-model="activeSide.cardLayout.enabled" theme="tabletop" />
         </div>
 
         <template v-if="activeSide.cardLayout.enabled">

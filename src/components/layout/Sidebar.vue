@@ -7,6 +7,13 @@ import UiButton from '@/components/ui/UiButton.vue'
 import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
 import { useChatStore } from '@/features/chat/store'
+import {
+  callUnreadKey,
+  dmUnreadKey,
+  getGroupUnreadCount,
+  groupTextUnreadKey,
+  unreadCounts,
+} from '@/features/chat/unread'
 import { useGroupSession } from '@/features/groups/session'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
@@ -20,6 +27,9 @@ const toast = useToast()
 
 const SIDEBAR_COLLAPSED_KEY = 'talktome:sidebar-collapsed'
 const sidebarCollapsed = ref(readSidebarCollapsed())
+// Состояние открытых аккордеонов групп
+const expandedGroups = reactive<Record<string, boolean>>({})
+const copiedGroupId = ref<string | null>(null)
 
 function readSidebarCollapsed(): boolean {
   try {
@@ -38,9 +48,24 @@ function toggleSidebar() {
   catch {}
 }
 
-// Состояние открытых аккордеонов групп
-const expandedGroups = reactive<Record<string, boolean>>({})
-const copiedGroupId = ref<string | null>(null)
+function formatUnreadCount(count: number): string {
+  return count > 99
+    ? '99+'
+    : String(count)
+}
+
+function groupInitial(name: string): string {
+  return name.trim().charAt(0).toUpperCase() || '#'
+}
+
+async function handleCollapsedGroupClick(group: GroupRecord) {
+  toggleSidebar()
+  expandedGroups[group.id] = true
+  if (groupSession.state.activeGroupId !== group.id) {
+    userStore.selectGroup(group.id)
+    await groupSession.joinGroupSession(group)
+  }
+}
 
 // Автоматически раскрываем активную группу
 watch(
@@ -197,6 +222,27 @@ function getGroupMembersDisplay(group: GroupRecord) {
       </button>
     </div>
 
+    <div v-if="sidebarCollapsed && userStore.groups.value.length" class="collapsed-groups">
+      <button
+        v-for="group in userStore.groups.value"
+        :key="group.id"
+        type="button"
+        class="collapsed-group"
+        :title="group.name"
+        :aria-label="group.name"
+        @click="handleCollapsedGroupClick(group)"
+      >
+        <IdbImage v-if="group.coverKey" :file-key="group.coverKey" store-type="assets" />
+        <span v-else class="collapsed-group__letter">{{ groupInitial(group.name) }}</span>
+        <span
+          v-if="getGroupUnreadCount(group.id) > 0"
+          class="unread-badge collapsed-group__badge"
+        >
+          {{ formatUnreadCount(getGroupUnreadCount(group.id)) }}
+        </span>
+      </button>
+    </div>
+
     <!-- Секция Групп (Аккордеоны) -->
     <div v-if="!sidebarCollapsed && userStore.groups.value.length" class="sidebar-section">
       <span class="sidebar-section__title">Группы</span>
@@ -218,6 +264,13 @@ function getGroupMembersDisplay(group: GroupRecord) {
 
             <span class="group-header__name">{{ group.name }}</span>
           </div>
+
+          <span
+            v-if="getGroupUnreadCount(group.id) > 0"
+            class="unread-badge"
+          >
+            {{ formatUnreadCount(getGroupUnreadCount(group.id)) }}
+          </span>
 
           <div class="group-header__actions">
             <div
@@ -251,6 +304,12 @@ function getGroupMembersDisplay(group: GroupRecord) {
             >
               <AppIcon name="hash" :size="17" />
               <span class="sidebar-item__name">{{ ch.name }}</span>
+              <span
+                v-if="unreadCounts[groupTextUnreadKey(group.id, ch.id)]"
+                class="unread-badge"
+              >
+                {{ formatUnreadCount(unreadCounts[groupTextUnreadKey(group.id, ch.id)] ?? 0) }}
+              </span>
             </div>
           </div>
 
@@ -271,6 +330,12 @@ function getGroupMembersDisplay(group: GroupRecord) {
               >
                 <AppIcon name="volume-2" :size="17" />
                 <span class="sidebar-item__name">{{ ch.name }}</span>
+                <span
+                  v-if="unreadCounts[callUnreadKey(group.id, ch.id)]"
+                  class="unread-badge"
+                >
+                  {{ formatUnreadCount(unreadCounts[callUnreadKey(group.id, ch.id)] ?? 0) }}
+                </span>
               </div>
 
               <!-- Мини-список тех, кто сейчас в голосовой комнате -->
@@ -310,6 +375,12 @@ function getGroupMembersDisplay(group: GroupRecord) {
                 />
               </div>
               <span class="sidebar-item__name">{{ member.nickname }}</span>
+              <span
+                v-if="!member.isMe && unreadCounts[dmUnreadKey(member.id)]"
+                class="unread-badge"
+              >
+                {{ formatUnreadCount(unreadCounts[dmUnreadKey(member.id)] ?? 0) }}
+              </span>
               <div
                 v-if="!member.isMe && groupSession.state.activeGroupId === group.id"
                 class="icon-button"
@@ -339,6 +410,12 @@ function getGroupMembersDisplay(group: GroupRecord) {
           <IdbImage :file-key="friend.avatarId" store-type="assets" />
         </div>
         <span class="sidebar-item__name">{{ friend.nickname }}</span>
+        <span
+          v-if="unreadCounts[dmUnreadKey(friend.id)]"
+          class="unread-badge"
+        >
+          {{ formatUnreadCount(unreadCounts[dmUnreadKey(friend.id)] ?? 0) }}
+        </span>
         <div class="icon-button" @click.stop="handleDeletePeer(friend)">
           <AppIcon name="x" :size="16" />
         </div>
@@ -352,6 +429,82 @@ function getGroupMembersDisplay(group: GroupRecord) {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.collapsed-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  align-items: center;
+}
+
+.collapsed-group {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  overflow: visible;
+  background-color: var(--bg-page);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.collapsed-group:hover {
+  border-color: var(--primary);
+}
+
+.collapsed-group img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: calc(var(--radius-md) - 1px);
+}
+
+.collapsed-group__letter {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.collapsed-group__badge {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background-color: var(--primary);
+  color: var(--text-inverse);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.collapsed-group .collapsed-group__badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
 }
 
 .sidebar-create-actions {

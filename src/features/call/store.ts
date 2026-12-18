@@ -1,4 +1,5 @@
 import type { MicrophoneLease } from '@/services/audio'
+import type { MessageHistoryCursor, StoredMessageRecord } from '@/services/db/callDb'
 import type { PeerStatePayload, TabletopSyncState } from '@/services/rtc'
 import type { ParsedVideoInfo, WatchPartySyncState } from '@/services/videoProviders'
 import type { CallParticipant, CallState } from '@/types/call'
@@ -11,6 +12,7 @@ import { isSameCallRoom } from '@/features/call/callIdentity'
 import { connectCallRoom } from '@/features/call/connectCall'
 import { microphoneOptionsFromProfile } from '@/features/call/microphoneOptions'
 import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { callUnreadKey, clearChatUnread } from '@/features/chat/unread'
 import { useGroupSession } from '@/features/groups/session'
 import {
   acquireMicrophone,
@@ -19,7 +21,7 @@ import {
   setMicGain,
   setMuted,
 } from '@/services/audio'
-import { callDbService } from '@/services/db/callDb'
+import { callDbService, MESSAGE_PAGE_SIZE } from '@/services/db/callDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 import {
   broadcastMyState,
@@ -45,6 +47,7 @@ const state = reactive<CallState>({
   roomName: '',
   isChatCollapsed: false,
   messages: [] as ChatMessage[],
+  hasOlderMessages: false,
   myPeerId: null as string | null,
   isWatchPartyMinimized: false,
   isMuted: false,
@@ -69,6 +72,7 @@ const pageTitle = computed(() =>
 useTitle(pageTitle)
 
 let activeCallRoomKey: CryptoKey | null = null
+let callHistoryCursor: MessageHistoryCursor | null = null
 let groupMicrophoneLease: MicrophoneLease | null = null
 
 export function useCallStore() {
@@ -168,8 +172,10 @@ export function useCallStore() {
   }
 
   // Загрузка последних сообщений правого чата комнаты из IndexedDB
-  async function loadCallChatHistory(roomId: string, roomKey: CryptoKey) {
-    const records = await callDbService.getGroupMessages(`call:${roomId}`)
+  async function decodeCallHistory(
+    records: StoredMessageRecord[],
+    roomKey: CryptoKey,
+  ): Promise<ChatMessage[]> {
     const list: ChatMessage[] = []
     for (const rec of records) {
       try {
@@ -185,7 +191,52 @@ export function useCallStore() {
       }
       catch {}
     }
-    state.messages = list.sort((a, b) => a.timestamp - b.timestamp)
+    return list.sort((a, b) => a.timestamp - b.timestamp)
+  }
+
+  async function loadCallChatHistory(roomId: string, roomKey: CryptoKey) {
+    const records = await callDbService.getMessagesPage(`call:${roomId}`, roomId, {
+      limit: MESSAGE_PAGE_SIZE + 1,
+    })
+    const page = records.length > MESSAGE_PAGE_SIZE
+      ? records.slice(-MESSAGE_PAGE_SIZE)
+      : records
+    const list = await decodeCallHistory(page, roomKey)
+    state.messages = list
+    callHistoryCursor = page[0]
+      ? { timestamp: page[0].timestamp, packetIdHex: page[0].packetIdHex }
+      : null
+    state.hasOlderMessages = records.length > MESSAGE_PAGE_SIZE
+  }
+
+  async function loadOlderCallMessages(): Promise<boolean> {
+    if (!state.roomId || !activeCallRoomKey || !callHistoryCursor)
+      return false
+    const records = await callDbService.getMessagesPage(
+      `call:${state.roomId}`,
+      state.roomId,
+      {
+        before: callHistoryCursor,
+        limit: MESSAGE_PAGE_SIZE + 1,
+      },
+    )
+    if (records.length === 0) {
+      state.hasOlderMessages = false
+      return false
+    }
+    const page = records.length > MESSAGE_PAGE_SIZE
+      ? records.slice(-MESSAGE_PAGE_SIZE)
+      : records
+    const list = await decodeCallHistory(page, activeCallRoomKey)
+    callHistoryCursor = page[0]
+      ? { timestamp: page[0].timestamp, packetIdHex: page[0].packetIdHex }
+      : callHistoryCursor
+    state.messages = [
+      ...list,
+      ...state.messages,
+    ]
+    state.hasOlderMessages = records.length > MESSAGE_PAGE_SIZE
+    return list.length > 0
   }
 
   async function persistCallChatMessage(roomId: string, msg: ChatMessage) {
@@ -245,6 +296,7 @@ export function useCallStore() {
         },
         peerStopWatchers,
       })
+      clearChatUnread(callUnreadKey(params.groupId, params.roomId))
     }
     catch (error) {
       console.error('[Call] Не удалось подключиться к комнате:', error)
@@ -429,6 +481,8 @@ export function useCallStore() {
     state.groupId = null
     state.roomId = null
     state.isChatCollapsed = false
+    state.hasOlderMessages = false
+    callHistoryCursor = null
     state.myPeerId = null
     state.messages = []
     state.isSharingScreen = false
@@ -486,6 +540,8 @@ export function useCallStore() {
 
   function setCallChatCollapsed(collapsed: boolean): void {
     state.isChatCollapsed = collapsed
+    if (!collapsed && state.groupId && state.roomId)
+      clearChatUnread(callUnreadKey(state.groupId, state.roomId))
     if (state.roomId) {
       void callDbService.saveCallUiState({
         roomId: state.roomId,
@@ -509,6 +565,7 @@ export function useCallStore() {
     toggleWatchPartyMinimized,
     joinRoomCall,
     postChatMessage,
+    loadOlderCallMessages,
     requestCallImage,
     setCallChatCollapsed,
     toggleMute,

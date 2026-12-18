@@ -1,12 +1,14 @@
 import type { PacketTypeValue } from '@/core/codec'
 import type { Bytes, UserIdentity } from '@/core/crypto'
 import type { OnlineMemberState } from '@/features/groups/protocol/memberHandlers'
+import type { MessageHistoryCursor, StoredMessageRecord } from '@/services/db/callDb'
 import type { ChatMessage } from '@/types/chat'
 import type { GroupChannel, GroupRecord, UserProfile } from '@/types/user'
 import { reactive, readonly } from 'vue'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
-import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { groupTextUnreadKey, markChatUnread } from '@/features/chat/unread'
 import { handleMemberPacket } from '@/features/groups/protocol/memberHandlers'
 import { handleMessagePacket } from '@/features/groups/protocol/messageHandlers'
 import { handleRoomPacket } from '@/features/groups/protocol/roomHandlers'
@@ -16,9 +18,10 @@ import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
 import { playMessageSound } from '@/services/audio'
-import { callDbService } from '@/services/db/callDb'
+import { callDbService, MESSAGE_PAGE_SIZE } from '@/services/db/callDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { useFileShare } from '@/services/fileShare'
+import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 import { isDefaultAvatar } from '@/utils/defaultUser'
 
@@ -30,6 +33,7 @@ interface GroupSessionState {
   onlineMembers: Map<string, OnlineMemberState>
   /** Сообщения текущего открытого текстового канала */
   channelMessages: ChatMessage[]
+  hasOlderMessages: boolean
   activeVoiceChannelId: string | null
 }
 const requestedAssets = new Set<string>()
@@ -39,6 +43,7 @@ const sessionState = reactive<GroupSessionState>({
   isConnected: false,
   onlineMembers: new Map(),
   channelMessages: [],
+  hasOlderMessages: false,
   activeVoiceChannelId: null,
 })
 
@@ -46,6 +51,7 @@ let groupMesh: PeerMesh | null = null
 let activeGroupKey: CryptoKey | null = null
 let activeIdentity: UserIdentity | null = null
 let activeGroup: GroupRecord | null = null
+let groupHistoryCursor: MessageHistoryCursor | null = null
 
 // Защита от дубликатов (на вырост для Gossip-режима)
 const seenPackets = new Set<string>()
@@ -64,6 +70,7 @@ export function useGroupSession() {
   const fileShare = useFileShare()
 
   const userStore = useUserStore()
+  const navigation = useNavigationStore()
 
   async function ensureAssetSynced(assetKey?: string, targetPeerId?: string): Promise<void> {
     if (!assetKey || isDefaultAvatar(assetKey) || assetKey.includes('undefined'))
@@ -224,21 +231,21 @@ export function useGroupSession() {
     sessionState.onlineMembers.clear()
     revokeMessageImages(sessionState.channelMessages)
     sessionState.channelMessages = []
+    sessionState.hasOlderMessages = false
+    groupHistoryCursor = null
   }
 
   /**
    * 3. Загрузить историю текстового канала из локальной IndexedDB
    */
-  async function loadChannelHistory(groupId: string, channelId: string): Promise<void> {
-    if (!activeGroupKey)
-      return
-    const records = await callDbService.getGroupMessages(groupId)
-    const filtered = records.filter(r => r.channelIdHex === channelId)
-
+  async function decodeGroupHistory(
+    key: CryptoKey,
+    records: StoredMessageRecord[],
+  ): Promise<ChatMessage[]> {
     const decodedMessages: ChatMessage[] = []
-    for (const rec of filtered) {
+    for (const rec of records) {
       try {
-        const msg = await unpackChatMessage(rec.rawPacket, activeGroupKey)
+        const msg = await unpackChatMessage(rec.rawPacket, key)
         if (msg) {
           if (msg.hasImage) {
             const cachedBlob = await mediaDbService.getMediaBlob(msg.id)
@@ -251,9 +258,56 @@ export function useGroupSession() {
       }
       catch {}
     }
+    return decodedMessages.sort((a, b) => a.timestamp - b.timestamp)
+  }
 
+  async function loadChannelHistory(groupId: string, channelId: string): Promise<void> {
+    if (!activeGroupKey)
+      return
+    const records = await callDbService.getMessagesPage(groupId, channelId, {
+      limit: MESSAGE_PAGE_SIZE + 1,
+    })
+    const page = records.length > MESSAGE_PAGE_SIZE
+      ? records.slice(-MESSAGE_PAGE_SIZE)
+      : records
+    const decodedMessages = await decodeGroupHistory(activeGroupKey, page)
+    groupHistoryCursor = page[0]
+      ? { timestamp: page[0].timestamp, packetIdHex: page[0].packetIdHex }
+      : null
+    sessionState.hasOlderMessages = records.length > MESSAGE_PAGE_SIZE
     revokeMessageImages(sessionState.channelMessages)
-    sessionState.channelMessages = decodedMessages.sort((a, b) => a.timestamp - b.timestamp)
+    sessionState.channelMessages = decodedMessages
+  }
+
+  async function loadOlderGroupMessages(): Promise<boolean> {
+    if (!activeGroup || !activeGroupKey || !groupHistoryCursor)
+      return false
+    const channelId = userStore.state.activeTextChannelId
+    if (!channelId)
+      return false
+
+    const records = await callDbService.getMessagesPage(activeGroup.id, channelId, {
+      before: groupHistoryCursor,
+      limit: MESSAGE_PAGE_SIZE + 1,
+    })
+    if (records.length === 0) {
+      sessionState.hasOlderMessages = false
+      return false
+    }
+
+    const page = records.length > MESSAGE_PAGE_SIZE
+      ? records.slice(-MESSAGE_PAGE_SIZE)
+      : records
+    const decoded = await decodeGroupHistory(activeGroupKey, page)
+    groupHistoryCursor = page[0]
+      ? { timestamp: page[0].timestamp, packetIdHex: page[0].packetIdHex }
+      : groupHistoryCursor
+    sessionState.channelMessages = [
+      ...decoded,
+      ...sessionState.channelMessages,
+    ]
+    sessionState.hasOlderMessages = records.length > MESSAGE_PAGE_SIZE
+    return decoded.length > 0
   }
 
   /**
@@ -482,6 +536,7 @@ export function useGroupSession() {
   async function handleIncomingGroupPacket(fromPeerId: string, rawBytes: Bytes): Promise<void> {
     if (!activeGroup || !activeGroupKey || !activeIdentity)
       return
+    const groupId = activeGroup.id
 
     try {
       const packet = await PacketCodec.unpack(rawBytes, activeGroupKey)
@@ -567,7 +622,7 @@ export function useGroupSession() {
       if (handledRoom)
         return
 
-      await handleMessagePacket(packet, authorHex, rawBytes, {
+      const handledMessage = await handleMessagePacket(packet, authorHex, rawBytes, {
         getGroupId: () => activeGroup?.id ?? null,
         getCurrentUserId: () => userStore.profile.value?.id ?? null,
         getActiveTextChannelId: () => userStore.state.activeTextChannelId,
@@ -581,6 +636,15 @@ export function useGroupSession() {
         sendChatImage: (messageId, blob, targetPeerId) =>
           sendGroupChatImage(messageId, blob, targetPeerId),
       })
+      if (handledMessage && packet.type === PacketType.MSG) {
+        const message = decodeChatMessage(packet)
+        const channelId = PacketCodec.toHex(packet.channelId)
+        const isChannelVisible = navigation.screen.value === 'chat'
+          && userStore.state.activeTextChannelId === channelId
+        if (message && authorHex !== userStore.profile.value?.id && !isChannelVisible) {
+          markChatUnread(groupTextUnreadKey(groupId, channelId))
+        }
+      }
     }
     catch (err) {
       console.warn(`[GroupSession] Ошибка обработки пакета от ${fromPeerId}:`, err)
@@ -673,6 +737,7 @@ export function useGroupSession() {
     joinGroupSession,
     leaveGroupSession,
     loadChannelHistory,
+    loadOlderGroupMessages,
     sendChannelMessage,
     setActiveVoiceChannel,
     createGroupChannel,
