@@ -208,8 +208,8 @@ float shadowAt(int index, vec2 uv) {
   if (index == 0) return texture(u_shadowA, uv).r;
   if (index == 1) return texture(u_shadowA, uv).g;
   if (index == 2) return texture(u_shadowA, uv).b;
-  if (index == 3) return texture(u_shadowA, uv).a;
-  if (index == 4) return texture(u_shadowB, uv).r;
+  if (index == 3) return texture(u_shadowB, uv).r;
+  if (index == 4) return texture(u_shadowB, uv).g;
   return 0.0;
 }
 
@@ -366,6 +366,7 @@ interface ShadowCaster {
   height: number
   rotation: number
   elevation: number
+  texture: CachedTexture
 }
 
 interface CachedTexture {
@@ -677,8 +678,9 @@ export class GraphicsContext {
       height: number,
       rotation: number,
       elevation: number,
+      texture: CachedTexture | null,
     ) => {
-      if (width <= 0 || height <= 0 || elevation <= 0)
+      if (width <= 0 || height <= 0 || elevation <= 0 || !texture)
         return
       casters.push({
         x,
@@ -687,6 +689,7 @@ export class GraphicsContext {
         height,
         rotation,
         elevation,
+        texture,
       })
     }
 
@@ -694,6 +697,12 @@ export class GraphicsContext {
       if (hidden?.has(stack.instanceId) || stack.items.length === 0)
         continue
       const transform = transforms?.get(stack.instanceId)
+      const topItem = stack.items[stack.items.length - 1]!
+      const isFlipped = transform?.isFlipped ?? stack.isFlipped
+      const activeSide = isFlipped && topItem.backConfig
+        ? topItem.backConfig
+        : topItem.config.front
+      const texture = this.getOrBakeChipTextureFor(activeSide, stack.aspectW, stack.aspectH)
       const scale = transform?.scale ?? 1
       pushCaster(
         transform?.x ?? stack.worldPos.x,
@@ -702,6 +711,7 @@ export class GraphicsContext {
         stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1),
         transform?.rotation ?? stack.rotation,
         getStackHeight(stack.items) + (transform?.z ?? 0),
+        texture,
       )
     }
 
@@ -711,6 +721,15 @@ export class GraphicsContext {
       const transform = transforms?.get(chip.instanceId)
       if (!transform)
         continue
+      const isFlipped = transform.isFlipped ?? chip.isFlipped
+      const activeSide = isFlipped && chip.backConfig
+        ? chip.backConfig
+        : chip.config.front
+      const texture = this.getOrBakeChipTextureFor(
+        activeSide,
+        chip.config.aspectW,
+        chip.config.aspectH,
+      )
       const scale = transform.scale ?? 1
       pushCaster(
         transform.x ?? chip.worldPos.x,
@@ -719,6 +738,7 @@ export class GraphicsContext {
         chip.config.aspectH * chip.config.scale * scale * (transform.scaleY ?? 1),
         transform.rotation ?? chip.rotation,
         getEntityHeight(chip.entityType) + (transform.z ?? 0),
+        texture,
       )
     }
 
@@ -727,6 +747,15 @@ export class GraphicsContext {
       const scale = transform.scale ?? 1
       if (ghost.kind === 'chip') {
         const chip = ghost.entity as PlacedChip
+        const isFlipped = transform.isFlipped ?? chip.isFlipped
+        const activeSide = isFlipped && chip.backConfig
+          ? chip.backConfig
+          : chip.config.front
+        const texture = this.getOrBakeChipTextureFor(
+          activeSide,
+          chip.config.aspectW,
+          chip.config.aspectH,
+        )
         pushCaster(
           transform.x ?? chip.worldPos.x,
           transform.y ?? chip.worldPos.y,
@@ -734,10 +763,19 @@ export class GraphicsContext {
           chip.config.aspectH * chip.config.scale * scale * (transform.scaleY ?? 1),
           transform.rotation ?? chip.rotation,
           getEntityHeight(chip.entityType) + (transform.z ?? 0),
+          texture,
         )
       }
       else {
         const stack = ghost.entity as PlacedStack
+        if (stack.items.length === 0)
+          continue
+        const topItem = stack.items[stack.items.length - 1]!
+        const isFlipped = transform.isFlipped ?? stack.isFlipped
+        const activeSide = isFlipped && topItem.backConfig
+          ? topItem.backConfig
+          : topItem.config.front
+        const texture = this.getOrBakeChipTextureFor(activeSide, stack.aspectW, stack.aspectH)
         pushCaster(
           transform.x ?? stack.worldPos.x,
           transform.y ?? stack.worldPos.y,
@@ -745,6 +783,7 @@ export class GraphicsContext {
           stack.aspectH * stack.scale * scale * (transform.scaleY ?? 1),
           transform.rotation ?? stack.rotation,
           getStackHeight(stack.items) + (transform.z ?? 0),
+          texture,
         )
       }
     }
@@ -752,45 +791,60 @@ export class GraphicsContext {
     return casters
   }
 
-  private drawCasterFootprint(caster: ShadowCaster) {
+  private bindShadowTexture(caster: ShadowCaster) {
     const { gl } = this
-    gl.uniform2f(
-      this.solidUniforms.u_rectPos,
-      caster.x - caster.width * 0.5,
-      caster.y - caster.height * 0.5,
-    )
-    gl.uniform2f(this.solidUniforms.u_rectSize, caster.width, caster.height)
-    gl.uniform1f(this.solidUniforms.u_rectRot, (caster.rotation * Math.PI) / 180)
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, caster.texture.texture)
+    gl.uniform1i(this.fieldUniforms.u_tex, 0)
+    gl.uniform2f(this.fieldUniforms.u_texSize, caster.texture.width, caster.texture.height)
+    gl.uniform1i(this.fieldUniforms.u_patternType, 0)
+    gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
   }
 
-  private drawShadowForLight(caster: ShadowCaster, light: TabletopSession['lighting']['lights'][number]) {
+  private setShadowRect(caster: ShadowCaster, centerX: number, centerY: number, scale: number) {
+    const { gl } = this
+    gl.uniform2f(
+      this.fieldUniforms.u_rectPos,
+      centerX - caster.width * scale * 0.5,
+      centerY - caster.height * scale * 0.5,
+    )
+    gl.uniform2f(
+      this.fieldUniforms.u_rectSize,
+      caster.width * scale,
+      caster.height * scale,
+    )
+    gl.uniform1f(this.fieldUniforms.u_rectRot, (caster.rotation * Math.PI) / 180)
+  }
+
+  private drawShadowForLight(
+    caster: ShadowCaster,
+    light: TabletopSession['lighting']['lights'][number],
+  ) {
     const { gl } = this
     const lightHeight = Math.max(1, light.height)
-    const elevation = Math.min(caster.elevation, Math.max(0.5, lightHeight - 0.5))
-    const factor = Math.min(
-      8,
-      elevation / Math.max(0.5, lightHeight - elevation),
-    )
-    const offsetX = (caster.x - light.x) * factor
-    const offsetY = (caster.y - light.y) * factor
+    const proximity = Math.min(1.6, Math.max(0, caster.elevation / lightHeight))
+    const reach = 1 - Math.exp(-proximity * 1.35)
+    const stretch = reach * 1.35
+    const offsetX = (caster.x - light.x) * stretch
+    const offsetY = (caster.y - light.y) * stretch
     const offsetLength = Math.hypot(offsetX, offsetY)
     if (offsetLength < 0.04)
       return
 
-    const stepLength = Math.max(0.45, Math.min(caster.width, caster.height) * 0.5)
-    const steps = Math.min(8, Math.max(1, Math.ceil(offsetLength / stepLength)))
-    for (let i = 1; i <= steps; i++) {
-      const t = steps === 1
-        ? 1
-        : i / steps
-      gl.uniform2f(
-        this.solidUniforms.u_rectPos,
-        caster.x + offsetX * t - caster.width * 0.5,
-        caster.y + offsetY * t - caster.height * 0.5,
-      )
-      gl.uniform2f(this.solidUniforms.u_rectSize, caster.width, caster.height)
-      gl.uniform1f(this.solidUniforms.u_rectRot, (caster.rotation * Math.PI) / 180)
+    const expansion = reach * 0.38
+    const spacing = Math.max(0.25, Math.min(caster.width, caster.height) * 0.4)
+    const steps = Math.min(48, Math.max(2, Math.ceil(offsetLength / spacing) + 1))
+    const interval = offsetLength / Math.max(1, steps - 1)
+    const overlap = Math.max(1, Math.min(caster.width, caster.height) / Math.max(0.001, interval))
+    const baseAlpha = Math.min(0.35, 0.7 / overlap)
+
+    this.bindShadowTexture(caster)
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1)
+      const scale = 1 + expansion * t
+      const alpha = baseAlpha * (1 - 0.8 * t)
+      gl.uniform4f(this.fieldUniforms.u_tintColor, 1, 1, 1, alpha)
+      this.setShadowRect(caster, caster.x + offsetX * t, caster.y + offsetY * t, scale)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
   }
@@ -818,15 +872,16 @@ export class GraphicsContext {
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
 
-    gl.disable(gl.BLEND)
-    gl.useProgram(this.solidProgram)
+    gl.useProgram(this.fieldProgram)
     gl.bindVertexArray(this.quadVao)
-    gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
-    gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
-    gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
-    gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
-    gl.uniform1i(this.solidUniforms.u_shape, 0)
-    gl.uniform4f(this.solidUniforms.u_color, 1, 1, 1, 1)
+    gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+    gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+    gl.enable(gl.BLEND)
+    gl.blendEquation(gl.FUNC_ADD)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
 
     const casters = this.collectShadowCasters(session, animation)
     const activeLights = session.lighting.lights
@@ -834,43 +889,43 @@ export class GraphicsContext {
       .slice(0, 5)
 
     for (let i = 0; i < activeLights.length; i++) {
-      const target = i < 4
+      const target = i < 3
         ? a
         : b
+      const channel = i % 3
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
-      if (i === 0)
+      if (channel === 0)
         gl.colorMask(true, false, false, false)
-      else if (i === 1)
+      else if (channel === 1)
         gl.colorMask(false, true, false, false)
-      else if (i === 2)
-        gl.colorMask(false, false, true, false)
-      else if (i === 3)
-        gl.colorMask(false, false, false, true)
       else
-        gl.colorMask(true, false, false, false)
+        gl.colorMask(false, false, true, false)
 
       for (const caster of casters)
         this.drawShadowForLight(caster, activeLights[i]!)
     }
 
-    // Кастеры не получают собственную тень: стол, поля и лежащие карты/фишки
-    // остаются получателями, а сами источники — нет. Это заодно убирает
-    // самозатемнение стопки от верхней лампы.
+    // Кастеры не получают собственную тень. Очищаем только их силуэт, а не
+    // весь прямоугольник, чтобы не стирать тени в прозрачных углах фигур.
     if (casters.length > 0) {
+      gl.disable(gl.BLEND)
       gl.colorMask(true, true, true, true)
-      gl.uniform4f(this.solidUniforms.u_color, 0, 0, 0, 0)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, a.framebuffer)
-      for (const caster of casters)
-        this.drawCasterFootprint(caster)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, b.framebuffer)
-      for (const caster of casters)
-        this.drawCasterFootprint(caster)
+      gl.uniform4f(this.fieldUniforms.u_tintColor, 0, 0, 0, 0)
+      for (const target of [a, b]) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
+        for (const caster of casters) {
+          this.bindShadowTexture(caster)
+          this.setShadowRect(caster, caster.x, caster.y, 1)
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+        }
+      }
     }
 
     gl.colorMask(true, true, true, true)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.activeTexture(gl.TEXTURE0)
   }
 
   private renderLightingPass(
