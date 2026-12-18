@@ -2,11 +2,10 @@ import type { TabletopCommand, TabletopNetworkAdapter, UndoEntry } from '@/servi
 import type { GhostPathPreview } from '@/services/apps/tabletop/ghostMove'
 import type { HitTarget } from '@/services/apps/tabletop/hitTest'
 import type { KeybindingMap, TabletopActionId } from '@/services/apps/tabletop/hotkeys'
+import type { RulerState } from '@/services/apps/tabletop/model/ruler'
 import type { DiceGroup } from '@/types/apps/tabletop/dice'
-import type { PackTeamDef, TabletopGamepack } from '@/types/apps/tabletop/gamepack'
-import type { ChipStackItem, PlacedChip, PlacedField, PlacedStack, TabletopGrid, TabletopSession, TabletopTeam } from '@/types/apps/tabletop/session'
-import type { Vec2 } from '@/types/basic'
-import { ta } from 'date-fns/locale'
+import type { TabletopGamepack } from '@/types/apps/tabletop/gamepack'
+import type { ChipStackItem, PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/types/apps/tabletop/session'
 import { reactive } from 'vue'
 import { Camera2D } from '@/services/apps/tabletop/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/services/apps/tabletop/commands'
@@ -14,6 +13,14 @@ import { executeDiceRoll } from '@/services/apps/tabletop/diceRoller'
 import { computeGhostPath } from '@/services/apps/tabletop/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/services/apps/tabletop/hitTest'
 import { DEFAULT_KEYBINDINGS, isTypingTarget, serializeKeyEvent } from '@/services/apps/tabletop/hotkeys'
+import { createDefaultSession } from '@/services/apps/tabletop/model/defaultSession'
+import { computeRulerArea } from '@/services/apps/tabletop/model/ruler'
+import {
+  canGroupSelectedIntoStack,
+  canMergeSelectedIntoStack,
+  canMergeSelectedWithChip,
+  canTakeAnySelectedToHand,
+} from '@/services/apps/tabletop/model/selectors'
 import { canInteractWithChip, isGameMaster } from '@/services/apps/tabletop/sessionActions'
 import { GraphicsContext } from './renderer'
 
@@ -43,157 +50,6 @@ export interface StackPopupState {
   screenY: number
   count: number
   maxCount: number
-}
-export type RulerShape = 'line' | 'circle' | 'cone' | 'cube'
-
-export interface RulerState {
-  active: boolean
-  shape: RulerShape
-  startWorld: Vec2
-  endWorld: Vec2
-  screenX: number
-  screenY: number
-  path: GhostPathPreview | null
-}
-
-export function computeRulerArea(
-  shape: RulerShape,
-  startWorld: Vec2,
-  endWorld: Vec2,
-  grid: TabletopGrid,
-): GhostPathPreview {
-  const basePath = computeGhostPath(startWorld, endWorld, grid)
-  if (shape === 'line') {
-    return basePath
-  }
-
-  const unit = Math.max(0.5, grid.cellUnits)
-  const ox = grid.offset.x
-  const oy = grid.offset.y
-  const radius = Math.hypot(endWorld.x - startWorld.x, endWorld.y - startWorld.y)
-
-  if (radius < 0.05) {
-    return { ...basePath, cells: [] }
-  }
-
-  const dirAngle = Math.atan2(endWorld.y - startWorld.y, endWorld.x - startWorld.x)
-  const cells: Vec2[] = []
-
-  // Перебираем ограничивающий квадрат вокруг зоны действия с шагом сетки
-  const minCol = Math.floor((startWorld.x - radius - ox) / unit)
-  const maxCol = Math.ceil((startWorld.x + radius - ox) / unit)
-  const minRow = Math.floor((startWorld.y - radius - oy) / unit)
-  const maxRow = Math.ceil((startWorld.y + radius - oy) / unit)
-
-  const isHex = grid.gridType === 'hex'
-  const hexRowStep = unit * 0.8660254 // sqrt(3)/2 для pointy-top гексов
-
-  for (let r = minRow; r <= maxRow; r++) {
-    for (let c = minCol; c <= maxCol; c++) {
-      // Координаты центра клетки или гекса
-      let cx: number
-      let cy: number
-      if (isHex) {
-        const rowShift = Math.abs(r % 2) === 1
-          ? unit * 0.5
-          : 0
-        cx = ox + c * unit + rowShift
-        cy = oy + r * hexRowStep
-      }
-      else {
-        cx = ox + (c + 0.5) * unit
-        cy = oy + (r + 0.5) * unit
-      }
-
-      const dx = cx - startWorld.x
-      const dy = cy - startWorld.y
-      const dist = Math.hypot(dx, dy)
-
-      let inside = false
-      if (shape === 'circle') {
-        inside = dist <= radius + unit * 0.1
-      }
-      else if (shape === 'cone') {
-        if (dist <= radius + unit * 0.1) {
-          const cellAngle = Math.atan2(dy, dx)
-          let diff = Math.abs(cellAngle - dirAngle)
-          if (diff > Math.PI)
-            diff = 2 * Math.PI - diff
-          // Конус 60 градусов (по 30 градусов в каждую сторону от оси)
-          inside = diff <= Math.PI / 6 + 0.05
-        }
-      }
-      else if (shape === 'cube') {
-        const minX = Math.min(startWorld.x, endWorld.x)
-        const maxX = Math.max(startWorld.x, endWorld.x)
-        const minY = Math.min(startWorld.y, endWorld.y)
-        const maxY = Math.max(startWorld.y, endWorld.y)
-        inside = cx >= minX && cx <= maxX && cy >= minY && cy <= maxY
-      }
-
-      if (inside) {
-        cells.push(isHex
-          ? { x: cx, y: cy }
-          : { x: ox + c * unit, y: oy + r * unit })
-      }
-    }
-  }
-
-  return {
-    gridType: grid.gridType,
-    cells,
-    directCells: basePath.directCells,
-    stepCells: basePath.stepCells,
-  }
-}
-
-export function createDefaultSession(hostPeerId: string): TabletopSession {
-  return {
-    id: crypto.randomUUID(),
-    name: 'Новый стол',
-    updatedAt: Date.now(),
-    worldSize: { x: 40, y: 30 },
-    baseColor: '#ffffff',
-    outColor: '#e8dfd1', // теплый бежевый фон
-    grid: {
-      enabled: true,
-      gridType: 'quad',
-      opacity: 30,
-      rotation: 0,
-      cellUnits: 1,
-      subdivisions: 1,
-      lineWidth: 1.5,
-      offset: { x: 0, y: 0 },
-      color: '#000000',
-    },
-    paintConfig: {
-      enabled: true,
-      allowedTools: ['brush', 'eraser'],
-      brushes: [],
-      palette: [
-        '#1e1e1e',
-        '#d9383a',
-        '#2b7de9',
-        '#2ea043',
-      ],
-      allowCustomColor: true,
-    },
-    rules: {
-      restrictChipsToTeam: false,
-      allowAllToDraw: true,
-      snapChipsToGrid: false,
-    },
-    gmPeerIds: [hostPeerId],
-    teams: [],
-    fields: [],
-    chips: [],
-    stacks: [],
-    hands: {},
-    spawnedPacks: [],
-    drawingAssetKey: null,
-    diceHistory: [],
-    dicePresets: [],
-  }
 }
 
 class TabletopApplication {
@@ -383,12 +239,7 @@ class TabletopApplication {
   }
 
   canTakeAnySelectedToHand(): boolean {
-    const session = this.state.session
-    if (!session || this.state.selectedIds.length === 0)
-      return false
-    return session.chips.some(
-      c => this.state.selectedIds.includes(c.instanceId) && c.canTakeToHand,
-    )
+    return canTakeAnySelectedToHand(this.state.session, this.state.selectedIds)
   }
 
   takeCarriedChipsToHand = () => {
@@ -599,32 +450,7 @@ class TabletopApplication {
   }
 
   canGroupSelectedIntoStack(): boolean {
-    const session = this.state.session
-    if (!session || this.state.selectedIds.length < 2)
-      return false
-
-    const kinds = new Set<string>()
-    let validCount = 0
-
-    for (const id of this.state.selectedIds) {
-      const chip = session.chips.find(c => c.instanceId === id)
-      if (chip) {
-        if (!chip.kind)
-          return false
-        kinds.add(chip.kind)
-        validCount += 1
-        continue
-      }
-      const stack = session.stacks.find(s => s.instanceId === id)
-      if (stack) {
-        if (!stack.kind)
-          return false
-        kinds.add(stack.kind)
-        validCount += 1
-      }
-    }
-
-    return validCount >= 2 && kinds.size === 1
+    return canGroupSelectedIntoStack(this.state.session, this.state.selectedIds)
   }
 
   groupSelectedIntoStack = () => {
@@ -919,21 +745,7 @@ class TabletopApplication {
   }
 
   canMergeSelectedWithChip(targetChip: PlacedChip): boolean {
-    const session = this.state.session
-    if (!session || !targetChip.kind || this.state.selectedIds.length === 0)
-      return false
-
-    for (const id of this.state.selectedIds) {
-      if (id === targetChip.instanceId)
-        continue
-      const c = session.chips.find(item => item.instanceId === id)
-      if (c && c.kind === targetChip.kind)
-        return true
-      const s = session.stacks.find(item => item.instanceId === id)
-      if (s && s.kind === targetChip.kind)
-        return true
-    }
-    return false
+    return canMergeSelectedWithChip(this.state.session, this.state.selectedIds, targetChip)
   }
 
   mergeSelectedWithChip = (targetChip: PlacedChip) => {
@@ -1032,24 +844,7 @@ class TabletopApplication {
   }
 
   canMergeSelectedIntoStack(target: PlacedStack): boolean {
-    const session = this.state.session
-    if (!session || !target.kind || this.state.selectedIds.length === 0)
-      return false
-
-    for (const id of this.state.selectedIds) {
-      if (id === target.instanceId)
-        continue
-
-      const chip = session.chips.find(c => c.instanceId === id)
-      if (chip && chip.kind === target.kind)
-        return true
-
-      const stack = session.stacks.find(s => s.instanceId === id)
-      if (stack && stack.kind === target.kind)
-        return true
-    }
-
-    return false
+    return canMergeSelectedIntoStack(this.state.session, this.state.selectedIds, target)
   }
 
   flipStackById = (stackId: string) => {

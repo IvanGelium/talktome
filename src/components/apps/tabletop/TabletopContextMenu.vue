@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import type { RulerShape } from '@/services/apps/tabletop/app'
+import type { RulerShape } from '@/services/apps/tabletop/model/ruler'
 import { computed } from 'vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
