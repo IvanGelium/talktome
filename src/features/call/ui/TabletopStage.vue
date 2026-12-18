@@ -1,7 +1,7 @@
 <!-- <script setup vapor lang="ts">
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { useCallStore } from '@/store/useCallStore'
+import { useCallStore } from '@/features/call/store'
 
 const {
   state: callState,

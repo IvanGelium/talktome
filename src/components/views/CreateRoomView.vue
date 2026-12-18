@@ -2,10 +2,10 @@
 import { onMounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { useCallStore } from '@/features/call/store'
 import { useChatStore } from '@/features/chat/store'
 import { useGroupSession } from '@/features/groups/session'
 import { mediaDbService } from '@/services/db/mediaDb'
-import { useCallStore } from '@/store/useCallStore'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 

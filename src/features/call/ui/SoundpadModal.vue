@@ -6,10 +6,10 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
+import { useCallStore } from '@/features/call/store'
 import { getMicMixerDestination } from '@/services/audio'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { soundService } from '@/services/soundService'
-import { useCallStore } from '@/store/useCallStore'
 import { useUserStore } from '@/store/useUserStore'
 
 const isOpen = defineModel<boolean>({ required: true })

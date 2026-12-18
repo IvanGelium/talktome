@@ -3,8 +3,8 @@ import type { IVideoPlayerAdapter, WatchPartySyncState } from '@/services/videoP
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { useCallStore } from '@/features/call/store'
 import { YouTubePlayerAdapter } from '@/services/videoplayers/youtubeAdapter'
-import { useCallStore } from '@/store/useCallStore'
 
 const {
   state: callState,
