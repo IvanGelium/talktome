@@ -254,7 +254,9 @@ watch(
           </div>
 
           <div class="chat-msg__meta">
-            <span class="chat-msg__author" :style="{ color: authorColor(msg) }">{{ msg.authorName }}</span>
+            <span class="chat-msg__author" :style="{ color: authorColor(msg) }">
+              {{ isOwnMessage(msg) ? 'Вы' : msg.authorName }}
+            </span>
             <span class="chat-msg__time">{{ formatTime(msg.timestamp) }}</span>
 
             <div
@@ -520,7 +522,10 @@ watch(
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  align-self: flex-start;
+  width: fit-content;
   max-width: 100%;
+  margin-top: 2px;
   padding: 6px 10px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
