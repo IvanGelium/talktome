@@ -6,6 +6,7 @@ import { reactive, readonly } from 'vue'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
 import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { handleTransferPacket } from '@/features/groups/protocol/transferHandlers'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
@@ -454,46 +455,30 @@ export function useGroupSession() {
         groupMesh.sendPacket(rawBytes)
       }
 
-      switch (packet.type) {
-        case PacketType.FILE_CHUNK_REQ: {
-          const reqJson = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          if (!reqJson || !groupMesh)
-            break
-
-          await fileShare.handleChunkRequest(authorHex, reqJson, async (replyFields, targetPeerId) => {
-            if (!groupMesh || !activeIdentity || !activeGroupKey)
-              return
-            const replyPkt = await PacketCodec.pack({
-              type: PacketType.FILE_CHUNK_DATA,
-              identity: activeIdentity,
-              groupKey: activeGroupKey,
-              fields: replyFields,
-            })
-            groupMesh.sendPacket(replyPkt, { toPeerId: targetPeerId })
+      const handledTransfer = await handleTransferPacket(packet, authorHex, {
+        fileShare,
+        channelMessages: sessionState.channelMessages,
+        requestedAssets,
+        isMeshReady: () => groupMesh !== null,
+        sendEncryptedPacket: async ({ type, fields, toPeerId }) => {
+          if (!groupMesh || !activeIdentity || !activeGroupKey)
+            return
+          const replyPacket = await PacketCodec.pack({
+            type,
+            identity: activeIdentity,
+            groupKey: activeGroupKey,
+            fields,
           })
-          break
-        }
+          groupMesh.sendPacket(replyPacket, { toPeerId })
+        },
+        getAssetBlob: assetKey => mediaDbService.getAssetBlob(assetKey),
+        saveSyncedAsset: (assetKey, blob) =>
+          mediaDbService.saveAsset(assetKey, 'synced-asset', 'room-cover', blob),
+      })
+      if (handledTransfer)
+        return
 
-        case PacketType.FILE_CHUNK_DATA: {
-          const metaJson = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          const chunkBytes = packet.fields.get(TlvTag.RAW_BYTES)
-          if (metaJson) {
-            await fileShare.handleChunkData(metaJson, chunkBytes)
-          }
-          break
-        }
-
-        case PacketType.FILE_STOP: {
-          const fileId = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          if (fileId) {
-            fileShare.markRemoteFileStopped(fileId)
-            const targetMsg = sessionState.channelMessages.find(m => m.fileOffer?.fileId === fileId)
-            if (targetMsg?.fileOffer) {
-              targetMsg.fileOffer.isStopped = true
-            }
-          }
-          break
-        }
+      switch (packet.type) {
         case PacketType.MEMBER_REMOVE: {
           const targetId = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
           if (!targetId)
@@ -553,50 +538,6 @@ export function useGroupSession() {
           })
 
           void ensureAssetSynced(info.avatarId, authorHex)
-          break
-        }
-
-        case PacketType.ASSET_REQ: {
-          const assetKey = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          if (!assetKey || !groupMesh)
-            break
-
-          const blob = await mediaDbService.getAssetBlob(assetKey)
-          if (!blob)
-            break
-
-          const rawBytes = new Uint8Array(await blob.arrayBuffer())
-          const dataPkt = await PacketCodec.pack({
-            type: PacketType.ASSET_DATA,
-            identity: activeIdentity,
-            groupKey: activeGroupKey,
-            fields: new Map<number, Bytes>([
-              [
-                TlvTag.TEXT,
-                PacketCodec.encodeText(assetKey),
-              ],
-              [
-                TlvTag.MIME_TYPE,
-                PacketCodec.encodeText(blob.type || 'image/webp'),
-              ],
-              [TlvTag.RAW_BYTES, rawBytes],
-            ]),
-          })
-          // Просто отправляем ответный пакет без всякого meta:
-          groupMesh.sendPacket(dataPkt, { toPeerId: authorHex })
-          break
-        }
-
-        case PacketType.ASSET_DATA: {
-          const assetKey = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          const mime = PacketCodec.decodeText(packet.fields.get(TlvTag.MIME_TYPE)) || 'image/webp'
-          const assetBytes = packet.fields.get(TlvTag.RAW_BYTES)
-          if (!assetKey || !assetBytes)
-            break
-
-          const blob = new Blob([assetBytes], { type: mime })
-          await mediaDbService.saveAsset(assetKey, 'synced-asset', 'room-cover', blob)
-          requestedAssets.delete(assetKey)
           break
         }
 
