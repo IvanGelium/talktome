@@ -48,6 +48,12 @@ function makeState(): TabletopAppState {
       screenY: 0,
       path: null,
     },
+    peek: {
+      targetSlotId: null,
+      hand: null,
+      loading: false,
+      active: [],
+    },
   }
 }
 

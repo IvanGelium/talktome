@@ -5,6 +5,7 @@ export function createDefaultSession(
   hostPeerId: string,
   hostNickname = 'Мастер',
   sessionId: string = crypto.randomUUID(),
+  hostAvatarId = 'dog',
 ): TabletopSession {
   return {
     id: sessionId,
@@ -43,7 +44,7 @@ export function createDefaultSession(
       allowAllToDraw: true,
       snapChipsToGrid: false,
     },
-    playerSlots: createPlayerSlots(hostPeerId, hostNickname),
+    playerSlots: createPlayerSlots(hostPeerId, hostNickname, hostAvatarId),
     teams: [],
     fields: [],
     chips: [],

@@ -17,6 +17,7 @@ import ChipBattleInspector from '@/features/tabletop/ui/ChipBattleInspector.vue'
 import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
 import HandTray from '@/features/tabletop/ui/HandTray.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
+import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { useUserStore } from '@/store/useUserStore'
 
@@ -42,14 +43,14 @@ const connectedPlayers = computed(() => {
   const profile = userStore.profile.value
   const list = profile
     ? [
-        { peerId: profile.id, nickname: profile.nickname },
+        { peerId: profile.id, nickname: profile.nickname, avatarId: profile.avatarId },
       ]
     : []
   for (const peer of Object.values(callStore.state.peers)) {
     if (peer.nickname === 'Подключение...')
       continue
     if (!list.some(item => item.peerId === peer.peerId))
-      list.push({ peerId: peer.peerId, nickname: peer.nickname })
+      list.push({ peerId: peer.peerId, nickname: peer.nickname, avatarId: peer.avatarId })
   }
   return list
 })
@@ -137,8 +138,13 @@ async function confirmSessionLoad() {
   loadConfirmOpen.value = false
   sessionBusy.value = true
   try {
-    if (!TtApp.loadSavedSession(saved))
+    if (!TtApp.loadSavedSession(
+      saved,
+      userStore.profile.value?.nickname ?? 'Мастер',
+      userStore.profile.value?.avatarId ?? 'dog',
+    )) {
       throw new Error('Некорректная сохранённая сессия')
+    }
     notifyTabletopSessionReloaded()
     selectedFieldId.value = null
     showPackPicker.value = false
@@ -181,6 +187,7 @@ function assignSlot(slotId: string, event: Event) {
     slotId,
     peerId,
     nickname: player?.nickname ?? '',
+    avatarId: player?.avatarId ?? 'dog',
   })
 }
 
@@ -293,24 +300,33 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       Ожидание состояния стола…
     </div>
 
+    <div v-if="TtApp.state.session" class="tabletop-topbar">
+      <button
+        v-if="isHost"
+        type="button"
+        class="master-label-button"
+        :aria-expanded="showSettings"
+        @click="toggleSettings"
+      >
+        Мастер
+      </button>
+      <button
+        type="button"
+        class="fullscreen-icon-button"
+        title="На весь экран"
+        aria-label="На весь экран"
+        @click="TtApp.toggleFullscreen"
+      >
+        <AppIcon name="maximize" :size="19" />
+      </button>
+    </div>
+
     <aside
-      v-if="TtApp.state.session"
+      v-if="TtApp.state.session && isHost"
       class="master-drawer"
       :class="{ 'master-drawer--open': showSettings }"
     >
       <div class="master-drawer__panel">
-        <div class="master-drawer__header">
-          <span class="master-drawer__title">Меню мастера</span>
-          <UiButton
-            theme="tabletop"
-            class="icon-button"
-            title="На весь экран"
-            @click="TtApp.toggleFullscreen"
-          >
-            <AppIcon name="maximize" />
-          </UiButton>
-        </div>
-
         <div class="master-drawer__scroll">
           <fieldset
             class="settings-body"
@@ -708,19 +724,8 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           </fieldset>
         </div>
       </div>
-
-      <button
-        type="button"
-        class="master-drawer__handle"
-        :aria-expanded="showSettings"
-        aria-label="Меню мастера"
-        title="Меню мастера"
-        @click="toggleSettings"
-      >
-        <AppIcon :name="showSettings ? 'chevron-left' : 'chevron-right'" :size="16" />
-        <span class="master-drawer__handle-label">МАСТЕР</span>
-      </button>
     </aside>
+    <TabletopPlayerStrip v-if="TtApp.state.session" />
     <UiDialog
       v-model="loadConfirmOpen"
       theme="tabletop"
@@ -769,6 +774,60 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   cursor: grabbing;
 }
 
+.tabletop-topbar {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  z-index: 26;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.master-label-button {
+  padding: 0;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: clamp(22px, 2.1vw, 30px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+  background: transparent;
+  border: 0;
+  opacity: 0.72;
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+
+.master-label-button:hover,
+.master-label-button[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.fullscreen-icon-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 27px;
+  height: 27px;
+  padding: 4px;
+  color: var(--tt-text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--tt-radius-sm);
+  opacity: 0.38;
+  cursor: pointer;
+  transition:
+    opacity 150ms ease,
+    background-color 150ms ease;
+}
+
+.fullscreen-icon-button:hover {
+  opacity: 0.95;
+  background-color: color-mix(in srgb, var(--tt-surface) 55%, transparent);
+}
+
 .master-drawer {
   position: absolute;
   top: 0;
@@ -776,9 +835,9 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   left: 0;
   z-index: 20;
   display: flex;
-  width: min(360px, calc(100% - 30px));
+  width: min(360px, calc(100% - 16px));
   color: var(--tt-text);
-  transform: translateX(calc(-100% + 30px));
+  transform: translateX(-100%);
   transition: transform 220ms ease;
 }
 
@@ -796,60 +855,11 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   box-shadow: var(--tt-shadow-md);
 }
 
-.master-drawer__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--tt-border);
-}
-
-.master-drawer__title {
-  font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--tt-text);
-}
-
 .master-drawer__scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 12px 16px;
-}
-
-.master-drawer__handle {
-  flex: 0 0 30px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  width: 30px;
-  padding: 8px 0;
-  border: 0;
-  border-radius: 0 12px 12px 0;
-  background-color: color-mix(in srgb, var(--tt-surface) 68%, transparent);
-  color: var(--tt-text);
-  opacity: 0.78;
-  cursor: pointer;
-  backdrop-filter: blur(6px);
-  transition:
-    opacity 150ms ease,
-    background-color 150ms ease;
-}
-
-.master-drawer__handle:hover {
-  opacity: 1;
-  background-color: var(--tt-surface);
-}
-
-.master-drawer__handle-label {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 1.2px;
-  color: var(--tt-text-secondary);
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
+  padding: 48px 12px 16px;
 }
 
 .drawer-accordion {

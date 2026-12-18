@@ -213,6 +213,7 @@ export async function connectCallRoom(
             hostPeerId: tabletop.hostPeerId,
             localPeerId: profile.value?.id ?? state.myPeerId ?? 'local',
             localNickname: profile.value?.nickname ?? 'Игрок',
+            localAvatarId: profile.value?.avatarId ?? 'dog',
           })
         }
         else {

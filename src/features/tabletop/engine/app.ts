@@ -79,6 +79,12 @@ class TabletopApplication {
       screenY: 0,
       path: null,
     },
+    peek: {
+      targetSlotId: null,
+      hand: null,
+      loading: false,
+      active: [],
+    },
   })
 
   private canvas: HTMLCanvasElement | null = null
@@ -208,6 +214,7 @@ class TabletopApplication {
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
+    this.clearPeekState()
     this.state.session = snapshot
     this.camera.x = this.camera.targetX = snapshot.worldSize.x * 0.5
     this.camera.y = this.camera.targetY = snapshot.worldSize.y * 0.5
@@ -229,7 +236,15 @@ class TabletopApplication {
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
+    this.clearPeekState()
     this.state.session = null
+  }
+
+  clearPeekState(): void {
+    this.state.peek.targetSlotId = null
+    this.state.peek.hand = null
+    this.state.peek.loading = false
+    this.state.peek.active = []
   }
 
   undo = () => {
@@ -351,14 +366,18 @@ class TabletopApplication {
     })
   }
 
-  initNewSession(hostPeerId: string, hostNickname = 'Мастер', sessionId?: string) {
-    const session = createDefaultSession(hostPeerId, hostNickname, sessionId)
+  initNewSession(hostPeerId: string, hostNickname = 'Мастер', sessionId?: string, hostAvatarId = 'dog') {
+    const session = createDefaultSession(hostPeerId, hostNickname, sessionId, hostAvatarId)
     this.state.session = session
     this.camera.x = this.camera.targetX = session.worldSize.x * 0.5
     this.camera.y = this.camera.targetY = session.worldSize.y * 0.5
   }
 
-  loadSavedSession(saved: TabletopSession, hostNickname = this.state.localNickname || 'Мастер'): boolean {
+  loadSavedSession(
+    saved: TabletopSession,
+    hostNickname = this.state.localNickname || 'Мастер',
+    hostAvatarId = 'dog',
+  ): boolean {
     const current = this.state.session
     if (!current || !Array.isArray(saved.playerSlots) || saved.playerSlots.length === 0)
       return false
@@ -370,12 +389,18 @@ class TabletopApplication {
     next.revision = 0
     next.updatedAt = Date.now()
 
+    for (const slot of next.playerSlots) {
+      if (!slot.avatarId)
+        slot.avatarId = 'dog'
+    }
+
     if (!getPlayerSlot(next, this.state.localPeerId)) {
       const hostSlot = next.playerSlots.find(slot => slot.seatIndex === 0) ?? next.playerSlots[0]
       if (!hostSlot)
         return false
       hostSlot.peerId = this.state.localPeerId
       hostSlot.nickname = hostNickname
+      hostSlot.avatarId = hostAvatarId
     }
 
     this.applyAuthoritativeSnapshot(next)
@@ -385,6 +410,7 @@ class TabletopApplication {
   mount(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.gfx = new GraphicsContext(canvas)
+    this.gfx.onAssetMissing = key => this.network?.requestAsset?.(key)
     this.input.bind(canvas)
 
     if (this.state.session) {

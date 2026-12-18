@@ -1,7 +1,7 @@
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { HitTarget } from '@/features/tabletop/engine/hitTest'
 import type { RulerState } from '@/features/tabletop/model/ruler'
-import type { TabletopSession } from '@/features/tabletop/types/session'
+import type { HandItem, TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 
 export interface ContextMenuState {
@@ -32,6 +32,13 @@ export interface StackPopupState {
   maxCount: number
 }
 
+export interface PeekState {
+  targetSlotId: string | null
+  hand: HandItem[] | null
+  loading: boolean
+  active: TabletopPeekPair[]
+}
+
 export interface TabletopAppState {
   session: TabletopSession | null
   localPeerId: string
@@ -44,4 +51,5 @@ export interface TabletopAppState {
   isHoveringHandZone: boolean
   editingChipId: string | null
   ruler: RulerState
+  peek: PeekState
 }

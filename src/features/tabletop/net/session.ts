@@ -1,21 +1,35 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type {
+  TabletopAssetData,
+  TabletopAssetRequest,
   TabletopCommit,
   TabletopNetMessage,
+  TabletopPeekEnd,
+  TabletopPeekRequest,
+  TabletopPeekResult,
+  TabletopPeekStateMessage,
   TabletopReject,
   TabletopSessionReset,
   TabletopSnapshot,
   TabletopSyncRequest,
 } from '@/features/tabletop/net/protocol'
-import type { TabletopSession } from '@/features/tabletop/types/session'
+import type { TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
 import { useToast } from '@/composables/useToast'
 import { TtApp } from '@/features/tabletop/engine/app'
-import { getFreePlayerSlot, getHandsForPeerView, getPlayerSlot } from '@/features/tabletop/model/playerSlots'
+import {
+  getFreePlayerSlot,
+  getHandsForPeerView,
+  getPlayerSlot,
+  getPlayerSlotById,
+} from '@/features/tabletop/model/playerSlots'
 import { TABLETOP_PROTOCOL_VERSION } from '@/features/tabletop/net/protocol'
+import { mediaDbService } from '@/services/db/mediaDb'
 import { sendTabletopPacket } from '@/services/rtc'
 
 const INTENT_TIMEOUT_MS = 5000
 const SYNC_RETRY_MS = 1500
+const ASSET_RETRY_MS = 5000
+const MAX_SHARED_ASSET_BYTES = 12 * 1024 * 1024
 
 interface PendingIntent {
   resolve: (accepted: boolean) => void
@@ -27,8 +41,11 @@ interface Connection {
   hostPeerId: string
   localPeerId: string
   localNickname: string
+  localAvatarId: string
   isHost: boolean
   hostEpoch: number
+  latestPeekRequestId: string | null
+  assetRequests: Map<string, { requestId: string, timer: ReturnType<typeof setTimeout> }>
   pendingIntents: Map<string, PendingIntent>
   pendingHostRequests: Map<string, string>
   bufferedCommits: Map<number, TabletopCommit>
@@ -38,6 +55,7 @@ interface Connection {
 }
 
 let connection: Connection | null = null
+let hostPeeks = new Map<string, string>()
 const toast = useToast()
 
 function newRequestId(): string {
@@ -49,6 +67,12 @@ function clearSyncTimer(conn: Connection): void {
     clearTimeout(conn.syncTimer)
     conn.syncTimer = null
   }
+}
+
+function clearAssetRequests(conn: Connection): void {
+  for (const request of conn.assetRequests.values())
+    clearTimeout(request.timer)
+  conn.assetRequests.clear()
 }
 
 function resolvePending(conn: Connection, requestId: string | undefined, accepted: boolean): void {
@@ -73,6 +97,256 @@ function resetPending(conn: Connection): void {
 
 function isMessageForConnection(message: TabletopNetMessage): boolean {
   return Boolean(connection && message.sessionId === connection.sessionId)
+}
+
+function isTabletopAssetKey(session: TabletopSession, assetKey: string): boolean {
+  return session.fields.some(field => field.fieldAssetKey === assetKey)
+    || session.playerSlots.some(slot => slot.avatarId === assetKey)
+}
+
+function getHostPeekPairs(): TabletopPeekPair[] {
+  const session = TtApp.state.session
+  if (!session)
+    return []
+  return [...hostPeeks]
+    .filter(([actorSlotId, targetSlotId]) => (
+      session.playerSlots.some(slot => slot.slotId === actorSlotId)
+      && session.playerSlots.some(slot => slot.slotId === targetSlotId)
+    ))
+    .map(([actorSlotId, targetSlotId]) => ({ actorSlotId, targetSlotId }))
+}
+
+function broadcastPeekState(): void {
+  const conn = connection
+  if (!conn?.isHost)
+    return
+  const peeks = getHostPeekPairs()
+  TtApp.state.peek.active = peeks
+  sendTabletopPacket({
+    v: TABLETOP_PROTOCOL_VERSION,
+    kind: 'peek_state',
+    sessionId: conn.sessionId,
+    peeks,
+  } satisfies TabletopPeekStateMessage)
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string'
+      ? reader.result
+      : '')
+    reader.onerror = () => reject(reader.error ?? new Error('Не удалось прочитать ассет'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+function dataUrlToBlob(dataUrl: string, fallbackMime: string): Blob {
+  const comma = dataUrl.indexOf(',')
+  if (comma === -1)
+    throw new Error('Некорректный data URL')
+  const meta = dataUrl.slice(0, comma)
+  const base64 = dataUrl.slice(comma + 1)
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++)
+    bytes[i] = binary.charCodeAt(i)
+  const mime = /^data:([^;,]+)/.exec(meta)?.[1] ?? fallbackMime
+  return new Blob([bytes], { type: mime })
+}
+
+export function requestTabletopAsset(assetKey: string): void {
+  const conn = connection
+  const session = TtApp.state.session
+  if (!conn || !session || !assetKey || !isTabletopAssetKey(session, assetKey))
+    return
+  if (conn.assetRequests.has(assetKey))
+    return
+
+  const requestId = newRequestId()
+  const timer = setTimeout(() => {
+    if (conn.assetRequests.get(assetKey)?.requestId === requestId)
+      conn.assetRequests.delete(assetKey)
+  }, ASSET_RETRY_MS)
+  conn.assetRequests.set(assetKey, { requestId, timer })
+  sendTabletopPacket({
+    v: TABLETOP_PROTOCOL_VERSION,
+    kind: 'asset_request',
+    sessionId: conn.sessionId,
+    requestId,
+    assetKey,
+  } satisfies TabletopAssetRequest)
+}
+
+async function handleAssetRequest(peerId: string, message: TabletopAssetRequest): Promise<void> {
+  const session = TtApp.state.session
+  if (!session || !isTabletopAssetKey(session, message.assetKey))
+    return
+  const blob = await mediaDbService.getAssetBlob(message.assetKey)
+  if (!blob || blob.size > MAX_SHARED_ASSET_BYTES)
+    return
+  try {
+    const dataUrl = await blobToDataUrl(blob)
+    if (connection?.sessionId !== message.sessionId)
+      return
+    sendTabletopPacket({
+      v: TABLETOP_PROTOCOL_VERSION,
+      kind: 'asset_data',
+      sessionId: message.sessionId,
+      requestId: message.requestId,
+      assetKey: message.assetKey,
+      mimeType: blob.type || 'application/octet-stream',
+      dataUrl,
+    } satisfies TabletopAssetData, peerId)
+  }
+  catch (error) {
+    console.warn('[Tabletop] Не удалось отдать ассет:', error)
+  }
+}
+
+async function handleAssetData(conn: Connection, message: TabletopAssetData): Promise<void> {
+  const pending = conn.assetRequests.get(message.assetKey)
+  if (!pending || pending.requestId !== message.requestId || !message.dataUrl)
+    return
+  try {
+    const blob = dataUrlToBlob(message.dataUrl, message.mimeType || 'application/octet-stream')
+    await mediaDbService.saveAsset(message.assetKey, message.assetKey, 'app', blob)
+    if (conn.assetRequests.get(message.assetKey)?.requestId === message.requestId) {
+      clearTimeout(pending.timer)
+      conn.assetRequests.delete(message.assetKey)
+    }
+  }
+  catch (error) {
+    console.warn('[Tabletop] Не удалось принять ассет:', error)
+  }
+}
+
+export function requestTabletopPeek(targetSlotId: string): void {
+  const conn = connection
+  const session = TtApp.state.session
+  if (!conn || !session)
+    return
+  const actorSlot = getPlayerSlot(session, conn.localPeerId)
+  const targetSlot = getPlayerSlotById(session, targetSlotId)
+  if (!actorSlot || !targetSlot || !targetSlot.peerId || actorSlot.slotId === targetSlotId)
+    return
+
+  if (conn.isHost) {
+    hostPeeks.set(actorSlot.slotId, targetSlotId)
+    TtApp.state.peek.targetSlotId = targetSlotId
+    TtApp.state.peek.hand = JSON.parse(JSON.stringify(session.hands[targetSlotId] ?? []))
+    TtApp.state.peek.loading = false
+    conn.latestPeekRequestId = null
+    broadcastPeekState()
+    return
+  }
+
+  const requestId = newRequestId()
+  conn.latestPeekRequestId = requestId
+  TtApp.state.peek.targetSlotId = targetSlotId
+  TtApp.state.peek.hand = null
+  TtApp.state.peek.loading = true
+  sendTabletopPacket({
+    v: TABLETOP_PROTOCOL_VERSION,
+    kind: 'peek_request',
+    sessionId: conn.sessionId,
+    requestId,
+    targetSlotId,
+  } satisfies TabletopPeekRequest)
+}
+
+export function stopTabletopPeek(): void {
+  const conn = connection
+  const session = TtApp.state.session
+  if (!conn || !session) {
+    TtApp.clearPeekState()
+    return
+  }
+  const actorSlot = getPlayerSlot(session, conn.localPeerId)
+  conn.latestPeekRequestId = null
+  TtApp.state.peek.targetSlotId = null
+  TtApp.state.peek.hand = null
+  TtApp.state.peek.loading = false
+  if (conn.isHost) {
+    if (actorSlot && hostPeeks.delete(actorSlot.slotId))
+      broadcastPeekState()
+    return
+  }
+  sendTabletopPacket({
+    v: TABLETOP_PROTOCOL_VERSION,
+    kind: 'peek_end',
+    sessionId: conn.sessionId,
+  } satisfies TabletopPeekEnd)
+}
+
+function handlePeekRequest(conn: Connection, peerId: string, message: TabletopPeekRequest): void {
+  const session = TtApp.state.session
+  if (!session)
+    return
+  const actorSlot = getPlayerSlot(session, peerId)
+  const targetSlot = getPlayerSlotById(session, message.targetSlotId)
+  let error: string | undefined
+  if (!actorSlot)
+    error = 'Вы не занимаете место за этим столом'
+  else if (!targetSlot || !targetSlot.peerId)
+    error = 'Игрок не найден за столом'
+  else if (actorSlot.slotId === targetSlot.slotId)
+    error = 'Нельзя подсматривать у себя'
+
+  if (error) {
+    sendTabletopPacket({
+      v: TABLETOP_PROTOCOL_VERSION,
+      kind: 'peek_result',
+      sessionId: conn.sessionId,
+      requestId: message.requestId,
+      targetSlotId: message.targetSlotId,
+      hand: [],
+      error,
+    } satisfies TabletopPeekResult, peerId)
+    return
+  }
+
+  hostPeeks.set(actorSlot!.slotId, targetSlot!.slotId)
+  sendTabletopPacket({
+    v: TABLETOP_PROTOCOL_VERSION,
+    kind: 'peek_result',
+    sessionId: conn.sessionId,
+    requestId: message.requestId,
+    targetSlotId: targetSlot!.slotId,
+    hand: JSON.parse(JSON.stringify(session.hands[targetSlot!.slotId] ?? [])),
+  } satisfies TabletopPeekResult, peerId)
+  broadcastPeekState()
+}
+
+function handlePeekEnd(conn: Connection, peerId: string): void {
+  const session = TtApp.state.session
+  const actorSlot = session
+    ? getPlayerSlot(session, peerId)
+    : undefined
+  if (actorSlot && hostPeeks.delete(actorSlot.slotId))
+    broadcastPeekState()
+}
+
+function handlePeekResult(conn: Connection, message: TabletopPeekResult): void {
+  if (conn.latestPeekRequestId !== message.requestId)
+    return
+  conn.latestPeekRequestId = null
+  TtApp.state.peek.loading = false
+  if (message.error) {
+    TtApp.state.peek.targetSlotId = null
+    TtApp.state.peek.hand = null
+    toast.show(message.error, 'error')
+    return
+  }
+  if (TtApp.state.peek.targetSlotId !== message.targetSlotId)
+    return
+  TtApp.state.peek.hand = message.hand
+}
+
+function handlePeekState(conn: Connection, message: TabletopPeekStateMessage): void {
+  if (!conn || message.sessionId !== conn.sessionId)
+    return
+  TtApp.state.peek.active = message.peeks
 }
 
 function createNetworkAdapter(): NonNullable<Parameters<typeof TtApp.setNetworkAdapter>[0]> {
@@ -123,6 +397,17 @@ function createNetworkAdapter(): NonNullable<Parameters<typeof TtApp.setNetworkA
       })
       if (requestId)
         conn.pendingHostRequests.delete(requestId)
+      if (cmd.type === 'assign_slot') {
+        let changed = false
+        for (const [actorSlotId, targetSlotId] of hostPeeks) {
+          if (actorSlotId === cmd.slotId || targetSlotId === cmd.slotId) {
+            hostPeeks.delete(actorSlotId)
+            changed = true
+          }
+        }
+        if (changed)
+          broadcastPeekState()
+      }
     },
 
     rejectIntent(requestId: string, reason: string): void {
@@ -141,6 +426,10 @@ function createNetworkAdapter(): NonNullable<Parameters<typeof TtApp.setNetworkA
         }, targetPeerId)
       }
     },
+
+    requestAsset(assetKey: string): void {
+      requestTabletopAsset(assetKey)
+    },
   }
 }
 
@@ -149,6 +438,7 @@ function configureConnection(params: {
   hostPeerId: string
   localPeerId: string
   localNickname: string
+  localAvatarId: string
   isHost: boolean
   hostEpoch: number
 }): Connection {
@@ -157,6 +447,8 @@ function configureConnection(params: {
     pendingIntents: new Map(),
     pendingHostRequests: new Map(),
     bufferedCommits: new Map(),
+    assetRequests: new Map(),
+    latestPeekRequestId: null,
     syncing: false,
     syncRequestId: null,
     syncTimer: null,
@@ -171,15 +463,17 @@ export function startHostingTabletop(params: {
   sessionId: string
   hostPeerId: string
   hostNickname: string
+  hostAvatarId: string
 }): void {
   stopTabletopNetworking()
-  TtApp.initNewSession(params.hostPeerId, params.hostNickname, params.sessionId)
+  TtApp.initNewSession(params.hostPeerId, params.hostNickname, params.sessionId, params.hostAvatarId)
   const session = TtApp.state.session
   configureConnection({
     sessionId: params.sessionId,
     hostPeerId: params.hostPeerId,
     localPeerId: params.hostPeerId,
     localNickname: params.hostNickname,
+    localAvatarId: params.hostAvatarId,
     isHost: true,
     hostEpoch: session?.hostEpoch ?? 1,
   })
@@ -190,6 +484,7 @@ export function joinTabletopSession(params: {
   hostPeerId: string
   localPeerId: string
   localNickname: string
+  localAvatarId: string
 }): void {
   stopTabletopNetworking()
   if (TtApp.state.session?.id !== params.sessionId)
@@ -209,7 +504,9 @@ export function stopTabletopNetworking(): void {
     return
   }
   clearSyncTimer(connection)
+  clearAssetRequests(connection)
   resetPending(connection)
+  hostPeeks = new Map()
   connection = null
   TtApp.setNetworkAdapter(null)
   TtApp.clearSession()
@@ -231,6 +528,7 @@ function requestSnapshot(): void {
     sessionId: conn.sessionId,
     requestId,
     nickname: conn.localNickname,
+    avatarId: conn.localAvatarId,
   } satisfies TabletopSyncRequest)
   clearSyncTimer(conn)
   conn.syncTimer = setTimeout(() => {
@@ -251,12 +549,26 @@ function snapshotFor(conn: Connection, targetPeerId: string): TabletopSession | 
   return snapshot
 }
 
-function ensurePeerSlot(conn: Connection, peerId: string, nickname: string): boolean {
+function ensurePeerSlot(conn: Connection, peerId: string, nickname: string, avatarId: string): boolean {
   const session = TtApp.state.session
   if (!session)
     return false
-  if (getPlayerSlot(session, peerId))
+  const existingSlot = getPlayerSlot(session, peerId)
+  if (existingSlot) {
+    if (
+      (nickname && existingSlot.nickname !== nickname)
+      || (avatarId && existingSlot.avatarId !== avatarId)
+    ) {
+      void TtApp.dispatch({
+        type: 'assign_slot',
+        slotId: existingSlot.slotId,
+        peerId,
+        nickname: nickname || existingSlot.nickname,
+        avatarId: avatarId || existingSlot.avatarId || 'dog',
+      })
+    }
     return true
+  }
   const free = getFreePlayerSlot(session)
   if (!free)
     return false
@@ -265,6 +577,7 @@ function ensurePeerSlot(conn: Connection, peerId: string, nickname: string): boo
     slotId: free.slotId,
     peerId,
     nickname: nickname || `Игрок ${free.seatIndex + 1}`,
+    avatarId: avatarId || 'dog',
   })
   return true
 }
@@ -283,6 +596,12 @@ function sendSnapshot(conn: Connection, targetPeerId: string): void {
     session: snapshot,
   }
   sendTabletopPacket(message, targetPeerId)
+  sendTabletopPacket({
+    v: TABLETOP_PROTOCOL_VERSION,
+    kind: 'peek_state',
+    sessionId: conn.sessionId,
+    peeks: getHostPeekPairs(),
+  } satisfies TabletopPeekStateMessage, targetPeerId)
 }
 
 function applySnapshot(conn: Connection, message: TabletopSnapshot): void {
@@ -390,6 +709,7 @@ function handleSessionReset(conn: Connection): void {
   conn.syncing = false
   conn.syncRequestId = null
   clearSyncTimer(conn)
+  clearAssetRequests(conn)
   TtApp.clearSession()
   requestSnapshot()
   toast.show('Мастер загрузил сохранённую сессию', 'info')
@@ -400,11 +720,20 @@ export function handleTabletopNetMessage(peerId: string, message: TabletopNetMes
   if (!conn || !message || typeof message !== 'object' || !isMessageForConnection(message))
     return
 
+  if (message.kind === 'asset_request') {
+    void handleAssetRequest(peerId, message)
+    return
+  }
+  if (message.kind === 'asset_data') {
+    void handleAssetData(conn, message)
+    return
+  }
+
   if (conn.isHost) {
     if (message.kind === 'sync_request') {
       if (!TtApp.state.session)
         return
-      if (!ensurePeerSlot(conn, peerId, message.nickname)) {
+      if (!ensurePeerSlot(conn, peerId, message.nickname, message.avatarId)) {
         if (!getPlayerSlot(TtApp.state.session, peerId)) {
           sendTabletopPacket({
             v: TABLETOP_PROTOCOL_VERSION,
@@ -422,6 +751,12 @@ export function handleTabletopNetMessage(peerId: string, message: TabletopNetMes
       conn.pendingHostRequests.set(message.requestId, peerId)
       void TtApp.applyHostIntent(peerId, message.requestId, message.command)
     }
+    else if (message.kind === 'peek_request') {
+      handlePeekRequest(conn, peerId, message)
+    }
+    else if (message.kind === 'peek_end') {
+      handlePeekEnd(conn, peerId)
+    }
     return
   }
 
@@ -433,6 +768,10 @@ export function handleTabletopNetMessage(peerId: string, message: TabletopNetMes
     handleReject(conn, message)
   else if (message.kind === 'session_reset')
     handleSessionReset(conn)
+  else if (message.kind === 'peek_result')
+    handlePeekResult(conn, message)
+  else if (message.kind === 'peek_state')
+    handlePeekState(conn, message)
 }
 
 export function notifyTabletopSessionReloaded(): void {
@@ -442,6 +781,8 @@ export function notifyTabletopSessionReloaded(): void {
     return
   conn.hostEpoch = session.hostEpoch
   conn.pendingHostRequests.clear()
+  clearAssetRequests(conn)
+  hostPeeks = new Map()
   sendTabletopPacket({
     v: TABLETOP_PROTOCOL_VERSION,
     kind: 'session_reset',
@@ -450,7 +791,27 @@ export function notifyTabletopSessionReloaded(): void {
 }
 
 export function handleTabletopPeerLeave(peerId: string): boolean {
-  if (!connection || connection.isHost || peerId !== connection.hostPeerId)
+  if (!connection)
+    return false
+  if (connection.isHost) {
+    const session = TtApp.state.session
+    const slot = session
+      ? getPlayerSlot(session, peerId)
+      : undefined
+    if (slot) {
+      let changed = false
+      for (const [actorSlotId, targetSlotId] of hostPeeks) {
+        if (actorSlotId === slot.slotId || targetSlotId === slot.slotId) {
+          hostPeeks.delete(actorSlotId)
+          changed = true
+        }
+      }
+      if (changed)
+        broadcastPeekState()
+    }
+    return false
+  }
+  if (peerId !== connection.hostPeerId)
     return false
   stopTabletopNetworking()
   return true

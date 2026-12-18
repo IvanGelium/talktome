@@ -53,8 +53,14 @@ export interface PlayerSlot {
   seatIndex: number
   peerId: string | null
   nickname: string
+  avatarId: string
   teamId: string | null
   color: string
+}
+
+export interface TabletopPeekPair {
+  actorSlotId: string
+  targetSlotId: string
 }
 
 export interface PlacedField {

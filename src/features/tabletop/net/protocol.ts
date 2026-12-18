@@ -1,5 +1,5 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
-import type { TabletopSession } from '@/features/tabletop/types/session'
+import type { HandItem, TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
 
 export const TABLETOP_PROTOCOL_VERSION = 1
 
@@ -9,6 +9,7 @@ export interface TabletopSyncRequest {
   sessionId: string
   requestId: string
   nickname: string
+  avatarId: string
 }
 
 export interface TabletopSnapshot {
@@ -54,6 +55,55 @@ export interface TabletopSessionReset {
   sessionId: string
 }
 
+export interface TabletopPeekRequest {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'peek_request'
+  sessionId: string
+  requestId: string
+  targetSlotId: string
+}
+
+export interface TabletopPeekEnd {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'peek_end'
+  sessionId: string
+}
+
+export interface TabletopPeekResult {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'peek_result'
+  sessionId: string
+  requestId: string
+  targetSlotId: string
+  hand: HandItem[]
+  error?: string
+}
+
+export interface TabletopPeekStateMessage {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'peek_state'
+  sessionId: string
+  peeks: TabletopPeekPair[]
+}
+
+export interface TabletopAssetRequest {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'asset_request'
+  sessionId: string
+  requestId: string
+  assetKey: string
+}
+
+export interface TabletopAssetData {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'asset_data'
+  sessionId: string
+  requestId: string
+  assetKey: string
+  mimeType: string
+  dataUrl: string
+}
+
 export type TabletopNetMessage
   = | TabletopSyncRequest
     | TabletopSnapshot
@@ -61,3 +111,9 @@ export type TabletopNetMessage
     | TabletopCommit
     | TabletopReject
     | TabletopSessionReset
+    | TabletopPeekRequest
+    | TabletopPeekEnd
+    | TabletopPeekResult
+    | TabletopPeekStateMessage
+    | TabletopAssetRequest
+    | TabletopAssetData

@@ -21,7 +21,7 @@ import { AVATARS, isDefaultAvatar } from '@/utils/defaultUser'
 
 const { profile, updateProfile, updateAudioSettings, updateCacheSettings } = useUserStore()
 const { syncAudioSettings, syncProfileState } = useCallStore()
-const { openCall } = useNavigationStore()
+const { openCall, openTabletopPackEditor } = useNavigationStore()
 const { imageBlob, previewUrl, clear: clearUploadedImage } = useImageInput('avatar')
 const toast = useToast()
 const isDesktop = '__TAURI_INTERNALS__' in window
@@ -400,6 +400,19 @@ async function handlePlayTest() {
         <UiButton variant="danger" size="sm" @click="handleWipeDatabase">
           <AppIcon name="trash" :size="14" />
           {{ confirmWipeStep ? 'Нажмите ещё раз для подтверждения!' : 'Сбросить все данные' }}
+        </UiButton>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <h3 class="settings-section__title">
+        Виртуальный стол
+      </h3>
+
+      <div class="backup-actions" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;">
+        <UiButton variant="secondary" size="sm" @click="openTabletopPackEditor">
+          <AppIcon name="dices" :size="14" />
+          Открыть редактор игровых наборов виртуального стола
         </UiButton>
       </div>
     </section>

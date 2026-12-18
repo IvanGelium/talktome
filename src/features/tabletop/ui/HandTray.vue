@@ -290,7 +290,7 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
 
 .hand-handle {
   padding: 3px var(--space-md);
-  background-color: var(--tt-bg);
+  background-color: color-mix(in srgb, var(--tt-bg) 74%, transparent);
   color: var(--tt-text);
   z-index: 45;
   border: 1px solid var(--tt-border);
@@ -300,6 +300,16 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
+  opacity: 0.68;
+  backdrop-filter: blur(5px);
+  transition:
+    opacity var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.hand-handle:hover,
+.hand-tray-dock.expanded .hand-handle {
+  opacity: 0.95;
 }
 
 .drop-banner,

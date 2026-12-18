@@ -14,7 +14,11 @@ const PLAYER_SLOT_COLORS = [
   '#bd8bd9',
 ]
 
-export function createPlayerSlots(hostPeerId: string, hostNickname: string): PlayerSlot[] {
+export function createPlayerSlots(
+  hostPeerId: string,
+  hostNickname: string,
+  hostAvatarId = 'dog',
+): PlayerSlot[] {
   return Array.from({ length: TABLETOP_MAX_PLAYERS }, (_, seatIndex) => ({
     slotId: `slot-${seatIndex}`,
     seatIndex,
@@ -23,6 +27,9 @@ export function createPlayerSlots(hostPeerId: string, hostNickname: string): Pla
       : null,
     nickname: seatIndex === 0
       ? hostNickname
+      : '',
+    avatarId: seatIndex === 0
+      ? hostAvatarId
       : '',
     teamId: null,
     color: PLAYER_SLOT_COLORS[seatIndex] ?? '#7aa8d0',

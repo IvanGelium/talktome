@@ -302,6 +302,7 @@ function hexToRgba(hex: string, alpha = 1): [number, number, number, number] {
 
 export class GraphicsContext {
   gl: WebGL2RenderingContext
+  onAssetMissing?: (assetKey: string) => void
   private solidProgram: WebGLProgram
   private fieldProgram: WebGLProgram
   private gridProgram: WebGLProgram
@@ -876,7 +877,11 @@ export class GraphicsContext {
 
   private async loadTextureFromMediaDb(assetKey: string) {
     const blob = await mediaDbService.getAssetBlob(assetKey)
-    if (!blob || !this.gl)
+    if (!blob) {
+      this.onAssetMissing?.(assetKey)
+      return
+    }
+    if (!this.gl)
       return
 
     const bitmap = await createImageBitmap(blob)

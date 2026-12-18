@@ -232,11 +232,16 @@ function handleSaveAsPreset() {
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
+  opacity: 0.58;
+  transition:
+    opacity 150ms ease,
+    border-color 150ms ease;
 }
 
 .toggle-btn:hover,
 .last-roll-pill:hover {
   border-color: var(--tt-accent);
+  opacity: 0.95;
 }
 
 .pill-total {

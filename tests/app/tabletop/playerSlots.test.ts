@@ -7,10 +7,11 @@ import { makeChip } from './fixtures'
 
 describe('tabletop player slots', () => {
   it('creates ten slots and places the host in the first seat', () => {
-    const session = createDefaultSession('host', 'Мастер')
+    const session = createDefaultSession('host', 'Мастер', 'session-id', 'cat')
 
     expect(session.playerSlots).toHaveLength(10)
     expect(getPlayerSlot(session, 'host')?.seatIndex).toBe(0)
+    expect(getPlayerSlot(session, 'host')?.avatarId).toBe('cat')
     expect(getFreePlayerSlot(session)?.slotId).toBe('slot-1')
   })
 
@@ -22,9 +23,11 @@ describe('tabletop player slots', () => {
       slotId: slot.slotId,
       peerId: 'guest',
       nickname: 'Гость',
+      avatarId: 'fox',
     })
 
     expect(getPlayerSlot(session, 'guest')?.slotId).toBe('slot-1')
+    expect(getPlayerSlot(session, 'guest')?.avatarId).toBe('fox')
   })
 
   it('builds a peer view with only that peer hand', () => {

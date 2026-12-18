@@ -13,6 +13,7 @@ import { useChatStore } from '@/features/chat/store'
 import ChatPanel from '@/features/chat/ui/ChatPanel.vue'
 import { useDirectSession } from '@/features/direct/session'
 import { useGroupSession } from '@/features/groups/session'
+import GamepackEditor from '@/features/tabletop/ui/GamepackEditor.vue'
 import { useFileShare } from '@/services/fileShare'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { deriveDefaultChannels, useUserStore } from '@/store/useUserStore'
@@ -145,6 +146,7 @@ onMounted(async () => {
         <GroupSettingsView v-else-if="screen === 'group-settings'" />
         <SettingsView v-else-if="screen === 'settings'" />
         <AboutView v-else-if="screen === 'about'" />
+        <GamepackEditor v-else-if="screen === 'pack-editor'" />
       </main>
       <ChatPanel v-if="callStore.isInCall.value && screen === 'call'" mode="sidebar" />
     </div>

@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 
-export type ActiveScreen = 'call' | 'chat' | 'dm' | 'settings' | 'group-settings' | 'about'
+export type ActiveScreen = 'call' | 'chat' | 'dm' | 'settings' | 'group-settings' | 'about' | 'pack-editor'
 
 const currentScreen = ref<ActiveScreen>('call')
 const editingGroupId = ref<string | null>(null)
@@ -28,6 +28,10 @@ export function useNavigationStore() {
     currentScreen.value = 'about'
   }
 
+  function openTabletopPackEditor() {
+    currentScreen.value = 'pack-editor'
+  }
+
   function openGroupSettings(groupId: string | null = null) {
     editingGroupId.value = groupId
     currentScreen.value = 'group-settings'
@@ -42,5 +46,6 @@ export function useNavigationStore() {
     openSettings,
     openGroupSettings,
     openAbout,
+    openTabletopPackEditor,
   }
 }

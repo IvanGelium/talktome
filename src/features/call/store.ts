@@ -330,6 +330,7 @@ export function useCallStore() {
       sessionId: ttState.sessionId,
       hostPeerId: ttState.hostPeerId,
       hostNickname: profile.value?.nickname ?? 'Мастер',
+      hostAvatarId: profile.value?.avatarId ?? 'dog',
     })
     sendTabletopState(ttState)
   }

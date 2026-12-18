@@ -89,6 +89,7 @@ export type TabletopCommand
     slotId: string
     peerId: string | null
     nickname: string
+    avatarId?: string
   }
   | {
     type: 'set_slot_team'
@@ -137,7 +138,7 @@ export interface TabletopNetworkAdapter {
   /** Хост рассылает подтверждённую команду. */
   broadcastCommit: (cmd: TabletopCommand, actorPeerId: string, requestId?: string) => void
   rejectIntent?: (requestId: string, reason: string) => void
-  // Запрос недостающей картинки поля через PacketType.ASSET_REQ
+  // Запрос недостающей картинки поля через сеть стола
   requestAsset?: (assetKey: string) => void
 }
 
@@ -483,11 +484,15 @@ export function applyCommandToSession(
           if (other.slotId !== slot.slotId && other.peerId === cmd.peerId) {
             other.peerId = null
             other.nickname = ''
+            other.avatarId = ''
           }
         }
       }
       slot.peerId = cmd.peerId
       slot.nickname = cmd.peerId ? cmd.nickname : ''
+      slot.avatarId = cmd.peerId
+        ? (cmd.avatarId ?? slot.avatarId ?? 'dog')
+        : ''
       break
     }
 
