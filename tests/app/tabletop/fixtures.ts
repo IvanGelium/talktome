@@ -1,5 +1,5 @@
-import type { PlacedChip, PlacedStack, TabletopSession } from '@/types/apps/tabletop/session'
-import { createDefaultSession } from '@/services/apps/tabletop/model/defaultSession'
+import type { PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 
 export function makeSession(): TabletopSession {
   return createDefaultSession('host')

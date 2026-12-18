@@ -3,7 +3,7 @@ import {
   createPlacedChipFromHand,
   getCarriedChipIds,
   getHandItem,
-} from '@/services/apps/tabletop/model/handActions'
+} from '@/features/tabletop/model/handActions'
 import { makeChip, makeSession } from './fixtures'
 
 describe('hand actions', () => {

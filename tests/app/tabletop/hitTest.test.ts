@@ -3,7 +3,7 @@ import {
   hitTestBox,
   hitTestTopEntity,
   isPointInRotatedRect,
-} from '@/services/apps/tabletop/hitTest'
+} from '@/features/tabletop/engine/hitTest'
 import { makeChip, makeSession } from './fixtures'
 
 describe('hit testing', () => {

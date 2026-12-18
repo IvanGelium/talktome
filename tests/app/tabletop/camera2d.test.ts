@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Camera2D } from '@/services/apps/tabletop/camera2d'
+import { Camera2D } from '@/features/tabletop/engine/camera2d'
 
 describe('camera2D', () => {
   it('maps the center of the viewport to the camera position', () => {

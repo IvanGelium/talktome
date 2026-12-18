@@ -1,4 +1,4 @@
-import type { ChipStackItem } from '@/types/apps/tabletop/session'
+import type { ChipStackItem } from '@/features/tabletop/types/session'
 import { describe, expect, it } from 'vitest'
 import {
   createDrawnChips,
@@ -7,7 +7,7 @@ import {
   planMergeSelectedIntoStack,
   planMergeSelectedWithChip,
   planSplitStack,
-} from '@/services/apps/tabletop/model/stackActions'
+} from '@/features/tabletop/model/stackActions'
 import { makeChip, makeSession, makeStack } from './fixtures'
 
 function makeItem(name: string): ChipStackItem {

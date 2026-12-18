@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDefaultSession } from '@/services/apps/tabletop/model/defaultSession'
+import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 
 describe('createDefaultSession', () => {
   it('creates an empty table with the host as game master', () => {

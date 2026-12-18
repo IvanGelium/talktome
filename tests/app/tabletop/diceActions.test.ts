@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDicePreset, withoutDicePreset } from '@/services/apps/tabletop/model/diceActions'
+import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
 
 describe('dice actions', () => {
   it('creates a preset with a copied groups array', () => {

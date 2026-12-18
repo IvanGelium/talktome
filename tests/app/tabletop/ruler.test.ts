@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { computeGhostPath } from '@/services/apps/tabletop/ghostMove'
-import { computeRulerArea } from '@/services/apps/tabletop/model/ruler'
+import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
+import { computeRulerArea } from '@/features/tabletop/model/ruler'
 import { makeSession } from './fixtures'
 
 describe('computeRulerArea', () => {

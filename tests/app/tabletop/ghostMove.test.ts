@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeGhostPath } from '@/services/apps/tabletop/ghostMove'
+import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { makeSession } from './fixtures'
 
 describe('computeGhostPath', () => {

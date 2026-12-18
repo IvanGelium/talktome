@@ -1,6 +1,6 @@
 import type { DBSchema, IDBPDatabase } from 'idb'
-import type { TabletopGamepack } from '@/types/apps/tabletop/gamepack'
-import type { TabletopSession } from '@/types/apps/tabletop/session'
+import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
+import type { TabletopSession } from '@/features/tabletop/types/session'
 import { openDB } from 'idb'
 import { reactive, toRaw } from 'vue'
 

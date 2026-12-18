@@ -4,7 +4,7 @@ import {
   canMergeSelectedIntoStack,
   canMergeSelectedWithChip,
   canTakeAnySelectedToHand,
-} from '@/services/apps/tabletop/model/selectors'
+} from '@/features/tabletop/model/selectors'
 import { makeChip, makeSession, makeStack } from './fixtures'
 
 describe('tabletop selection selectors', () => {

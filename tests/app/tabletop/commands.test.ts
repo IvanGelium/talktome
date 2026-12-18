@@ -1,6 +1,6 @@
-import type { TabletopCommand } from '@/services/apps/tabletop/commands'
+import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import { describe, expect, it } from 'vitest'
-import { applyCommandToSession, buildInverseCommand } from '@/services/apps/tabletop/commands'
+import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
 import { makeChip, makeSession } from './fixtures'
 
 describe('tabletop commands', () => {

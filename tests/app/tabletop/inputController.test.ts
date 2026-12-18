@@ -1,10 +1,10 @@
-import type { KeybindingMap } from '@/services/apps/tabletop/hotkeys'
-import type { TabletopInputHost } from '@/services/apps/tabletop/inputController'
-import type { TabletopAppState } from '@/services/apps/tabletop/model/appState'
+import type { KeybindingMap } from '@/features/tabletop/engine/hotkeys'
+import type { TabletopInputHost } from '@/features/tabletop/engine/inputController'
+import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Camera2D } from '@/services/apps/tabletop/camera2d'
-import { TabletopInputController } from '@/services/apps/tabletop/inputController'
-import { createDefaultSession } from '@/services/apps/tabletop/model/defaultSession'
+import { Camera2D } from '@/features/tabletop/engine/camera2d'
+import { TabletopInputController } from '@/features/tabletop/engine/inputController'
+import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 
 function makeState(): TabletopAppState {
   return {

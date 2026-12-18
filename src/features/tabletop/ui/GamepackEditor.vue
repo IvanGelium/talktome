@@ -1,0 +1,654 @@
+<script setup vapor lang="ts">
+import type { FieldPatternType } from '@/features/tabletop/types/gamepack'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
+import UiSlider from '@/components/ui/UiSlider.vue'
+import UiToggle from '@/components/ui/UiToggle.vue'
+import { createDefaultBackTemplate, createDefaultChipTemplate } from '@/features/tabletop/engine/chipsDefaults.ts'
+import { PackEditorApp } from '@/features/tabletop/engine/packEditor'
+import { mediaDbService } from '@/services/db/mediaDb'
+import ChipEditorPanel from './ChipEditorPanel.vue'
+
+type EditorTab = 'scene' | 'chips' | 'backs'
+
+const activeTab = ref<EditorTab>('scene')
+const selectedChipTplId = ref<string | null>(null)
+const selectedBackTplId = ref<string | null>(null)
+const chipToSpawnId = ref<string>('')
+
+const canvasRef = ref<HTMLCanvasElement | null>(null)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+
+const patternOptions = [
+  { label: 'Растянуть (Stretch)', value: 'stretch' },
+  { label: 'Замостить (Tile)', value: 'tile' },
+  { label: 'Обрезать (Cover)', value: 'cover' },
+]
+
+// Выбранное поле на сцене + его шаблон из библиотеки пака
+const selectedSceneField = computed(() => {
+  const { pack, selectedSceneFieldId } = PackEditorApp.state
+  if (!pack || !selectedSceneFieldId)
+    return null
+  return pack.sceneFields.find(f => f.instanceId === selectedSceneFieldId) ?? null
+})
+
+const selectedFieldTemplate = computed(() => {
+  const { pack } = PackEditorApp.state
+  if (!pack || !selectedSceneField.value)
+    return null
+  return pack.fieldTemplates.find(t => t.id === selectedSceneField.value!.templateId) ?? null
+})
+
+// Выбранная фишка на сцене
+const selectedSceneChip = computed(() => {
+  const { pack, selectedSceneChipId } = PackEditorApp.state
+  if (!pack || !selectedSceneChipId)
+    return null
+  return pack.sceneChips.find(c => c.instanceId === selectedSceneChipId) ?? null
+})
+
+const teamOptions = computed(() => {
+  const teams = PackEditorApp.state.pack?.teams ?? []
+  return [
+    { label: 'Общая (без команды)', value: '' },
+    ...teams.map(t => ({ label: t.name, value: t.id })),
+  ]
+})
+
+const chipTemplateOptions = computed(() => {
+  const chips = PackEditorApp.state.pack?.chips ?? []
+  return chips.map(c => ({ label: c.name, value: c.id }))
+})
+
+const selectedChipTpl = computed({
+  get: () => PackEditorApp.state.pack?.chips.find(c => c.id === selectedChipTplId.value) ?? null,
+  set: () => {},
+})
+
+const selectedBackTpl = computed({
+  get: () => PackEditorApp.state.pack?.chipBacks.find(b => b.id === selectedBackTplId.value) ?? null,
+  set: () => {},
+})
+
+watch(activeTab, (tab) => {
+  if (tab === 'scene') {
+    setTimeout(() => {
+      if (canvasRef.value)
+        PackEditorApp.mount(canvasRef.value)
+    }, 0)
+  }
+  else {
+    PackEditorApp.unmount()
+  }
+})
+
+onMounted(() => {
+  if (!PackEditorApp.state.pack) {
+    PackEditorApp.openNew()
+  }
+  if (canvasRef.value && activeTab.value === 'scene') {
+    PackEditorApp.mount(canvasRef.value)
+  }
+})
+
+onUnmounted(() => {
+  PackEditorApp.unmount()
+})
+
+function triggerFileUpload() {
+  fileInputRef.value?.click()
+}
+
+async function onFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || !PackEditorApp.state.pack)
+    return
+
+  const bitmap = await createImageBitmap(file)
+  const aspect = bitmap.width / bitmap.height
+  bitmap.close()
+
+  const assetKey = `pack-field-${crypto.randomUUID()}`
+  const cleanName = file.name.replace(/\.[^/.]+$/, '')
+  await mediaDbService.saveAsset(assetKey, cleanName, 'app', file)
+
+  const baseWidth = 20
+  PackEditorApp.addFieldToScene(assetKey, cleanName, {
+    x: baseWidth,
+    y: Math.max(1, Math.round(baseWidth / aspect)),
+  })
+  input.value = ''
+}
+
+function updateFieldPattern(val: string) {
+  if (selectedFieldTemplate.value) {
+    selectedFieldTemplate.value.patternType = val as FieldPatternType
+  }
+}
+
+function removeSceneField(instanceId: string) {
+  if (!PackEditorApp.state.pack)
+    return
+  PackEditorApp.state.pack.sceneFields = PackEditorApp.state.pack.sceneFields.filter(
+    f => f.instanceId !== instanceId,
+  )
+  if (PackEditorApp.state.selectedSceneFieldId === instanceId) {
+    PackEditorApp.state.selectedSceneFieldId = null
+  }
+}
+
+function handleSpawnChipToScene() {
+  const targetId = chipToSpawnId.value || PackEditorApp.state.pack?.chips[0]?.id
+  if (!targetId)
+    return
+  PackEditorApp.addChipToScene(targetId)
+}
+
+function removeSceneChip(instanceId: string) {
+  if (!PackEditorApp.state.pack)
+    return
+  PackEditorApp.state.pack.sceneChips = PackEditorApp.state.pack.sceneChips.filter(
+    c => c.instanceId !== instanceId,
+  )
+  if (PackEditorApp.state.selectedSceneChipId === instanceId) {
+    PackEditorApp.state.selectedSceneChipId = null
+  }
+}
+
+function getChipNameByTplId(tplId: string): string {
+  return PackEditorApp.state.pack?.chips.find(c => c.id === tplId)?.name ?? 'Фишка'
+}
+
+function getFieldNameByTplId(tplId: string): string {
+  return PackEditorApp.state.pack?.fieldTemplates.find(f => f.id === tplId)?.name ?? 'Поле'
+}
+
+function removeTeam(teamId: string) {
+  if (!PackEditorApp.state.pack)
+    return
+  PackEditorApp.state.pack.teams = PackEditorApp.state.pack.teams.filter(t => t.id !== teamId)
+}
+
+function handleAddChipTpl() {
+  if (!PackEditorApp.state.pack)
+    return
+  const chip = createDefaultChipTemplate(`Фишка #${PackEditorApp.state.pack.chips.length + 1}`)
+  PackEditorApp.state.pack.chips.push(chip)
+  selectedChipTplId.value = chip.id
+}
+
+function handleRemoveChipTpl(id: string) {
+  if (!PackEditorApp.state.pack)
+    return
+  PackEditorApp.state.pack.chips = PackEditorApp.state.pack.chips.filter(c => c.id !== id)
+  if (selectedChipTplId.value === id)
+    selectedChipTplId.value = null
+}
+
+function handleAddBackTpl() {
+  if (!PackEditorApp.state.pack)
+    return
+  const back = createDefaultBackTemplate(`Рубашка #${PackEditorApp.state.pack.chipBacks.length + 1}`)
+  PackEditorApp.state.pack.chipBacks.push(back)
+  selectedBackTplId.value = back.id
+}
+
+function handleRemoveBackTpl(id: string) {
+  if (!PackEditorApp.state.pack)
+    return
+  PackEditorApp.state.pack.chipBacks = PackEditorApp.state.pack.chipBacks.filter(b => b.id !== id)
+  if (selectedBackTplId.value === id)
+    selectedBackTplId.value = null
+}
+</script>
+
+<template>
+  <div class="editor-layout">
+    <aside v-if="PackEditorApp.state.pack" class="editor-sidebar">
+      <!-- Шапка: название и сохранение -->
+      <div class="sidebar-section">
+        <div class="section-header">
+          <span class="section-title">Геймпак</span>
+          <UiButton @click="PackEditorApp.saveCurrentPack()">
+            Сохранить
+          </UiButton>
+        </div>
+        <input
+          v-model="PackEditorApp.state.pack.name"
+          type="text"
+          class="text-input"
+          placeholder="Название пака"
+        >
+        <input
+          v-model="PackEditorApp.state.pack.description"
+          type="text"
+          class="text-input"
+          placeholder="Краткое описание"
+        >
+      </div>
+
+      <!-- Вкладки редактора -->
+      <div class="tabs-bar">
+        <button class="tab-btn" :class="{ active: activeTab === 'scene' }" @click="activeTab = 'scene'">
+          Сцена
+        </button>
+        <button class="tab-btn" :class="{ active: activeTab === 'chips' }" @click="activeTab = 'chips'">
+          Фишки ({{ PackEditorApp.state.pack.chips.length }})
+        </button>
+        <button class="tab-btn" :class="{ active: activeTab === 'backs' }" @click="activeTab = 'backs'">
+          Рубашки ({{ PackEditorApp.state.pack.chipBacks.length }})
+        </button>
+      </div>
+
+      <!-- ВКЛАДКА 1: СЦЕНА ПАКА (Команды, поля, расстановка фишек) -->
+      <template v-if="activeTab === 'scene'">
+        <!-- Команды пака -->
+        <div class="sidebar-section">
+          <div class="section-header">
+            <span class="section-title">Команды ({{ PackEditorApp.state.pack.teams.length }})</span>
+            <UiButton class="icon-button" @click="PackEditorApp.addTeam()">
+              <AppIcon name="plus" />
+            </UiButton>
+          </div>
+
+          <div v-if="PackEditorApp.state.pack.teams.length > 0" class="items-list">
+            <div v-for="team in PackEditorApp.state.pack.teams" :key="team.id" class="team-row">
+              <input v-model="team.color" type="color" class="color-picker">
+              <input v-model="team.name" type="text" class="text-input">
+              <button class="delete-btn" @click="removeTeam(team.id)">
+                ×
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Поля на сцене -->
+        <div class="sidebar-section">
+          <div class="section-header">
+            <span class="section-title">Поля сцены ({{ PackEditorApp.state.pack.sceneFields.length }})</span>
+            <UiButton class="icon-button" @click="triggerFileUpload">
+              <AppIcon name="plus" />
+            </UiButton>
+            <input ref="fileInputRef" type="file" accept="image/*" class="hidden-input" @change="onFileSelected">
+          </div>
+
+          <div class="items-list">
+            <div
+              v-for="pf in PackEditorApp.state.pack.sceneFields"
+              :key="pf.instanceId"
+              class="list-item-row"
+              :class="{ active: pf.instanceId === PackEditorApp.state.selectedSceneFieldId }"
+              @click="PackEditorApp.state.selectedSceneFieldId = pf.instanceId; PackEditorApp.state.selectedSceneChipId = null"
+            >
+              <span class="item-name">{{ getFieldNameByTplId(pf.templateId) }}</span>
+              <button class="delete-btn" @click.stop="removeSceneField(pf.instanceId)">
+                ×
+              </button>
+            </div>
+          </div>
+
+          <!-- Настройки выбранного поля -->
+          <div v-if="selectedSceneField && selectedFieldTemplate" class="sub-box">
+            <UiSelect
+              :model-value="selectedFieldTemplate.patternType"
+              :options="patternOptions"
+              @update:model-value="updateFieldPattern"
+            />
+            <div class="grid-2">
+              <label class="control-group">
+                <span class="control-label">X: {{ selectedSceneField.worldPos.x }}</span>
+                <input v-model.number="selectedSceneField.worldPos.x" type="number" step="0.5" class="num-input">
+              </label>
+              <label class="control-group">
+                <span class="control-label">Y: {{ selectedSceneField.worldPos.y }}</span>
+                <input v-model.number="selectedSceneField.worldPos.y" type="number" step="0.5" class="num-input">
+              </label>
+            </div>
+            <div class="grid-2">
+              <label class="control-group">
+                <span class="control-label">Ширина</span>
+                <input v-model.number="selectedSceneField.size.x" type="number" min="1" class="num-input">
+              </label>
+              <label class="control-group">
+                <span class="control-label">Высота</span>
+                <input v-model.number="selectedSceneField.size.y" type="number" min="1" class="num-input">
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Фишки на сцене -->
+        <div class="sidebar-section">
+          <span class="section-title">Фишки на сцене ({{ PackEditorApp.state.pack.sceneChips.length }})</span>
+
+          <div v-if="chipTemplateOptions.length > 0" class="spawn-row">
+            <UiSelect v-model="chipToSpawnId" :options="chipTemplateOptions" placeholder="Выберите фишку" />
+            <UiButton class="icon-button" @click="handleSpawnChipToScene">
+              <AppIcon name="plus" />
+            </UiButton>
+          </div>
+
+          <!-- Настройки выбранной на сцене фишки -->
+          <div v-if="selectedSceneChip" class="sub-box">
+            <div class="section-header">
+              <span class="control-label">{{ getChipNameByTplId(selectedSceneChip.templateId) }}</span>
+              <button class="delete-btn" @click="removeSceneChip(selectedSceneChip.instanceId)">
+                ×
+              </button>
+            </div>
+
+            <div class="grid-2">
+              <label class="control-group">
+                <span class="control-label">X (юниты)</span>
+                <input v-model.number="selectedSceneChip.worldPos.x" type="number" step="0.5" class="num-input">
+              </label>
+              <label class="control-group">
+                <span class="control-label">Y (юниты)</span>
+                <input v-model.number="selectedSceneChip.worldPos.y" type="number" step="0.5" class="num-input">
+              </label>
+            </div>
+
+            <div class="control-group">
+              <span class="control-label">Поворот: {{ selectedSceneChip.rotation }}°</span>
+              <UiSlider v-model="selectedSceneChip.rotation" :min="0" :max="360" :step="15" />
+            </div>
+
+            <div class="control-group">
+              <span class="control-label">Команда владельца</span>
+              <UiSelect
+                :model-value="selectedSceneChip.teamId ?? ''"
+                :options="teamOptions"
+                @update:model-value="(v: string) => (selectedSceneChip!.teamId = v || undefined)"
+              />
+            </div>
+
+            <div class="row-between">
+              <span class="control-label">Стартово перевернута</span>
+              <UiToggle v-model="selectedSceneChip.isFlipped" />
+            </div>
+
+            <div class="row-between">
+              <span class="control-label">Только для мастера (GM)</span>
+              <UiToggle v-model="selectedSceneChip.gmOnly" />
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- ВКЛАДКА 2: БИБЛИОТЕКА ФИШЕК -->
+      <template v-else-if="activeTab === 'chips'">
+        <div class="sidebar-section">
+          <div class="section-header">
+            <span class="section-title">Шаблоны фишек</span>
+            <UiButton class="icon-button" @click="handleAddChipTpl">
+              <AppIcon name="plus" />
+            </UiButton>
+          </div>
+
+          <div class="items-list">
+            <div
+              v-for="ch in PackEditorApp.state.pack.chips"
+              :key="ch.id"
+              class="list-item-row"
+              :class="{ active: ch.id === selectedChipTplId }"
+              @click="selectedChipTplId = ch.id"
+            >
+              <span class="item-name">{{ ch.name }}</span>
+              <button class="delete-btn" @click.stop="handleRemoveChipTpl(ch.id)">
+                ×
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- ВКЛАДКА 3: БИБЛИОТЕКА РУБАШЕК -->
+      <template v-else-if="activeTab === 'backs'">
+        <div class="sidebar-section">
+          <div class="section-header">
+            <span class="section-title">Шаблоны рубашек</span>
+            <UiButton class="icon-button" @click="handleAddBackTpl">
+              <AppIcon name="plus" />
+            </UiButton>
+          </div>
+
+          <div class="items-list">
+            <div
+              v-for="bk in PackEditorApp.state.pack.chipBacks"
+              :key="bk.id"
+              class="list-item-row"
+              :class="{ active: bk.id === selectedBackTplId }"
+              @click="selectedBackTplId = bk.id"
+            >
+              <span class="item-name">{{ bk.name }} ({{ bk.aspectW }}×{{ bk.aspectH }})</span>
+              <button class="delete-btn" @click.stop="handleRemoveBackTpl(bk.id)">
+                ×
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+    </aside>
+
+    <!-- Правая рабочая область -->
+    <main class="editor-viewport">
+      <canvas v-if="activeTab === 'scene'" ref="canvasRef" class="editor-canvas" />
+
+      <ChipEditorPanel
+        v-else-if="activeTab === 'chips' && selectedChipTpl"
+        v-model:chip="selectedChipTpl"
+        mode="chip"
+        :available-backs="PackEditorApp.state.pack?.chipBacks"
+      />
+
+      <ChipEditorPanel
+        v-else-if="activeTab === 'backs' && selectedBackTpl"
+        v-model:back="selectedBackTpl"
+        mode="back"
+      />
+
+      <div v-else class="empty-stage">
+        Выберите или создайте элемент слева
+      </div>
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.editor-layout {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+}
+
+.editor-sidebar {
+  width: 300px;
+  flex-shrink: 0;
+  background-color: var(--bg-surface);
+  border-right: 1px solid var(--border-color);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  overflow-y: auto;
+}
+
+.sidebar-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.section-header,
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.tabs-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-xs);
+  padding: var(--space-xs);
+  background-color: var(--bg-page);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+}
+
+.tab-btn {
+  padding: var(--space-xs);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background-color: var(--bg-surface);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.text-input,
+.num-input {
+  width: 100%;
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.items-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.team-row,
+.spawn-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.color-picker {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  cursor: pointer;
+}
+
+.list-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.list-item-row:hover {
+  background-color: var(--bg-surface-hover);
+}
+
+.list-item-row.active {
+  background-color: var(--primary-subtle);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+.item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delete-btn {
+  background: transparent;
+  border: none;
+  color: var(--status-danger);
+  font-size: var(--text-md);
+  cursor: pointer;
+}
+
+.sub-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  background-color: var(--bg-page);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-sm);
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.control-label {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.hidden-input {
+  display: none;
+}
+
+.editor-viewport {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+}
+
+.editor-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.empty-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+</style>
