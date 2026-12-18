@@ -11,6 +11,7 @@ export interface TabletopVisualTransform {
   y?: number
   rotation?: number
   scale?: number
+  scaleX?: number
   scaleY?: number
   isFlipped?: boolean
 }
@@ -74,6 +75,9 @@ interface FlipEntry {
   duration: number
   startFlipped: boolean
   endFlipped: boolean
+  axis: 'x' | 'y'
+  baseY: number
+  lift: number
 }
 
 interface ShuffleEntry {
@@ -130,6 +134,13 @@ function easeValue(ease: MoveEase, t: number): number {
   return ease === 'throw'
     ? easeOutCubic(t)
     : easeInOutCubic(t)
+}
+
+function flipAxisFor(aspectW: number, aspectH: number): 'x' | 'y' {
+  // Длинная сторона портретной карты вертикальна: сжимаем по X.
+  return aspectH > aspectW
+    ? 'x'
+    : 'y'
 }
 
 function hashUnit(value: string): number {
@@ -243,6 +254,8 @@ export class TabletopAnimationDirector {
       return this.enqueueTakeToHand(cmd, sessionBefore, target)
     }
     if (cmd.type === 'update_stack_items') {
+      if (cmd.isFlipped !== undefined)
+        return this.enqueueStackFlip(cmd, sessionBefore)
       if (cmd.spawnedStacks?.length)
         return this.enqueueSplit(cmd, sessionBefore)
       if (this.isShuffleCommand(cmd))
@@ -436,12 +449,42 @@ export class TabletopAnimationDirector {
         duration: FLIP_DURATION,
         startFlipped: chip.isFlipped,
         endFlipped: update.isFlipped,
+        axis: flipAxisFor(chip.config.aspectW, chip.config.aspectH),
+        baseY: chip.worldPos.y,
+        lift: 0,
       })
     }
 
     if (types.length === 0)
       return false
     playTabletopEntityLandingSound(dominantType(types), FLIP_DURATION / 1000)
+    return true
+  }
+
+  private enqueueStackFlip(
+    cmd: Extract<TabletopCommand, { type: 'update_stack_items' }>,
+    sessionBefore: TabletopSession,
+  ): boolean {
+    const stack = sessionBefore.stacks.find(item => item.instanceId === cmd.stackId)
+    if (!stack || cmd.isFlipped === undefined)
+      return false
+    const now = performance.now()
+    this.removeEntriesFor([cmd.stackId])
+    this.entries.push({
+      kind: 'flip',
+      id: cmd.stackId,
+      startTime: now,
+      duration: FLIP_DURATION,
+      startFlipped: stack.isFlipped,
+      endFlipped: cmd.isFlipped,
+      axis: flipAxisFor(stack.aspectW, stack.aspectH),
+      baseY: stack.worldPos.y,
+      lift: 0.12,
+    })
+    playTabletopEntityLandingSound(
+      entitySoundType(stack.entityType),
+      FLIP_DURATION / 1000,
+    )
     return true
   }
 
@@ -732,8 +775,14 @@ export class TabletopAnimationDirector {
       }
     }
     if (entry.kind === 'flip') {
+      const squeezed = Math.max(0.01, Math.abs(Math.cos(progress * Math.PI)))
       return {
-        scaleY: Math.max(0.01, Math.abs(Math.cos(progress * Math.PI))),
+        ...(entry.axis === 'x'
+          ? { scaleX: squeezed }
+          : { scaleY: squeezed }),
+        ...(entry.lift > 0
+          ? { y: entry.baseY - Math.sin(progress * Math.PI) * entry.lift }
+          : {}),
         isFlipped: progress < 0.5
           ? entry.startFlipped
           : entry.endFlipped,

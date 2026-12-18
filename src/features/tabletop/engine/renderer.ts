@@ -496,7 +496,8 @@ export class GraphicsContext {
       return
     const topItem = stack.items[stack.items.length - 1]!
 
-    const activeSide = stack.isFlipped && topItem.backConfig
+    const isFlipped = transform?.isFlipped ?? stack.isFlipped
+    const activeSide = isFlipped && topItem.backConfig
       ? topItem.backConfig
       : topItem.config.front
 
@@ -507,7 +508,7 @@ export class GraphicsContext {
 
     const { gl } = this
     const scale = transform?.scale ?? 1
-    const w = stack.aspectW * stack.scale * scale
+    const w = stack.aspectW * stack.scale * scale * (transform?.scaleX ?? 1)
     const h = stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1)
     const x = transform?.x ?? stack.worldPos.x
     const y = transform?.y ?? stack.worldPos.y
@@ -1011,7 +1012,10 @@ export class GraphicsContext {
     gl.uniform1i(this.fieldUniforms.u_tex, 0)
 
     const scale = transform?.scale ?? 1
-    const width = chip.config.aspectW * chip.config.scale * scale
+    const width = Math.max(
+      0.001,
+      chip.config.aspectW * chip.config.scale * scale * (transform?.scaleX ?? 1),
+    )
     const height = Math.max(
       0.001,
       chip.config.aspectH * chip.config.scale * scale * (transform?.scaleY ?? 1),
