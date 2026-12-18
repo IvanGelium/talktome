@@ -162,56 +162,68 @@ function submit() {
         <span class="rich-input__reply-author">Ответ для {{ props.replyTo.authorName }}:</span>
         <span class="rich-input__reply-text">{{ props.replyTo.previewText }}</span>
       </div>
-      <div
-        class="icon-button"
+      <button
+        type="button"
+        class="icon-button rich-input__tool"
+        aria-label="Отменить ответ"
         @click="emit('cancelReply')"
       >
-        <AppIcon name="x" :size="14" />
-      </div>
+        <AppIcon name="x" :size="16" />
+      </button>
     </div>
     <div v-if="previewUrl" class="rich-input__attachment">
       <img :src="previewUrl" alt="attachment" class="rich-input__attachment-img">
       <button type="button" class="rich-input__attachment-remove" @click="clearImage">
-        <AppIcon name="x" :size="12" />
+        <AppIcon name="x" :size="14" />
       </button>
     </div>
 
     <!-- Мини-тулбар форматирования -->
     <div class="rich-input__toolbar-wrapper">
       <div class="rich-input__toolbar">
-        <div
-          class="icon-button"
+        <button
+          type="button"
+          class="icon-button rich-input__tool"
+          aria-label="Жирный текст"
           @click="wrapSelection('strong')"
         >
-          <AppIcon name="letter-b" :size="14" />
-        </div>
-        <div
-          class="icon-button"
+          <AppIcon name="letter-b" :size="18" />
+        </button>
+        <button
+          type="button"
+          class="icon-button rich-input__tool"
+          aria-label="Курсив"
           @click="wrapSelection('em')"
         >
-          <AppIcon name="italic" :size="14" />
-        </div>
-        <div
-          class="icon-button"
+          <AppIcon name="italic" :size="18" />
+        </button>
+        <button
+          type="button"
+          class="icon-button rich-input__tool"
+          aria-label="Код"
           @click="wrapSelection('code')"
         >
-          <AppIcon name="code" :size="14" />
-        </div>
+          <AppIcon name="code" :size="18" />
+        </button>
 
-        <div
-          class="icon-button"
+        <button
+          type="button"
+          class="icon-button rich-input__tool"
+          aria-label="Прикрепить изображение"
           @click="openFilePicker()"
         >
-          <AppIcon name="image" :size="14" />
-        </div>
+          <AppIcon name="image" :size="18" />
+        </button>
 
-        <div
+        <button
           v-if="props.allowFiles"
-          class="icon-button"
+          type="button"
+          class="icon-button rich-input__tool"
+          aria-label="Отправить файл"
           @click="triggerShareFile"
         >
-          <AppIcon name="paperclip" :size="14" />
-        </div>
+          <AppIcon name="paperclip" :size="18" />
+        </button>
 
         <input
           ref="shareFileInputRef"
@@ -230,8 +242,8 @@ function submit() {
           @paste="onPaste"
           @keydown="onKeyDown"
         />
-        <UiButton variant="primary" size="sm" @click="submit">
-          <AppIcon name="send-horizontal" size="14" />
+        <UiButton variant="primary" size="md" class="rich-input__send" @click="submit">
+          <AppIcon name="send-horizontal" size="18" />
         </UiButton>
       </div>
     </div>
@@ -242,10 +254,12 @@ function submit() {
 .rich-input {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border-color);
+  margin: 0 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
   background-color: var(--bg-surface);
-  padding: var(--space-sm);
-  gap: 6px;
+  padding: 10px;
+  gap: 8px;
 }
 
 .rich-input__reply {
@@ -281,20 +295,30 @@ function submit() {
   color: var(--text-muted);
 }
 
-.rich-input__reply-close {
-  background: transparent;
+.rich-input__tool {
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border: none;
-  color: var(--text-muted);
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
   cursor: pointer;
-  display: flex;
-  padding: 2px;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.rich-input__tool:hover {
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
 }
 
 .rich-input__toolbar,
 .rich-input__media-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 /* .fmt-btn {
@@ -326,8 +350,15 @@ function submit() {
   background-color: var(--bg-input);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  padding: 6px 8px;
+  padding: 7px 8px 7px 10px;
   transition: border-color var(--transition-fast);
+}
+
+.rich-input__send {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  flex-shrink: 0;
 }
 
 .rich-input__box:focus-within {
@@ -386,8 +417,8 @@ function submit() {
   position: absolute;
   top: 4px;
   right: 4px;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-full);
   border: none;
   background-color: rgba(15, 23, 36, 0.75);

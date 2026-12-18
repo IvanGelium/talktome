@@ -1,0 +1,42 @@
+/*
+ * Тёплая «настольная» палитра: кожа, бумага и латунь вместо холодных
+ * системных цветов приложения. Используется только внутри tabletop UI.
+ */
+:root {
+  --tt-bg: #ebe0cc;
+  --tt-surface: #f8eedb;
+  --tt-surface-hover: #f0dfc4;
+  --tt-input: #fff8eb;
+  --tt-border: #c6ab85;
+  --tt-text: #34271d;
+  --tt-text-secondary: #6d5741;
+  --tt-text-muted: #917d68;
+  --tt-accent: #9c5b28;
+  --tt-accent-soft: #f0d7b2;
+  --tt-danger: #b3473e;
+  --tt-overlay: rgba(32, 22, 14, 0.55);
+  --tt-shadow-sm: 0 2px 6px rgba(73, 48, 22, 0.14);
+  --tt-shadow-md: 0 10px 28px rgba(44, 28, 12, 0.2);
+  --tt-shadow-chip: drop-shadow(0 6px 14px rgba(44, 28, 12, 0.24));
+  --tt-radius-sm: 6px;
+  --tt-radius-md: 10px;
+  --tt-radius-lg: 14px;
+}
+
+[data-theme='dark'] {
+  --tt-bg: #1c1915;
+  --tt-surface: #2a241d;
+  --tt-surface-hover: #382e24;
+  --tt-input: #211c17;
+  --tt-border: #5d4c3b;
+  --tt-text: #f1e3ca;
+  --tt-text-secondary: #c6b196;
+  --tt-text-muted: #95816b;
+  --tt-accent: #dba968;
+  --tt-accent-soft: rgba(219, 169, 104, 0.18);
+  --tt-danger: #e17d70;
+  --tt-overlay: rgba(0, 0, 0, 0.62);
+  --tt-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --tt-shadow-md: 0 12px 34px rgba(0, 0, 0, 0.5);
+  --tt-shadow-chip: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.45));
+}

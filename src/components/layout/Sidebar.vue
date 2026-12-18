@@ -188,7 +188,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
       </div>
       <button
         type="button"
-        class="sidebar-toggle"
+        class="icon-button sidebar-toggle"
         :title="sidebarCollapsed ? 'Развернуть сайдбар' : 'Свернуть сайдбар'"
         :aria-label="sidebarCollapsed ? 'Развернуть сайдбар' : 'Свернуть сайдбар'"
         @click="toggleSidebar"
@@ -372,22 +372,18 @@ function getGroupMembersDisplay(group: GroupRecord) {
   align-items: center;
   justify-content: center;
   width: 32px;
-  height: 36px;
+  height: 32px;
   flex-shrink: 0;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  background-color: var(--bg-page);
-  color: var(--text-secondary);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
-  transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast),
-    border-color var(--transition-fast);
+  transition: color var(--transition-fast);
 }
 
 .sidebar-toggle:hover {
-  border-color: var(--primary);
-  background-color: var(--primary-subtle);
   color: var(--primary);
 }
 
@@ -417,12 +413,6 @@ function getGroupMembersDisplay(group: GroupRecord) {
   justify-content: center;
 }
 
-.main-sidebar--collapsed .sidebar-toggle {
-  width: 32px;
-  height: 32px;
-  border-color: transparent;
-  background-color: transparent;
-}
 .sidebar-section {
   display: flex;
   flex-direction: column;

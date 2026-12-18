@@ -463,15 +463,15 @@ function handleRemoveBackTpl(id: string) {
   display: flex;
   width: 100%;
   height: 100%;
-  background-color: var(--bg-page);
-  color: var(--text-primary);
+  background-color: var(--tt-bg);
+  color: var(--tt-text);
 }
 
 .editor-sidebar {
   width: 300px;
   flex-shrink: 0;
-  background-color: var(--bg-surface);
-  border-right: 1px solid var(--border-color);
+  background-color: var(--tt-surface);
+  border-right: 1px solid var(--tt-border);
   padding: var(--space-md);
   display: flex;
   flex-direction: column;
@@ -484,7 +484,7 @@ function handleRemoveBackTpl(id: string) {
   flex-direction: column;
   gap: var(--space-sm);
   padding-bottom: var(--space-sm);
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--tt-border);
 }
 
 .section-header,
@@ -498,7 +498,7 @@ function handleRemoveBackTpl(id: string) {
   font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .tabs-bar {
@@ -506,26 +506,26 @@ function handleRemoveBackTpl(id: string) {
   grid-template-columns: repeat(3, 1fr);
   gap: var(--space-xs);
   padding: var(--space-xs);
-  background-color: var(--bg-page);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color);
+  background-color: var(--tt-bg);
+  border-radius: var(--tt-radius-sm);
+  border: 1px solid var(--tt-border);
 }
 
 .tab-btn {
   padding: var(--space-xs);
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
   background: transparent;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--tt-radius-sm);
   cursor: pointer;
 }
 
 .tab-btn.active {
-  background-color: var(--bg-surface);
-  color: var(--primary);
+  background-color: var(--tt-surface);
+  color: var(--tt-accent);
   font-weight: 600;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--tt-shadow-sm);
 }
 
 .text-input,
@@ -533,10 +533,10 @@ function handleRemoveBackTpl(id: string) {
   width: 100%;
   padding: var(--space-xs) var(--space-sm);
   font-size: var(--text-xs);
-  color: var(--text-primary);
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  color: var(--tt-text);
+  background-color: var(--tt-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 
 .items-list {
@@ -557,9 +557,9 @@ function handleRemoveBackTpl(id: string) {
   height: 26px;
   flex-shrink: 0;
   padding: 0;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  background: var(--tt-input);
   cursor: pointer;
 }
 
@@ -569,19 +569,19 @@ function handleRemoveBackTpl(id: string) {
   justify-content: space-between;
   padding: var(--space-xs) var(--space-sm);
   font-size: var(--text-xs);
-  border-radius: var(--radius-sm);
+  border-radius: var(--tt-radius-sm);
   border: 1px solid transparent;
   cursor: pointer;
 }
 
 .list-item-row:hover {
-  background-color: var(--bg-surface-hover);
+  background-color: var(--tt-surface-hover);
 }
 
 .list-item-row.active {
-  background-color: var(--primary-subtle);
-  color: var(--primary);
-  border-color: var(--primary);
+  background-color: var(--tt-accent-soft);
+  color: var(--tt-accent);
+  border-color: var(--tt-accent);
 }
 
 .item-name {
@@ -593,7 +593,7 @@ function handleRemoveBackTpl(id: string) {
 .delete-btn {
   background: transparent;
   border: none;
-  color: var(--status-danger);
+  color: var(--tt-danger);
   font-size: var(--text-md);
   cursor: pointer;
 }
@@ -603,9 +603,9 @@ function handleRemoveBackTpl(id: string) {
   flex-direction: column;
   gap: var(--space-sm);
   padding: var(--space-sm);
-  background-color: var(--bg-page);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color);
+  background-color: var(--tt-bg);
+  border-radius: var(--tt-radius-sm);
+  border: 1px solid var(--tt-border);
 }
 
 .grid-2 {
@@ -622,7 +622,7 @@ function handleRemoveBackTpl(id: string) {
 
 .control-label {
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .hidden-input {
@@ -649,6 +649,6 @@ function handleRemoveBackTpl(id: string) {
   align-items: center;
   justify-content: center;
   font-size: var(--text-sm);
-  color: var(--text-muted);
+  color: var(--tt-text-muted);
 }
 </style>

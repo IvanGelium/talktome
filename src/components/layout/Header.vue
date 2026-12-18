@@ -54,7 +54,7 @@ const isDesktop = '__TAURI_INTERNALS__' in window
   padding-left: 14px;
   padding-right: 14px;
   background-color: var(--bg-surface);
-  background-image: linear-gradient(120deg, transparent 35%, var(--primary-subtle) 100%);
+  background-image: linear-gradient(180deg, transparent 35%, var(--primary-subtle) 100%);
   border: 1px solid var(--border-color);
   display: flex;
   justify-content: space-between;

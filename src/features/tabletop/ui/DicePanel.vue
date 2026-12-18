@@ -224,11 +224,11 @@ function handleSaveAsPreset() {
   align-items: center;
   gap: var(--space-xs);
   padding: var(--space-xs) var(--space-sm);
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  background-color: var(--tt-bg);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+  box-shadow: var(--tt-shadow-sm);
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
@@ -236,11 +236,11 @@ function handleSaveAsPreset() {
 
 .toggle-btn:hover,
 .last-roll-pill:hover {
-  border-color: var(--primary);
+  border-color: var(--tt-accent);
 }
 
 .pill-total {
-  color: var(--primary);
+  color: var(--tt-accent);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
 }
@@ -250,11 +250,11 @@ function handleSaveAsPreset() {
   max-height: 75vh;
   overflow-y: auto;
   padding: var(--space-md);
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  background-color: var(--tt-bg);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+  box-shadow: var(--tt-shadow-md);
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
@@ -270,7 +270,7 @@ function handleSaveAsPreset() {
   font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .presets-list {
@@ -282,9 +282,9 @@ function handleSaveAsPreset() {
 .preset-chip {
   display: flex;
   align-items: center;
-  background-color: var(--primary-subtle);
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-sm);
+  background-color: var(--tt-accent-soft);
+  border: 1px solid var(--tt-accent);
+  border-radius: var(--tt-radius-sm);
   overflow: hidden;
 }
 
@@ -292,7 +292,7 @@ function handleSaveAsPreset() {
   padding: 2px var(--space-sm);
   font-size: var(--text-xs);
   font-weight: 600;
-  color: var(--primary);
+  color: var(--tt-accent);
   background: transparent;
   border: none;
   cursor: pointer;
@@ -301,7 +301,7 @@ function handleSaveAsPreset() {
 .preset-del-btn {
   padding: 2px 6px;
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
   background: transparent;
   border: none;
   cursor: pointer;
@@ -318,16 +318,16 @@ function handleSaveAsPreset() {
   font-size: var(--text-xs);
   font-family: var(--font-mono);
   font-weight: 600;
-  color: var(--text-primary);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  color: var(--tt-text);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
   cursor: pointer;
 }
 
 .die-btn:hover {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--tt-accent);
+  color: var(--tt-accent);
 }
 
 .pool-box {
@@ -335,9 +335,9 @@ function handleSaveAsPreset() {
   flex-direction: column;
   gap: var(--space-xs);
   padding: var(--space-sm);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 
 .pool-tags {
@@ -350,10 +350,10 @@ function handleSaveAsPreset() {
   padding: 2px var(--space-sm);
   font-size: var(--text-xs);
   font-family: var(--font-mono);
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  background-color: var(--tt-bg);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
   cursor: pointer;
 }
 
@@ -369,29 +369,29 @@ function handleSaveAsPreset() {
   align-items: center;
   gap: 4px;
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .mod-input {
   width: 52px;
   padding: 2px 4px;
   font-size: var(--text-xs);
-  color: var(--text-primary);
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  color: var(--tt-text);
+  background-color: var(--tt-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 
 .text-btn {
   background: transparent;
   border: none;
   font-size: var(--text-xs);
-  color: var(--primary);
+  color: var(--tt-accent);
   cursor: pointer;
 }
 
 .text-btn.danger {
-  color: var(--status-danger);
+  color: var(--tt-danger);
 }
 
 .save-preset-row {
@@ -403,10 +403,10 @@ function handleSaveAsPreset() {
   flex: 1;
   padding: 2px var(--space-xs);
   font-size: var(--text-xs);
-  color: var(--text-primary);
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  color: var(--tt-text);
+  background-color: var(--tt-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 
 .roll-submit-btn {
@@ -424,9 +424,9 @@ function handleSaveAsPreset() {
 
 .history-item {
   padding: var(--space-xs) var(--space-sm);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -446,20 +446,20 @@ function handleSaveAsPreset() {
 
 .rec-formula,
 .rec-breakdown {
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
   font-family: var(--font-mono);
 }
 
 .rec-total {
   font-weight: 700;
   font-family: var(--font-mono);
-  color: var(--primary);
+  color: var(--tt-accent);
   font-size: var(--text-sm);
 }
 
 .empty-hint {
   font-size: var(--text-xs);
-  color: var(--text-muted);
+  color: var(--tt-text-muted);
   text-align: center;
   padding: var(--space-sm);
 }

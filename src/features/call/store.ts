@@ -455,7 +455,7 @@ export function useCallStore() {
     const msg: ChatMessage = {
       id: messageId,
       contextId: state.roomId,
-      senderPeerId: state.myPeerId || 'local',
+      senderPeerId: profile.value.id,
       authorName: profile.value.nickname,
       avatarId: profile.value.avatarId,
       html: params.html,

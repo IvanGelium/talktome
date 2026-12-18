@@ -256,7 +256,7 @@ function getSelectedField() {
   height: 100%;
   overflow: hidden;
   user-select: none;
-  background-color: var(--bg-page);
+  background-color: var(--tt-bg);
 }
 
 .tabletop-canvas {
@@ -278,11 +278,11 @@ function getSelectedField() {
   max-height: calc(100% - var(--space-xl));
   overflow-y: auto;
   padding: var(--space-md);
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  background-color: var(--tt-surface);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+  box-shadow: var(--tt-shadow-md);
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
@@ -298,7 +298,7 @@ function getSelectedField() {
 .settings-title {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--tt-text);
 }
 
 .settings-body {
@@ -306,12 +306,12 @@ function getSelectedField() {
   flex-direction: column;
   gap: var(--space-sm);
   padding-top: var(--space-xs);
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--tt-border);
 }
 
 .section-divider {
   height: 1px;
-  background-color: var(--border-color);
+  background-color: var(--tt-border);
   margin: var(--space-xs) 0;
 }
 
@@ -323,7 +323,7 @@ function getSelectedField() {
 
 .field-label {
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .color-row {
@@ -336,9 +336,9 @@ function getSelectedField() {
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  background: var(--tt-input);
   cursor: pointer;
 }
 
@@ -347,10 +347,10 @@ function getSelectedField() {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
-  background-color: var(--bg-page);
+  background-color: var(--tt-bg);
   padding: var(--space-xs);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color);
+  border-radius: var(--tt-radius-sm);
+  border: 1px solid var(--tt-border);
 }
 
 .list-item,
@@ -362,22 +362,22 @@ function getSelectedField() {
   text-align: left;
   padding: var(--space-xs) var(--space-sm);
   font-size: var(--text-xs);
-  color: var(--text-primary);
+  color: var(--tt-text);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--tt-radius-sm);
   cursor: pointer;
 }
 
 .list-item:hover,
 .list-item-row:hover {
-  background-color: var(--bg-surface-hover);
+  background-color: var(--tt-surface-hover);
 }
 
 .list-item-row.active {
-  background-color: var(--primary-subtle);
-  border-color: var(--primary);
-  color: var(--primary);
+  background-color: var(--tt-accent-soft);
+  border-color: var(--tt-accent);
+  color: var(--tt-accent);
 }
 
 .item-name {
@@ -389,7 +389,7 @@ function getSelectedField() {
 .delete-btn {
   background: transparent;
   border: none;
-  color: var(--status-danger);
+  color: var(--tt-danger);
   font-size: var(--text-md);
   cursor: pointer;
   padding: 0 var(--space-xs);
@@ -397,7 +397,7 @@ function getSelectedField() {
 
 .empty-hint {
   font-size: var(--text-xs);
-  color: var(--text-muted);
+  color: var(--tt-text-muted);
   text-align: center;
   padding: var(--space-xs);
 }
@@ -419,9 +419,9 @@ function getSelectedField() {
   width: 100%;
   padding: var(--space-xs);
   font-size: var(--text-xs);
-  color: var(--text-primary);
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  color: var(--tt-text);
+  background-color: var(--tt-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 </style>

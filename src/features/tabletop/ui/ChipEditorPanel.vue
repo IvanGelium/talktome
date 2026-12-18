@@ -408,7 +408,7 @@ function removeStamp(id: string) {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--bg-page);
+  background-color: var(--tt-bg);
 }
 
 .preview-pane {
@@ -424,15 +424,15 @@ function removeStamp(id: string) {
   align-items: center;
   justify-content: space-between;
   padding: var(--space-sm) var(--space-md);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
 }
 
 .badge-label {
   font-size: var(--text-xs);
   font-family: var(--font-mono);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .guide-toggle {
@@ -446,9 +446,9 @@ function removeStamp(id: string) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-lg);
   padding: var(--space-xl);
 }
 
@@ -457,14 +457,14 @@ function removeStamp(id: string) {
   max-height: 360px;
   width: auto;
   height: auto;
-  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.15));
+  filter: var(--tt-shadow-chip);
 }
 
 .controls-pane {
   width: 320px;
   flex-shrink: 0;
-  background-color: var(--bg-surface);
-  border-left: 1px solid var(--border-color);
+  background-color: var(--tt-surface);
+  border-left: 1px solid var(--tt-border);
   padding: var(--space-md);
   overflow-y: auto;
   display: flex;
@@ -477,14 +477,14 @@ function removeStamp(id: string) {
   flex-direction: column;
   gap: var(--space-sm);
   padding-bottom: var(--space-md);
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--tt-border);
 }
 
 .section-title {
   font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .control-group {
@@ -495,7 +495,7 @@ function removeStamp(id: string) {
 
 .control-label {
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .row-between {
@@ -515,19 +515,19 @@ function removeStamp(id: string) {
   width: 100%;
   padding: var(--space-xs) var(--space-sm);
   font-size: var(--text-xs);
-  color: var(--text-primary);
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  color: var(--tt-text);
+  background-color: var(--tt-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 
 .color-picker {
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  background: var(--tt-input);
   cursor: pointer;
 }
 
@@ -543,15 +543,15 @@ function removeStamp(id: string) {
   justify-content: space-between;
   padding: var(--space-xs) var(--space-sm);
   font-size: var(--text-xs);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color);
+  border-radius: var(--tt-radius-sm);
+  border: 1px solid var(--tt-border);
   cursor: pointer;
 }
 
 .stamp-item.active {
-  background-color: var(--primary-subtle);
-  border-color: var(--primary);
-  color: var(--primary);
+  background-color: var(--tt-accent-soft);
+  border-color: var(--tt-accent);
+  color: var(--tt-accent);
 }
 
 .sub-box {
@@ -559,15 +559,15 @@ function removeStamp(id: string) {
   flex-direction: column;
   gap: var(--space-sm);
   padding: var(--space-sm);
-  background-color: var(--bg-page);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color);
+  background-color: var(--tt-bg);
+  border-radius: var(--tt-radius-sm);
+  border: 1px solid var(--tt-border);
 }
 
 .delete-btn {
   background: transparent;
   border: none;
-  color: var(--status-danger);
+  color: var(--tt-danger);
   cursor: pointer;
   font-size: var(--text-md);
 }

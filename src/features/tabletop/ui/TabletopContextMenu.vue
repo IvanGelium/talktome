@@ -339,11 +339,11 @@ function selectRulerShape(shape: RulerShape) {
   flex-direction: column;
   gap: 2px;
   padding: var(--space-xs) var(--space-sm);
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-md);
+  background-color: var(--tt-surface);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  box-shadow: var(--tt-shadow-md);
   font-size: var(--text-xs);
   font-family: var(--font-mono);
 }
@@ -353,11 +353,11 @@ function selectRulerShape(shape: RulerShape) {
   z-index: 40;
   min-width: 190px;
   padding: var(--space-xs);
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  background-color: var(--tt-surface);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+  box-shadow: var(--tt-shadow-md);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -367,8 +367,8 @@ function selectRulerShape(shape: RulerShape) {
   padding: var(--space-xs) var(--space-sm);
   font-size: var(--text-xs);
   font-weight: 600;
-  color: var(--text-secondary);
-  border-bottom: 1px solid var(--border-color);
+  color: var(--tt-text-secondary);
+  border-bottom: 1px solid var(--tt-border);
   margin-bottom: 2px;
 }
 
@@ -376,20 +376,20 @@ function selectRulerShape(shape: RulerShape) {
   text-align: left;
   padding: var(--space-xs) var(--space-sm);
   font-size: var(--text-xs);
-  color: var(--text-primary);
+  color: var(--tt-text);
   background: transparent;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--tt-radius-sm);
   cursor: pointer;
 }
 
 .menu-btn:hover {
-  background-color: var(--bg-surface-hover);
+  background-color: var(--tt-surface-hover);
 }
 
 .menu-btn.active {
-  background-color: var(--primary-subtle);
-  color: var(--primary);
+  background-color: var(--tt-accent-soft);
+  color: var(--tt-accent);
   font-weight: 600;
 }
 
@@ -411,7 +411,7 @@ function selectRulerShape(shape: RulerShape) {
 
 .menu-divider {
   height: 1px;
-  background-color: var(--border-color);
+  background-color: var(--tt-border);
   margin: 2px 0;
 }
 </style>

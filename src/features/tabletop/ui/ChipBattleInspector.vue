@@ -144,7 +144,7 @@ function saveChanges() {
   position: absolute;
   inset: 0;
   z-index: 60;
-  background-color: rgba(15, 23, 42, 0.55);
+  background-color: var(--tt-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -154,11 +154,11 @@ function saveChanges() {
   width: 520px;
   max-width: 92vw;
   max-height: 85vh;
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  background-color: var(--tt-bg);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-lg);
+  box-shadow: var(--tt-shadow-md);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -167,8 +167,8 @@ function saveChanges() {
 .modal-header,
 .modal-footer {
   padding: var(--space-sm) var(--space-md);
-  background-color: var(--bg-surface);
-  border-bottom: 1px solid var(--border-color);
+  background-color: var(--tt-surface);
+  border-bottom: 1px solid var(--tt-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -176,7 +176,7 @@ function saveChanges() {
 
 .modal-footer {
   border-bottom: none;
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--tt-border);
   justify-content: flex-end;
   gap: var(--space-sm);
 }
@@ -189,7 +189,7 @@ function saveChanges() {
 .close-btn {
   background: transparent;
   border: none;
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
   font-size: var(--text-lg);
   cursor: pointer;
 }
@@ -203,9 +203,9 @@ function saveChanges() {
 }
 
 .preview-box {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
   padding: var(--space-md);
   display: flex;
   align-items: center;
@@ -234,7 +234,7 @@ function saveChanges() {
 .label,
 .section-subtitle {
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .section-subtitle {
@@ -254,9 +254,9 @@ function saveChanges() {
   flex-direction: column;
   gap: var(--space-xs);
   padding: var(--space-sm);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 
 .stamp-edit-row {
@@ -269,36 +269,36 @@ function saveChanges() {
 .slot-badge {
   font-size: var(--text-xs);
   font-family: var(--font-mono);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .text-input {
   width: 100%;
   padding: var(--space-xs) var(--space-sm);
   font-size: var(--text-xs);
-  color: var(--text-primary);
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  color: var(--tt-text);
+  background-color: var(--tt-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 
 .color-picker {
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  background: var(--tt-input);
   cursor: pointer;
 }
 
 .cancel-btn {
   padding: var(--space-xs) var(--space-md);
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
   background: transparent;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
   cursor: pointer;
 }
 </style>

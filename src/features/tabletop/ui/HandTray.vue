@@ -262,13 +262,13 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
   max-width: 85vw;
   min-height: 112px;
   padding: var(--space-sm) var(--space-md);
-  background-color: var(--bg-page);
-  color: var(--text-primary);
+  background-color: var(--tt-bg);
+  color: var(--tt-text);
   z-index: 45;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--tt-border);
   border-top: none;
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  border-radius: 0 0 var(--tt-radius-lg) var(--tt-radius-lg);
+  box-shadow: var(--tt-shadow-md);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -276,24 +276,24 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
 
 .hand-tray-dock.drop-valid .hand-body,
 .hand-tray-dock.drop-valid .hand-handle {
-  border-color: var(--primary);
-  background-color: var(--primary-subtle);
+  border-color: var(--tt-accent);
+  background-color: var(--tt-accent-soft);
 }
 
 .hand-tray-dock.drop-invalid .hand-body,
 .hand-tray-dock.drop-invalid .hand-handle {
-  border-color: var(--status-danger);
+  border-color: var(--tt-danger);
 }
 
 .hand-handle {
   padding: 3px var(--space-md);
-  background-color: var(--bg-page);
-  color: var(--text-primary);
+  background-color: var(--tt-bg);
+  color: var(--tt-text);
   z-index: 45;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--tt-border);
   border-top: none;
-  border-radius: 0 0 var(--radius-md) var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  border-radius: 0 0 var(--tt-radius-md) var(--tt-radius-md);
+  box-shadow: var(--tt-shadow-sm);
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
@@ -302,13 +302,13 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
 .drop-banner,
 .empty-hand-hint {
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
   padding: var(--space-md);
 }
 
 .drop-banner {
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--tt-text);
 }
 
 .hand-contents {
@@ -347,15 +347,15 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
   align-items: center;
   gap: var(--space-xs);
   padding: var(--space-xs) var(--space-sm);
-  background-color: var(--bg-page);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+  background-color: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
 }
 
 .carousel-counter {
   font-size: var(--text-xs);
   font-family: var(--font-mono);
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
 }
 
 .carousel-row {
@@ -394,7 +394,7 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
 .nav-arrow {
   background: transparent;
   border: none;
-  color: var(--text-secondary);
+  color: var(--tt-text-secondary);
   cursor: pointer;
   padding: 2px;
   display: flex;
@@ -402,6 +402,6 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
 }
 
 .nav-arrow:hover {
-  color: var(--primary);
+  color: var(--tt-accent);
 }
 </style>

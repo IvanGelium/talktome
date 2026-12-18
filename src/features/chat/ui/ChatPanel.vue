@@ -92,6 +92,13 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
+function isOwnMessage(message: ChatMessage): boolean {
+  if (message.senderPeerId === userStore.profile.value?.id)
+    return true
+  return !isMainMode.value
+    && (message.senderPeerId === callState.myPeerId || message.senderPeerId === 'local')
+}
+
 function handleClearImageCache() {
   void clearImageCache(allActiveMessages.value)
 }
@@ -197,7 +204,7 @@ watch(
       <button
         v-if="!isMainMode"
         type="button"
-        class="chat-panel__collapse-button"
+        class="icon-button chat-panel__collapse-button"
         :title="roomChatCollapsed ? 'Развернуть чат комнаты' : 'Свернуть чат комнаты'"
         :aria-label="roomChatCollapsed ? 'Развернуть чат комнаты' : 'Свернуть чат комнаты'"
         @click="setCallChatCollapsed(!callState.isChatCollapsed)"
@@ -220,6 +227,7 @@ watch(
         v-for="msg in activeMessages"
         :key="msg.id"
         class="chat-msg"
+        :class="{ 'chat-msg--own': isOwnMessage(msg) }"
       >
         <div class="chat-msg__avatar">
           <IdbImage :file-key="msg.avatarId" store-type="assets" />
@@ -420,6 +428,9 @@ watch(
   height: 100%;
   min-height: 0;
   transition: width var(--transition-normal);
+  background-image: radial-gradient(ellipse at 85% 0%, var(--primary-subtle), transparent 55%);
+  background-repeat: no-repeat;
+  background-size: 100% 420px;
 }
 
 .chat-panel--collapsed {
@@ -483,6 +494,20 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.chat-msg--own {
+  flex-direction: row-reverse;
+}
+
+.chat-msg--own .chat-msg__body {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.chat-msg--own .chat-msg__image {
+  margin-left: auto;
+  margin-right: 0;
 }
 
 .chat-msg__reply {
@@ -568,7 +593,7 @@ watch(
 
 .chat-msg__image {
   display: block;
-  margin-top: 4px;
+  margin: 4px auto 0 0;
   max-width: 100%;
   max-height: 240px;
   border-radius: var(--radius-md);
@@ -615,22 +640,17 @@ watch(
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  border: 1px solid var(--border-color);
+  padding: 0;
+  border: none;
   border-radius: var(--radius-sm);
-  background-color: var(--bg-page);
-  color: var(--text-secondary);
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
+  transition: color var(--transition-fast);
 }
 
 .chat-panel__collapse-button:hover {
-  border-color: var(--primary);
-  background-color: var(--primary-subtle);
   color: var(--primary);
-}
-
-.chat-panel--collapsed .chat-panel__collapse-button {
-  border-color: transparent;
-  background-color: transparent;
 }
 
 .chat-tool-button {
