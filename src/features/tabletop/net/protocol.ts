@@ -48,9 +48,16 @@ export interface TabletopReject {
   reason: string
 }
 
+export interface TabletopSessionReset {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'session_reset'
+  sessionId: string
+}
+
 export type TabletopNetMessage
   = | TabletopSyncRequest
     | TabletopSnapshot
     | TabletopIntent
     | TabletopCommit
     | TabletopReject
+    | TabletopSessionReset

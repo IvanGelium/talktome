@@ -4,12 +4,15 @@ import type { PlacedField, TabletopGrid, TabletopSession } from '@/features/tabl
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
+import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
+import { notifyTabletopSessionReloaded } from '@/features/tabletop/net/session'
 import ChipBattleInspector from '@/features/tabletop/ui/ChipBattleInspector.vue'
 import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
 import HandTray from '@/features/tabletop/ui/HandTray.vue'
@@ -19,12 +22,18 @@ import { useUserStore } from '@/store/useUserStore'
 
 const viewportRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
-const showSettings = ref(true)
+const showSettings = ref(false)
 const showPackPicker = ref(false)
+const showLoadSessions = ref(false)
 const availablePacks = ref<TabletopGamepack[]>([])
+const savedSessions = ref<TabletopSession[]>([])
 const selectedFieldId = ref<string | null>(null)
+const sessionBusy = ref(false)
+const loadConfirmOpen = ref(false)
+const pendingSessionLoad = ref<TabletopSession | null>(null)
 const callStore = useCallStore()
 const userStore = useUserStore()
+const toast = useToast()
 const isHost = computed(() => {
   const session = TtApp.state.session
   return Boolean(session && session.hostPeerId === userStore.profile.value?.id)
@@ -59,6 +68,92 @@ onUnmounted(() => {
 
 function toggleSettings() {
   showSettings.value = !showSettings.value
+}
+
+function formatSessionDate(timestamp: number): string {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime()))
+    return ''
+  return date.toLocaleString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+async function saveCurrentSession() {
+  const session = TtApp.state.session
+  if (!session || !isHost.value || sessionBusy.value)
+    return
+  sessionBusy.value = true
+  try {
+    await tabletopDbService.saveSession(session)
+    if (showLoadSessions.value)
+      savedSessions.value = await tabletopDbService.getAllSessions()
+    toast.show('Сессия сохранена', 'success')
+  }
+  catch (error) {
+    console.error('[Tabletop] Не удалось сохранить сессию:', error)
+    toast.show('Не удалось сохранить сессию', 'error')
+  }
+  finally {
+    sessionBusy.value = false
+  }
+}
+
+async function toggleSessionLoader() {
+  if (!isHost.value || sessionBusy.value)
+    return
+  if (showLoadSessions.value) {
+    showLoadSessions.value = false
+    return
+  }
+  sessionBusy.value = true
+  try {
+    savedSessions.value = await tabletopDbService.getAllSessions()
+    showLoadSessions.value = true
+  }
+  catch (error) {
+    console.error('[Tabletop] Не удалось прочитать сохранённые сессии:', error)
+    toast.show('Не удалось открыть список сессий', 'error')
+  }
+  finally {
+    sessionBusy.value = false
+  }
+}
+
+function requestSessionLoad(saved: TabletopSession) {
+  if (!isHost.value || sessionBusy.value)
+    return
+  pendingSessionLoad.value = saved
+  loadConfirmOpen.value = true
+}
+
+async function confirmSessionLoad() {
+  const saved = pendingSessionLoad.value
+  if (!saved || !isHost.value || sessionBusy.value)
+    return
+  loadConfirmOpen.value = false
+  sessionBusy.value = true
+  try {
+    if (!TtApp.loadSavedSession(saved))
+      throw new Error('Некорректная сохранённая сессия')
+    notifyTabletopSessionReloaded()
+    selectedFieldId.value = null
+    showPackPicker.value = false
+    showLoadSessions.value = false
+    showSettings.value = false
+    pendingSessionLoad.value = null
+    toast.show('Сессия загружена', 'success')
+  }
+  catch (error) {
+    console.error('[Tabletop] Не удалось загрузить сессию:', error)
+    toast.show('Не удалось загрузить сессию', 'error')
+  }
+  finally {
+    sessionBusy.value = false
+  }
 }
 
 async function openPackPicker() {
@@ -198,348 +293,454 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       Ожидание состояния стола…
     </div>
 
-    <div v-if="TtApp.state.session" class="settings-panel">
-      <div class="settings-header">
-        <span class="settings-title">Настройки стола</span>
-        <UiButton theme="tabletop" class="icon-button" @click="toggleSettings">
-          <AppIcon :name="showSettings ? 'chevron-up' : 'chevron-down'" />
-        </UiButton>
-      </div>
-      <UiButton theme="tabletop" class="icon-button" @click="TtApp.toggleFullscreen">
-        Полный экран<AppIcon name="maximize" />
-      </UiButton>
-      <fieldset
-        v-if="showSettings"
-        class="settings-body"
-        :class="{ 'settings-body--readonly': !isHost }"
-        :disabled="!isHost"
-      >
-        <div v-if="!isHost" class="readonly-hint">
-          Настройки изменяет только мастер стола
-        </div>
-
-        <div class="players-panel">
-          <div class="section-header">
-            <span class="settings-title">Игроки</span>
-            <span class="players-count">
-              {{ TtApp.state.session.playerSlots.filter(slot => slot.peerId).length }} / 10
-            </span>
-          </div>
-          <div class="players-list">
-            <div
-              v-for="slot in TtApp.state.session.playerSlots"
-              :key="slot.slotId"
-              class="player-slot-row"
-            >
-              <span
-                class="player-slot-color"
-                :style="{ backgroundColor: slot.color }"
-              />
-              <span class="player-slot-seat">{{ slot.seatIndex + 1 }}</span>
-              <select
-                class="slot-select"
-                :value="slot.peerId ?? ''"
-                :disabled="!isHost"
-                @change="assignSlot(slot.slotId, $event)"
-              >
-                <option value="">
-                  — свободно —
-                </option>
-                <option
-                  v-for="player in connectedPlayers"
-                  :key="player.peerId"
-                  :value="player.peerId"
-                >
-                  {{ player.nickname }}
-                </option>
-                <option
-                  v-if="slot.peerId && !isPlayerConnected(slot.peerId)"
-                  :value="slot.peerId"
-                >
-                  {{ slot.nickname }} (нет на связи)
-                </option>
-              </select>
-              <select
-                v-if="TtApp.state.session.teams.length"
-                class="slot-select slot-select--team"
-                :value="slot.teamId ?? ''"
-                :disabled="!isHost"
-                @change="setSlotTeam(slot.slotId, $event)"
-              >
-                <option value="">
-                  Без команды
-                </option>
-                <option
-                  v-for="team in TtApp.state.session.teams"
-                  :key="team.id"
-                  :value="team.id"
-                >
-                  {{ team.name }}
-                </option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div class="section-divider" />
-
-        <!-- Размеры и цвета стола -->
-        <div class="field-group">
-          <span class="field-label">Ширина: {{ TtApp.state.session.worldSize.x }}</span>
-          <UiSlider
-            :model-value="TtApp.state.session.worldSize.x"
+    <aside
+      v-if="TtApp.state.session"
+      class="master-drawer"
+      :class="{ 'master-drawer--open': showSettings }"
+    >
+      <div class="master-drawer__panel">
+        <div class="master-drawer__header">
+          <span class="master-drawer__title">Меню мастера</span>
+          <UiButton
             theme="tabletop"
-            :min="5"
-            :max="200"
-            :step="1"
-            @update:model-value="(value: number) => setWorldSize('x', value)"
-          />
-        </div>
-
-        <div class="field-group">
-          <span class="field-label">Высота: {{ TtApp.state.session.worldSize.y }}</span>
-          <UiSlider
-            :model-value="TtApp.state.session.worldSize.y"
-            theme="tabletop"
-            :min="5"
-            :max="200"
-            :step="1"
-            @update:model-value="(value: number) => setWorldSize('y', value)"
-          />
-        </div>
-
-        <div class="color-row">
-          <span class="field-label">Цвет стола</span>
-          <input
-            :value="TtApp.state.session.baseColor"
-            type="color"
-            class="color-picker"
-            @input="setEnvironmentColor('baseColor', $event)"
+            class="icon-button"
+            title="На весь экран"
+            @click="TtApp.toggleFullscreen"
           >
-        </div>
-
-        <div class="color-row">
-          <span class="field-label">Цвет фона (мир)</span>
-          <input
-            :value="TtApp.state.session.outColor"
-            type="color"
-            class="color-picker"
-            @input="setEnvironmentColor('outColor', $event)"
-          >
-        </div>
-
-        <!-- Секция игровых полей -->
-        <div class="section-divider" />
-
-        <div class="section-header">
-          <span class="settings-title">Игровые поля</span>
-          <UiButton theme="tabletop" @click="openPackPicker">
-            + Пак
+            <AppIcon name="maximize" />
           </UiButton>
         </div>
 
-        <!-- Выпадающий список сохраненных паков -->
-        <div v-if="showPackPicker" class="pack-picker">
-          <div v-if="availablePacks.length === 0" class="empty-hint">
-            Нет сохраненных паков
-          </div>
-          <button
-            v-for="pack in availablePacks"
-            :key="pack.id"
-            class="list-item"
-            @click="handleSpawnPack(pack)"
+        <div class="master-drawer__scroll">
+          <fieldset
+            class="settings-body"
+            :class="{ 'settings-body--readonly': !isHost }"
+            :disabled="!isHost"
           >
-            {{ pack.name }} ({{ pack.sceneFields?.length ?? 0 }} полей, {{ pack.sceneChips?.length ?? 0 }} фишек)
-          </button>
-        </div>
-
-        <!-- Список полей на столе -->
-        <div v-if="TtApp.state.session.fields.length > 0" class="fields-list">
-          <div
-            v-for="field in TtApp.state.session.fields"
-            :key="field.instanceId"
-            class="list-item-row"
-            :class="{ active: field.instanceId === selectedFieldId }"
-            @click="selectedFieldId = field.instanceId"
-          >
-            <span class="item-name">{{ field.name }} (z: {{ field.zIndex }})</span>
-            <button class="delete-btn" @click.stop="TtApp.removeField(field.instanceId)">
-              ×
-            </button>
-          </div>
-        </div>
-
-        <!-- Параметры выбранного игрового поля -->
-        <div v-if="getSelectedField()" class="selected-field-controls">
-          <div class="color-row">
-            <span class="field-label">Заблокировать (Lock)</span>
-            <UiToggle
-              :model-value="getSelectedField()?.locked ?? false"
-              theme="tabletop"
-              @update:model-value="(value: boolean) => updateSelectedField({ locked: value })"
-            />
-          </div>
-
-          <div class="grid-2">
-            <label class="field-group">
-              <span class="field-label">X</span>
-              <input
-                :value="getSelectedField()?.worldPos.x ?? 0"
-                type="number"
-                class="num-input"
-                @change="setFieldPosition('x', $event)"
-              >
-            </label>
-            <label class="field-group">
-              <span class="field-label">Y</span>
-              <input
-                :value="getSelectedField()?.worldPos.y ?? 0"
-                type="number"
-                class="num-input"
-                @change="setFieldPosition('y', $event)"
-              >
-            </label>
-          </div>
-
-          <div class="grid-2">
-            <label class="field-group">
-              <span class="field-label">Ширина</span>
-              <input
-                :value="getSelectedField()?.size.x ?? 1"
-                type="number"
-                min="1"
-                class="num-input"
-                @change="setFieldSize('x', $event)"
-              >
-            </label>
-            <label class="field-group">
-              <span class="field-label">Высота</span>
-              <input
-                :value="getSelectedField()?.size.y ?? 1"
-                type="number"
-                min="1"
-                class="num-input"
-                @change="setFieldSize('y', $event)"
-              >
-            </label>
-          </div>
-
-          <div class="grid-2">
-            <label class="field-group">
-              <span class="field-label">Поворот (°)</span>
-              <input
-                :value="getSelectedField()?.rotation ?? 0"
-                type="number"
-                step="15"
-                class="num-input"
-                @change="setFieldNumber('rotation', $event)"
-              >
-            </label>
-            <label class="field-group">
-              <span class="field-label">Z-слой</span>
-              <input
-                :value="getSelectedField()?.zIndex ?? 0"
-                type="number"
-                class="num-input"
-                @change="setFieldNumber('zIndex', $event)"
-              >
-            </label>
-          </div>
-        </div>
-
-        <div class="section-divider" />
-
-        <div class="color-row">
-          <span class="settings-title">Сетка</span>
-          <UiToggle
-            :model-value="TtApp.state.session.grid.enabled"
-            theme="tabletop"
-            @update:model-value="(value: boolean) => updateGrid({ enabled: value })"
-          />
-        </div>
-
-        <template v-if="TtApp.state.session.grid.enabled">
-          <div class="grid-2">
-            <div class="field-group">
-              <span class="field-label">Форма</span>
-              <UiSelect
-                :model-value="TtApp.state.session.grid.gridType"
-                theme="tabletop"
-                :options="[
-                  { label: 'Квадраты', value: 'quad' },
-                  { label: 'Гексы', value: 'hex' },
-                ]"
-                @update:model-value="setGridType"
-              />
+            <div v-if="!isHost" class="readonly-hint">
+              Настройки изменяет только мастер стола
             </div>
 
-            <div class="field-group">
-              <span class="field-label">Масштаб (юниты)</span>
-              <UiSelect
-                :model-value="TtApp.state.session.grid.cellUnits"
-                theme="tabletop"
-                :options="[
-                  { label: '1x (1 юнит)', value: 1 },
-                  { label: '2x (2 юнита)', value: 2 },
-                  { label: '4x (4 юнита)', value: 4 },
-                ]"
-                @update:model-value="(value: number) => setGridUnits('cellUnits', value)"
-              />
-            </div>
-          </div>
+            <details class="drawer-accordion" open>
+              <summary class="drawer-accordion__summary">
+                <span class="drawer-accordion__label">Сессия</span>
+                <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+              </summary>
+              <div class="drawer-accordion__body">
+                <div class="session-actions">
+                  <UiButton theme="tabletop" :disabled="sessionBusy" @click="saveCurrentSession">
+                    <AppIcon name="download" :size="14" />
+                    Сохранить сессию
+                  </UiButton>
+                  <UiButton theme="tabletop" :disabled="sessionBusy" @click="toggleSessionLoader">
+                    <AppIcon name="upload" :size="14" />
+                    Загрузить сессию
+                  </UiButton>
+                </div>
+                <div v-if="showLoadSessions" class="saved-sessions">
+                  <div v-if="savedSessions.length === 0" class="empty-hint">
+                    Сохранённых сессий нет
+                  </div>
+                  <button
+                    v-for="savedSession in savedSessions"
+                    :key="savedSession.id"
+                    type="button"
+                    class="saved-session"
+                    @click="requestSessionLoad(savedSession)"
+                  >
+                    <span class="saved-session__name">{{ savedSession.name }}</span>
+                    <span class="saved-session__date">{{ formatSessionDate(savedSession.updatedAt) }}</span>
+                  </button>
+                </div>
+              </div>
+            </details>
 
-          <div class="grid-2">
-            <div class="field-group">
-              <span class="field-label">Вложенная сетка</span>
-              <UiSelect
-                :model-value="TtApp.state.session.grid.subdivisions"
-                theme="tabletop"
-                :options="[
-                  { label: 'Выкл', value: 1 },
-                  { label: '2x (пополам)', value: 2 },
-                  { label: '4x (четверти)', value: 4 },
-                ]"
-                @update:model-value="(value: number) => setGridUnits('subdivisions', value)"
-              />
-            </div>
+            <details class="drawer-accordion">
+              <summary class="drawer-accordion__summary">
+                <span class="drawer-accordion__label">Игроки</span>
+                <span class="players-count">
+                  {{ TtApp.state.session.playerSlots.filter(slot => slot.peerId).length }} / 10
+                </span>
+                <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+              </summary>
+              <div class="drawer-accordion__body">
+                <div class="players-panel">
+                  <div class="players-list">
+                    <div
+                      v-for="slot in TtApp.state.session.playerSlots"
+                      :key="slot.slotId"
+                      class="player-slot-row"
+                    >
+                      <span
+                        class="player-slot-color"
+                        :style="{ backgroundColor: slot.color }"
+                      />
+                      <span class="player-slot-seat">{{ slot.seatIndex + 1 }}</span>
+                      <select
+                        class="slot-select"
+                        :value="slot.peerId ?? ''"
+                        :disabled="!isHost"
+                        @change="assignSlot(slot.slotId, $event)"
+                      >
+                        <option value="">
+                          — свободно —
+                        </option>
+                        <option
+                          v-for="player in connectedPlayers"
+                          :key="player.peerId"
+                          :value="player.peerId"
+                        >
+                          {{ player.nickname }}
+                        </option>
+                        <option
+                          v-if="slot.peerId && !isPlayerConnected(slot.peerId)"
+                          :value="slot.peerId"
+                        >
+                          {{ slot.nickname }} (нет на связи)
+                        </option>
+                      </select>
+                      <select
+                        v-if="TtApp.state.session.teams.length"
+                        class="slot-select slot-select--team"
+                        :value="slot.teamId ?? ''"
+                        :disabled="!isHost"
+                        @change="setSlotTeam(slot.slotId, $event)"
+                      >
+                        <option value="">
+                          Без команды
+                        </option>
+                        <option
+                          v-for="team in TtApp.state.session.teams"
+                          :key="team.id"
+                          :value="team.id"
+                        >
+                          {{ team.name }}
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
 
-            <div class="color-row">
-              <span class="field-label">Цвет</span>
-              <input
-                :value="TtApp.state.session.grid.color"
-                type="color"
-                class="color-picker"
-                @input="setGridColor"
-              >
-            </div>
-          </div>
+            <details class="drawer-accordion">
+              <summary class="drawer-accordion__summary">
+                <span class="drawer-accordion__label">Стол</span>
+                <span class="players-count">
+                  {{ TtApp.state.session.worldSize.x }}×{{ TtApp.state.session.worldSize.y }}
+                </span>
+                <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+              </summary>
+              <div class="drawer-accordion__body">
+                <!-- Размеры и цвета стола -->
+                <div class="field-group">
+                  <span class="field-label">Ширина: {{ TtApp.state.session.worldSize.x }}</span>
+                  <UiSlider
+                    :model-value="TtApp.state.session.worldSize.x"
+                    theme="tabletop"
+                    :min="5"
+                    :max="200"
+                    :step="1"
+                    @update:model-value="(value: number) => setWorldSize('x', value)"
+                  />
+                </div>
 
-          <div class="field-group">
-            <span class="field-label">Толщина линий: {{ TtApp.state.session.grid.lineWidth }}px</span>
-            <UiSlider
-              :model-value="TtApp.state.session.grid.lineWidth"
-              theme="tabletop"
-              :min="1"
-              :max="5"
-              :step="0.5"
-              @update:model-value="(value: number) => updateGrid({ lineWidth: value })"
-            />
-          </div>
+                <div class="field-group">
+                  <span class="field-label">Высота: {{ TtApp.state.session.worldSize.y }}</span>
+                  <UiSlider
+                    :model-value="TtApp.state.session.worldSize.y"
+                    theme="tabletop"
+                    :min="5"
+                    :max="200"
+                    :step="1"
+                    @update:model-value="(value: number) => setWorldSize('y', value)"
+                  />
+                </div>
 
-          <div class="field-group">
-            <span class="field-label">Прозрачность: {{ TtApp.state.session.grid.opacity }}%</span>
-            <UiSlider
-              :model-value="TtApp.state.session.grid.opacity"
-              theme="tabletop"
-              :min="0"
-              :max="100"
-              :step="5"
-              @update:model-value="(value: number) => updateGrid({ opacity: value })"
-            />
-          </div>
-        </template>
-      </fieldset>
-    </div>
+                <div class="color-row">
+                  <span class="field-label">Цвет стола</span>
+                  <input
+                    :value="TtApp.state.session.baseColor"
+                    type="color"
+                    class="color-picker"
+                    @input="setEnvironmentColor('baseColor', $event)"
+                  >
+                </div>
+
+                <div class="color-row">
+                  <span class="field-label">Цвет фона (мир)</span>
+                  <input
+                    :value="TtApp.state.session.outColor"
+                    type="color"
+                    class="color-picker"
+                    @input="setEnvironmentColor('outColor', $event)"
+                  >
+                </div>
+              </div>
+            </details>
+
+            <details class="drawer-accordion">
+              <summary class="drawer-accordion__summary">
+                <span class="drawer-accordion__label">Поля и паки</span>
+                <span class="players-count">{{ TtApp.state.session.fields.length }} пол.</span>
+                <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+              </summary>
+              <div class="drawer-accordion__body">
+                <!-- Секция игровых полей -->
+                <div class="section-header">
+                  <span class="settings-title">Игровые поля</span>
+                  <UiButton theme="tabletop" @click="openPackPicker">
+                    + Пак
+                  </UiButton>
+                </div>
+
+                <!-- Выпадающий список сохраненных паков -->
+                <div v-if="showPackPicker" class="pack-picker">
+                  <div v-if="availablePacks.length === 0" class="empty-hint">
+                    Нет сохраненных паков
+                  </div>
+                  <button
+                    v-for="pack in availablePacks"
+                    :key="pack.id"
+                    class="list-item"
+                    @click="handleSpawnPack(pack)"
+                  >
+                    {{ pack.name }} ({{ pack.sceneFields?.length ?? 0 }} полей, {{ pack.sceneChips?.length ?? 0 }} фишек)
+                  </button>
+                </div>
+
+                <!-- Список полей на столе -->
+                <div v-if="TtApp.state.session.fields.length > 0" class="fields-list">
+                  <div
+                    v-for="field in TtApp.state.session.fields"
+                    :key="field.instanceId"
+                    class="list-item-row"
+                    :class="{ active: field.instanceId === selectedFieldId }"
+                    @click="selectedFieldId = field.instanceId"
+                  >
+                    <span class="item-name">{{ field.name }} (z: {{ field.zIndex }})</span>
+                    <button class="delete-btn" @click.stop="TtApp.removeField(field.instanceId)">
+                      ×
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Параметры выбранного игрового поля -->
+                <div v-if="getSelectedField()" class="selected-field-controls">
+                  <div class="color-row">
+                    <span class="field-label">Заблокировать (Lock)</span>
+                    <UiToggle
+                      :model-value="getSelectedField()?.locked ?? false"
+                      theme="tabletop"
+                      @update:model-value="(value: boolean) => updateSelectedField({ locked: value })"
+                    />
+                  </div>
+
+                  <div class="grid-2">
+                    <label class="field-group">
+                      <span class="field-label">X</span>
+                      <input
+                        :value="getSelectedField()?.worldPos.x ?? 0"
+                        type="number"
+                        class="num-input"
+                        @change="setFieldPosition('x', $event)"
+                      >
+                    </label>
+                    <label class="field-group">
+                      <span class="field-label">Y</span>
+                      <input
+                        :value="getSelectedField()?.worldPos.y ?? 0"
+                        type="number"
+                        class="num-input"
+                        @change="setFieldPosition('y', $event)"
+                      >
+                    </label>
+                  </div>
+
+                  <div class="grid-2">
+                    <label class="field-group">
+                      <span class="field-label">Ширина</span>
+                      <input
+                        :value="getSelectedField()?.size.x ?? 1"
+                        type="number"
+                        min="1"
+                        class="num-input"
+                        @change="setFieldSize('x', $event)"
+                      >
+                    </label>
+                    <label class="field-group">
+                      <span class="field-label">Высота</span>
+                      <input
+                        :value="getSelectedField()?.size.y ?? 1"
+                        type="number"
+                        min="1"
+                        class="num-input"
+                        @change="setFieldSize('y', $event)"
+                      >
+                    </label>
+                  </div>
+
+                  <div class="grid-2">
+                    <label class="field-group">
+                      <span class="field-label">Поворот (°)</span>
+                      <input
+                        :value="getSelectedField()?.rotation ?? 0"
+                        type="number"
+                        step="15"
+                        class="num-input"
+                        @change="setFieldNumber('rotation', $event)"
+                      >
+                    </label>
+                    <label class="field-group">
+                      <span class="field-label">Z-слой</span>
+                      <input
+                        :value="getSelectedField()?.zIndex ?? 0"
+                        type="number"
+                        class="num-input"
+                        @change="setFieldNumber('zIndex', $event)"
+                      >
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <details class="drawer-accordion">
+              <summary class="drawer-accordion__summary">
+                <span class="drawer-accordion__label">Сетка</span>
+                <span class="players-count">
+                  {{ TtApp.state.session.grid.enabled ? 'вкл' : 'выкл' }}
+                </span>
+                <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+              </summary>
+              <div class="drawer-accordion__body">
+                <div class="color-row">
+                  <span class="field-label">Показывать сетку</span>
+                  <UiToggle
+                    :model-value="TtApp.state.session.grid.enabled"
+                    theme="tabletop"
+                    @update:model-value="(value: boolean) => updateGrid({ enabled: value })"
+                  />
+                </div>
+
+                <template v-if="TtApp.state.session.grid.enabled">
+                  <div class="grid-2">
+                    <div class="field-group">
+                      <span class="field-label">Форма</span>
+                      <UiSelect
+                        :model-value="TtApp.state.session.grid.gridType"
+                        theme="tabletop"
+                        :options="[
+                          { label: 'Квадраты', value: 'quad' },
+                          { label: 'Гексы', value: 'hex' },
+                        ]"
+                        @update:model-value="setGridType"
+                      />
+                    </div>
+
+                    <div class="field-group">
+                      <span class="field-label">Масштаб (юниты)</span>
+                      <UiSelect
+                        :model-value="TtApp.state.session.grid.cellUnits"
+                        theme="tabletop"
+                        :options="[
+                          { label: '1x (1 юнит)', value: 1 },
+                          { label: '2x (2 юнита)', value: 2 },
+                          { label: '4x (4 юнита)', value: 4 },
+                        ]"
+                        @update:model-value="(value: number) => setGridUnits('cellUnits', value)"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="grid-2">
+                    <div class="field-group">
+                      <span class="field-label">Вложенная сетка</span>
+                      <UiSelect
+                        :model-value="TtApp.state.session.grid.subdivisions"
+                        theme="tabletop"
+                        :options="[
+                          { label: 'Выкл', value: 1 },
+                          { label: '2x (пополам)', value: 2 },
+                          { label: '4x (четверти)', value: 4 },
+                        ]"
+                        @update:model-value="(value: number) => setGridUnits('subdivisions', value)"
+                      />
+                    </div>
+
+                    <div class="color-row">
+                      <span class="field-label">Цвет</span>
+                      <input
+                        :value="TtApp.state.session.grid.color"
+                        type="color"
+                        class="color-picker"
+                        @input="setGridColor"
+                      >
+                    </div>
+                  </div>
+
+                  <div class="field-group">
+                    <span class="field-label">Толщина линий: {{ TtApp.state.session.grid.lineWidth }}px</span>
+                    <UiSlider
+                      :model-value="TtApp.state.session.grid.lineWidth"
+                      theme="tabletop"
+                      :min="1"
+                      :max="5"
+                      :step="0.5"
+                      @update:model-value="(value: number) => updateGrid({ lineWidth: value })"
+                    />
+                  </div>
+
+                  <div class="field-group">
+                    <span class="field-label">Прозрачность: {{ TtApp.state.session.grid.opacity }}%</span>
+                    <UiSlider
+                      :model-value="TtApp.state.session.grid.opacity"
+                      theme="tabletop"
+                      :min="0"
+                      :max="100"
+                      :step="5"
+                      @update:model-value="(value: number) => updateGrid({ opacity: value })"
+                    />
+                  </div>
+                </template>
+              </div>
+            </details>
+          </fieldset>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        class="master-drawer__handle"
+        :aria-expanded="showSettings"
+        aria-label="Меню мастера"
+        title="Меню мастера"
+        @click="toggleSettings"
+      >
+        <AppIcon :name="showSettings ? 'chevron-left' : 'chevron-right'" :size="16" />
+        <span class="master-drawer__handle-label">МАСТЕР</span>
+      </button>
+    </aside>
+    <UiDialog
+      v-model="loadConfirmOpen"
+      theme="tabletop"
+      title="Загрузить сессию?"
+    >
+      <div class="load-confirm">
+        <p>
+          Загрузить «{{ pendingSessionLoad?.name || 'Без названия' }}»?
+          Текущее состояние стола будет заменено.
+        </p>
+        <div class="load-confirm__actions">
+          <UiButton theme="tabletop" @click="loadConfirmOpen = false">
+            Отмена
+          </UiButton>
+          <UiButton theme="tabletop" variant="primary" @click="confirmSessionLoad">
+            Загрузить
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
     <HandTray />
     <DicePanel />
     <ChipBattleInspector />
@@ -568,48 +769,218 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   cursor: grabbing;
 }
 
-.settings-panel {
+.master-drawer {
   position: absolute;
-  top: var(--space-md);
-  left: var(--space-md);
-  width: 280px;
-  max-height: calc(100% - var(--space-xl));
-  overflow-y: auto;
-  padding: var(--space-md);
-  background-color: var(--tt-surface);
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  width: min(360px, calc(100% - 30px));
   color: var(--tt-text);
-  border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-md);
+  transform: translateX(calc(-100% + 30px));
+  transition: transform 220ms ease;
+}
+
+.master-drawer--open {
+  transform: translateX(0);
+}
+
+.master-drawer__panel {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--tt-surface);
+  border-right: 1px solid var(--tt-border);
   box-shadow: var(--tt-shadow-md);
+}
+
+.master-drawer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--tt-border);
+}
+
+.master-drawer__title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--tt-text);
+}
+
+.master-drawer__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 16px;
+}
+
+.master-drawer__handle {
+  flex: 0 0 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 30px;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0 12px 12px 0;
+  background-color: color-mix(in srgb, var(--tt-surface) 68%, transparent);
+  color: var(--tt-text);
+  opacity: 0.78;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition:
+    opacity 150ms ease,
+    background-color 150ms ease;
+}
+
+.master-drawer__handle:hover {
+  opacity: 1;
+  background-color: var(--tt-surface);
+}
+
+.master-drawer__handle-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  color: var(--tt-text-secondary);
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.drawer-accordion {
+  border-bottom: 1px solid var(--tt-border);
+}
+
+.drawer-accordion__summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 4px;
+  color: var(--tt-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.drawer-accordion__summary::-webkit-details-marker {
+  display: none;
+}
+
+.drawer-accordion__label {
+  flex: 1;
+}
+
+.drawer-accordion__chevron {
+  flex-shrink: 0;
+  color: var(--tt-text-muted);
+  transition: transform 150ms ease;
+}
+
+.drawer-accordion[open] > .drawer-accordion__summary .drawer-accordion__chevron {
+  transform: rotate(90deg);
+}
+
+.drawer-accordion__body {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
+  padding: 2px 2px 14px;
 }
 
-.settings-header,
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.session-actions > * {
+  flex: 1 1 130px;
+}
+
+.saved-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px;
+  background-color: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.saved-session {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 8px;
+  color: var(--tt-text);
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--tt-radius-sm);
+  cursor: pointer;
+}
+
+.saved-session:hover {
+  background-color: var(--tt-surface-hover);
+  border-color: var(--tt-border);
+}
+
+.saved-session__name {
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.saved-session__date {
+  font-size: 10px;
+  color: var(--tt-text-muted);
+}
+
+.load-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.load-confirm p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--tt-text);
+}
+
+.load-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+}
+
 .section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.settings-title {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--tt-text);
-}
-
 .settings-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
-  margin: 0;
+  gap: 0;
   min-width: 0;
-  padding: var(--space-xs) 0 0;
-  border-top: 1px solid var(--tt-border);
-  border-right: 0;
-  border-bottom: 0;
-  border-left: 0;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .section-divider {

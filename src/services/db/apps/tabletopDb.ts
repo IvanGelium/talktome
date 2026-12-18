@@ -2,7 +2,7 @@ import type { DBSchema, IDBPDatabase } from 'idb'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import type { TabletopSession } from '@/features/tabletop/types/session'
 import { openDB } from 'idb'
-import { reactive, toRaw } from 'vue'
+import { toRaw } from 'vue'
 
 const DB_NAME = 'tabletop-db-v1'
 const DB_VERSION = 1
@@ -62,6 +62,29 @@ class TabletopDbService {
   async deletePack(id: string): Promise<void> {
     const db = await this.dbPromise
     await db.delete('gamepacks', id)
+  }
+
+  async saveSession(session: TabletopSession): Promise<void> {
+    const db = await this.dbPromise
+    const cleanSession: TabletopSession = JSON.parse(JSON.stringify(toRaw(session)))
+    cleanSession.updatedAt = Date.now()
+    await db.put('sessions', cleanSession)
+  }
+
+  async getSession(id: string): Promise<TabletopSession | undefined> {
+    const db = await this.dbPromise
+    return db.get('sessions', id)
+  }
+
+  async getAllSessions(): Promise<TabletopSession[]> {
+    const db = await this.dbPromise
+    const sessions = await db.getAllFromIndex('sessions', 'by-updated')
+    return sessions.reverse()
+  }
+
+  async deleteSession(id: string): Promise<void> {
+    const db = await this.dbPromise
+    await db.delete('sessions', id)
   }
 }
 

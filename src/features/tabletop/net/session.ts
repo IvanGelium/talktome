@@ -3,6 +3,7 @@ import type {
   TabletopCommit,
   TabletopNetMessage,
   TabletopReject,
+  TabletopSessionReset,
   TabletopSnapshot,
   TabletopSyncRequest,
 } from '@/features/tabletop/net/protocol'
@@ -382,6 +383,18 @@ function handleReject(conn: Connection, message: TabletopReject): void {
   requestSnapshot()
 }
 
+function handleSessionReset(conn: Connection): void {
+  resetPending(conn)
+  conn.bufferedCommits.clear()
+  conn.hostEpoch = 0
+  conn.syncing = false
+  conn.syncRequestId = null
+  clearSyncTimer(conn)
+  TtApp.clearSession()
+  requestSnapshot()
+  toast.show('Мастер загрузил сохранённую сессию', 'info')
+}
+
 export function handleTabletopNetMessage(peerId: string, message: TabletopNetMessage): void {
   const conn = connection
   if (!conn || !message || typeof message !== 'object' || !isMessageForConnection(message))
@@ -418,6 +431,22 @@ export function handleTabletopNetMessage(peerId: string, message: TabletopNetMes
     handleCommit(conn, message)
   else if (message.kind === 'reject')
     handleReject(conn, message)
+  else if (message.kind === 'session_reset')
+    handleSessionReset(conn)
+}
+
+export function notifyTabletopSessionReloaded(): void {
+  const conn = connection
+  const session = TtApp.state.session
+  if (!conn?.isHost || !session)
+    return
+  conn.hostEpoch = session.hostEpoch
+  conn.pendingHostRequests.clear()
+  sendTabletopPacket({
+    v: TABLETOP_PROTOCOL_VERSION,
+    kind: 'session_reset',
+    sessionId: conn.sessionId,
+  } satisfies TabletopSessionReset)
 }
 
 export function handleTabletopPeerLeave(peerId: string): boolean {

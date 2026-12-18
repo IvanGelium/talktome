@@ -358,6 +358,30 @@ class TabletopApplication {
     this.camera.y = this.camera.targetY = session.worldSize.y * 0.5
   }
 
+  loadSavedSession(saved: TabletopSession, hostNickname = this.state.localNickname || 'Мастер'): boolean {
+    const current = this.state.session
+    if (!current || !Array.isArray(saved.playerSlots) || saved.playerSlots.length === 0)
+      return false
+
+    const next = JSON.parse(JSON.stringify(saved)) as TabletopSession
+    next.id = current.id
+    next.hostPeerId = this.state.localPeerId
+    next.hostEpoch = current.hostEpoch + 1
+    next.revision = 0
+    next.updatedAt = Date.now()
+
+    if (!getPlayerSlot(next, this.state.localPeerId)) {
+      const hostSlot = next.playerSlots.find(slot => slot.seatIndex === 0) ?? next.playerSlots[0]
+      if (!hostSlot)
+        return false
+      hostSlot.peerId = this.state.localPeerId
+      hostSlot.nickname = hostNickname
+    }
+
+    this.applyAuthoritativeSnapshot(next)
+    return true
+  }
+
   mount(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.gfx = new GraphicsContext(canvas)
