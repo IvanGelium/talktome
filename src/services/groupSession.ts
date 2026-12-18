@@ -6,6 +6,7 @@ import { reactive, readonly } from 'vue'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
 import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
+import { createGroupSyncController } from '@/features/groups/protocol/syncHandlers'
 import { handleTransferPacket } from '@/features/groups/protocol/transferHandlers'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
@@ -50,57 +51,7 @@ let activeGroup: GroupRecord | null = null
 
 // Защита от дубликатов (на вырост для Gossip-режима)
 const seenPackets = new Set<string>()
-// Таймеры для выбора одного донора при раздаче истории (Delta Sync)
-const pendingSyncClaims = new Map<string, number>()
-
-// Вспомогательная упаковка потока пакетов в один gzip-блоб для быстрой передачи дельты
-async function compressPacketsBundle(packets: Bytes[]): Promise<Bytes> {
-  // Формат бандла перед сжатием: [Length: u32][PacketBytes]...
-  let totalSize = 0
-  for (const pkt of packets) {
-    totalSize += 4 + pkt.length
-  }
-  const rawBundle = new Uint8Array(totalSize)
-  const view = new DataView(rawBundle.buffer)
-  let offset = 0
-  for (const pkt of packets) {
-    view.setUint32(offset, pkt.length, false)
-    offset += 4
-    rawBundle.set(pkt, offset)
-    offset += pkt.length
-  }
-
-  const cs = new CompressionStream('gzip')
-  const writer = cs.writable.getWriter()
-  void writer.write(rawBundle)
-  void writer.close()
-
-  const compressedBuf = await new Response(cs.readable).arrayBuffer()
-  return new Uint8Array(compressedBuf)
-}
-
-async function decompressPacketsBundle(compressed: Bytes): Promise<Bytes[]> {
-  const ds = new DecompressionStream('gzip')
-  const writer = ds.writable.getWriter()
-  void writer.write(compressed)
-  void writer.close()
-
-  const decompressedBuf = await new Response(ds.readable).arrayBuffer()
-  const rawBundle = new Uint8Array(decompressedBuf)
-  const view = new DataView(rawBundle.buffer)
-
-  const packets: Bytes[] = []
-  let offset = 0
-  while (offset + 4 <= rawBundle.length) {
-    const len = view.getUint32(offset, false)
-    offset += 4
-    if (offset + len > rawBundle.length)
-      break
-    packets.push(rawBundle.slice(offset, offset + len))
-    offset += len
-  }
-  return packets
-}
+const groupSync = createGroupSyncController()
 
 export function useGroupSession() {
   const fileShare = useFileShare()
@@ -246,10 +197,7 @@ export function useGroupSession() {
    * 2. Отключиться от текущей группы
    */
   function leaveGroupSession(): void {
-    for (const timer of pendingSyncClaims.values()) {
-      clearTimeout(timer)
-    }
-    pendingSyncClaims.clear()
+    groupSync.dispose()
 
     if (groupMesh) {
       groupMesh.disconnect()
@@ -433,6 +381,24 @@ export function useGroupSession() {
     groupMesh.sendPacket(packet, { toPeerId: targetPeerId })
   }
 
+  async function sendEncryptedGroupPacket(params: {
+    type: PacketTypeValue
+    fields: Map<number, Bytes>
+    toPeerId?: string
+  }): Promise<boolean> {
+    if (!groupMesh || !activeIdentity || !activeGroupKey)
+      return false
+
+    const packet = await PacketCodec.pack({
+      type: params.type,
+      identity: activeIdentity,
+      groupKey: activeGroupKey,
+      fields: params.fields,
+    })
+    groupMesh.sendPacket(packet, { toPeerId: params.toPeerId })
+    return true
+  }
+
   async function handleIncomingGroupPacket(fromPeerId: string, rawBytes: Bytes): Promise<void> {
     if (!activeGroup || !activeGroupKey || !activeIdentity)
       return
@@ -461,21 +427,28 @@ export function useGroupSession() {
         requestedAssets,
         isMeshReady: () => groupMesh !== null,
         sendEncryptedPacket: async ({ type, fields, toPeerId }) => {
-          if (!groupMesh || !activeIdentity || !activeGroupKey)
-            return
-          const replyPacket = await PacketCodec.pack({
-            type,
-            identity: activeIdentity,
-            groupKey: activeGroupKey,
-            fields,
-          })
-          groupMesh.sendPacket(replyPacket, { toPeerId })
+          await sendEncryptedGroupPacket({ type, fields, toPeerId })
         },
         getAssetBlob: assetKey => mediaDbService.getAssetBlob(assetKey),
         saveSyncedAsset: (assetKey, blob) =>
           mediaDbService.saveAsset(assetKey, 'synced-asset', 'room-cover', blob),
       })
       if (handledTransfer)
+        return
+
+      const handledSync = await groupSync.handle(packet, authorHex, {
+        getGroupId: () => activeGroup?.id ?? null,
+        getGroupKey: () => activeGroupKey,
+        getActiveTextChannelId: () => userStore.state.activeTextChannelId,
+        getMessagesSince: (groupId, sinceTimestamp) =>
+          callDbService.getMessagesSince(groupId, sinceTimestamp),
+        saveMessage: record => callDbService.saveMessagePacket(record),
+        sendEncryptedPacket: sendEncryptedGroupPacket,
+        loadChannelHistory,
+        scheduleTimeout: (callback, delay) => window.setTimeout(callback, delay),
+        cancelTimeout: timer => window.clearTimeout(timer),
+      })
+      if (handledSync)
         return
 
       switch (packet.type) {
@@ -581,70 +554,6 @@ export function useGroupSession() {
             playMessageSound()
           break
         }
-        case PacketType.SYNC_REQ: {
-          const sinceStr = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          const sinceTs = Number(sinceStr) || 0
-          const delta = await callDbService.getMessagesSince(activeGroup.id, sinceTs)
-          if (delta.length === 0)
-            break
-
-          const claimKey = `${authorHex}:${sinceTs}`
-          if (pendingSyncClaims.has(claimKey))
-            break
-          const timer = window.setTimeout(() => {
-            pendingSyncClaims.delete(claimKey)
-            void sendSyncClaimAndData(authorHex, sinceTs, delta)
-          }, 50 + Math.floor(Math.random() * 400))
-          pendingSyncClaims.set(claimKey, timer)
-          break
-        }
-
-        case PacketType.SYNC_CLAIM: {
-          // Другой пир уже вызвался раздать историю — отменяем свой таймер
-          const claimKey = PacketCodec.decodeText(packet.fields.get(TlvTag.TEXT))
-          const timer = pendingSyncClaims.get(claimKey)
-          if (timer !== undefined) {
-            clearTimeout(timer)
-            pendingSyncClaims.delete(claimKey)
-          }
-          break
-        }
-
-        case PacketType.SYNC_DATA: {
-          // Пришла сжатая дельта пропущенных сообщений!
-          const compressed = packet.fields.get(TlvTag.RAW_BYTES)
-          if (!compressed || !activeGroupKey)
-            break
-          const restoredPackets = await decompressPacketsBundle(compressed)
-          for (const pktBytes of restoredPackets) {
-            try {
-              const unpacked = await PacketCodec.unpack(pktBytes, activeGroupKey)
-              if (unpacked.type !== PacketType.MSG)
-                continue
-              if (!decodeChatMessage(unpacked))
-                continue
-              const idHex = PacketCodec.toHex(unpacked.packetId)
-              const chHex = PacketCodec.toHex(unpacked.channelId)
-              const ts = PacketCodec.extractTimestamp(unpacked.packetId)
-              await callDbService.saveMessagePacket({
-                packetIdHex: idHex,
-                groupId: activeGroup.id,
-                channelIdHex: chHex,
-                timestamp: ts,
-                rawPacket: pktBytes,
-              })
-            }
-            catch {
-              // Пропускаем битые пакеты из пачки
-            }
-          }
-          // Обновляем текущий открытый чат после догрузки истории
-          const activeCh = userStore.state.activeTextChannelId
-          if (activeCh) {
-            await loadChannelHistory(activeGroup.id, activeCh)
-          }
-          break
-        }
       }
     }
     catch (err) {
@@ -697,40 +606,6 @@ export function useGroupSession() {
       ]),
     })
     groupMesh.sendPacket(packet, { toPeerId: targetPeerId })
-  }
-
-  async function sendSyncClaimAndData(
-    requesterPeerId: string,
-    sinceTs: number,
-    packets: Bytes[],
-  ): Promise<void> {
-    if (!groupMesh || !activeIdentity || !activeGroupKey)
-      return
-    // 1. Кричим всем в группе: "Я раздаю эту дельту, остальным не слать"
-    const claimKey = `${requesterPeerId}:${sinceTs}`
-    const claimPkt = await PacketCodec.pack({
-      type: PacketType.SYNC_CLAIM,
-      identity: activeIdentity,
-      groupKey: activeGroupKey,
-      fields: new Map([
-        [
-          TlvTag.TEXT,
-          PacketCodec.encodeText(claimKey),
-        ],
-      ]),
-    })
-    groupMesh.sendPacket(claimPkt)
-    // 2. Сжимаем пакеты через gzip и отправляем адресно новичку
-    const compressed = await compressPacketsBundle(packets)
-    const dataPkt = await PacketCodec.pack({
-      type: PacketType.SYNC_DATA,
-      identity: activeIdentity,
-      groupKey: activeGroupKey,
-      fields: new Map([
-        [TlvTag.RAW_BYTES, compressed],
-      ]),
-    })
-    groupMesh.sendPacket(dataPkt, { toPeerId: requesterPeerId })
   }
 
   async function sendGroupFilePacket(
