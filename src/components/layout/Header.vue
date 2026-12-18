@@ -1,5 +1,6 @@
 <script setup lang="tsx" vapor>
 import { useDark, useToggle } from '@vueuse/core'
+import DesktopWindowControls from '@/components/layout/DesktopWindowControls.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import { useNavigationStore } from '@/store/useNavigationStore'
@@ -14,11 +15,12 @@ const isDark = useDark({
 })
 const toggleDark = useToggle(isDark)
 const { profile } = useUserStore()
+const isDesktop = '__TAURI_INTERNALS__' in window
 </script>
 
 <template>
-  <div class="main-header">
-    <div class="header-logo">
+  <div class="main-header" :class="{ 'main-header--desktop': isDesktop }" data-tauri-drag-region>
+    <div class="header-logo" data-tauri-drag-region>
       <AppIcon name="megaphone" :size="40" />
       TalkToMe
     </div>
@@ -42,6 +44,7 @@ const { profile } = useUserStore()
         </div>
       </div>
     </div>
+    <DesktopWindowControls v-if="isDesktop" />
   </div>
 </template>
 
@@ -55,6 +58,11 @@ const { profile } = useUserStore()
   display: flex;
   justify-content: space-between;
   align-items: center;
+  user-select: none;
+}
+
+.main-header--desktop {
+  padding-right: 0;
 }
 
 .header-logo {
@@ -63,6 +71,10 @@ const { profile } = useUserStore()
   gap: 8px;
   font-weight: bold;
   cursor: default;
+}
+
+.header-logo :deep(.app-icon) {
+  pointer-events: none;
 }
 
 .header-icons {
