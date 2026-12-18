@@ -83,6 +83,7 @@ export function generateDefaultProfile(cryptoUserId: string): UserProfile {
       outputDeviceId: 'default',
       micVolume: 100,
       soundpadVolume: 80,
+      sfxVolume: 80,
       useCompressor: true,
       noiseSuppression: true,
     },

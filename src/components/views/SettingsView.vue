@@ -31,6 +31,7 @@ const selectedAvatar = ref(profile.value?.avatarId ?? 'dog')
 const inputDevice = ref(profile.value?.audio.inputDeviceId ?? 'default')
 const outputDevice = ref(profile.value?.audio.outputDeviceId ?? 'default')
 const micVolume = ref(profile.value?.audio.micVolume ?? 100)
+const sfxVolume = ref(profile.value?.audio.sfxVolume ?? 80)
 const noiseSuppression = ref(profile.value?.audio.noiseSuppression ?? true)
 const useCompressor = ref(profile.value?.audio.useCompressor ?? true)
 const cacheChatImages = ref(profile.value?.cache?.cacheChatImages ?? true)
@@ -124,6 +125,7 @@ async function handleSave() {
       inputDeviceId: inputDevice.value,
       outputDeviceId: outputDevice.value,
       micVolume: micVolume.value,
+      sfxVolume: sfxVolume.value,
       noiseSuppression: noiseSuppression.value,
       useCompressor: useCompressor.value,
     })
@@ -315,6 +317,8 @@ async function handlePlayTest() {
       <UiSelect v-model="outputDevice" label="Наушники / динамики (вывод)" :options="outputOptions" />
 
       <UiSlider v-model="micVolume" label="Громкость моего микрофона" :min="0" :max="200" />
+
+      <UiSlider v-model="sfxVolume" label="Громкость звуков игры" :min="0" :max="100" />
 
       <UiToggle
         v-model="noiseSuppression"

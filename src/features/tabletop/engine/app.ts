@@ -6,12 +6,14 @@ import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import { reactive } from 'vue'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
+import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
 import { isHostRandomRequest, resolveHostRandomRequest } from '@/features/tabletop/engine/hostIntents'
 import { DEFAULT_KEYBINDINGS } from '@/features/tabletop/engine/hotkeys'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
+import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
@@ -91,6 +93,7 @@ class TabletopApplication {
   private lastTime = 0
 
   private network: TabletopNetworkAdapter | null = null
+  animations = new TabletopAnimationDirector()
   private undoStack: UndoEntry[] = []
 
   keybindings = reactive<KeybindingMap>({ ...DEFAULT_KEYBINDINGS })
@@ -131,6 +134,11 @@ class TabletopApplication {
     return getPlayerSlot(session, this.state.localPeerId)?.slotId ?? null
   }
 
+  private triggerTabletopEffects(cmd: TabletopCommand, sessionBefore: TabletopSession): void {
+    if (!this.animations.enqueueCommand(cmd, sessionBefore))
+      playTabletopCommandSound(cmd, sessionBefore)
+  }
+
   async dispatch(
     cmd: TabletopCommand,
     options?: { fromNetwork?: boolean, skipUndo?: boolean },
@@ -140,7 +148,7 @@ class TabletopApplication {
       return null
 
     if (options?.fromNetwork) {
-      playTabletopCommandSound(cmd, session)
+      this.triggerTabletopEffects(cmd, session)
       applyCommandToSession(session, cmd)
       return cmd
     }
@@ -190,7 +198,7 @@ class TabletopApplication {
       ? null
       : buildInverseCommand(session, action)
 
-    playTabletopCommandSound(action, session)
+    this.triggerTabletopEffects(action, session)
     applyCommandToSession(session, action)
     session.revision += 1
 
@@ -227,7 +235,7 @@ class TabletopApplication {
       return
     }
 
-    playTabletopCommandSound(action, session)
+    this.triggerTabletopEffects(action, session)
     applyCommandToSession(session, action)
     session.revision += 1
     this.network?.broadcastCommit(action, actorPeerId, requestId)
@@ -237,7 +245,7 @@ class TabletopApplication {
     const session = this.state.session
     if (!session || session.hostEpoch !== hostEpoch)
       return false
-    playTabletopCommandSound(cmd, session)
+    this.triggerTabletopEffects(cmd, session)
     applyCommandToSession(session, cmd, {
       omitOtherHands: true,
       localSlotId: getPlayerSlot(session, this.state.localPeerId)?.slotId ?? null,
@@ -252,6 +260,7 @@ class TabletopApplication {
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
+    this.animations.clear()
     this.clearPeekView()
     this.state.session = snapshot
     this.camera.x = this.camera.targetX = snapshot.worldSize.x * 0.5
@@ -274,6 +283,7 @@ class TabletopApplication {
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
+    this.animations.clear()
     this.clearPeekState()
     this.state.session = null
   }
@@ -404,6 +414,7 @@ class TabletopApplication {
   }
 
   initNewSession(hostPeerId: string, hostNickname = 'Мастер', sessionId?: string, hostAvatarId = 'dog') {
+    this.animations.clear()
     const session = createDefaultSession(hostPeerId, hostNickname, sessionId, hostAvatarId)
     this.state.session = session
     this.camera.x = this.camera.targetX = session.worldSize.x * 0.5
@@ -500,7 +511,8 @@ class TabletopApplication {
 
     const rect = this.canvas.getBoundingClientRect()
     this.gfx.resize(rect.width, rect.height, window.devicePixelRatio || 1)
-    this.gfx.renderScene(this.state.session, this.camera, rect.width, rect.height)
+    const animationFrame = this.animations.getFrame()
+    this.gfx.renderScene(this.state.session, this.camera, rect.width, rect.height, animationFrame)
     this.gfx.renderSelectionOverlay(this.state.session, this.camera, rect.width, rect.height, {
       selectedIds: new Set(this.state.selectedIds),
       selectionBox: this.input.selectionBox,
@@ -985,27 +997,35 @@ class TabletopApplication {
       .filter(f => this.state.selectedIds.includes(f.instanceId))
       .sort((a, b) => a.zIndex - b.zIndex)
 
-    const updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number }> = []
+    const updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
 
     for (const c of selectedChips) {
       maxChipZ += 1
+      const rotation = c.entityType === 'card'
+        ? getCardThrowRotation(c.config.aspectW, c.config.aspectH, dx, dy)
+        : null
       updates.push({
         id: c.instanceId,
         kind: 'chip',
         x: c.worldPos.x + dx,
         y: c.worldPos.y + dy,
         zIndex: maxChipZ,
+        rotation: rotation ?? undefined,
       })
     }
 
     for (const s of selectedStacks) {
       maxStackZ += 1
+      const rotation = s.entityType === 'card'
+        ? getCardThrowRotation(s.aspectW, s.aspectH, dx, dy)
+        : null
       updates.push({
         id: s.instanceId,
         kind: 'stack',
         x: s.worldPos.x + dx,
         y: s.worldPos.y + dy,
         zIndex: maxStackZ,
+        rotation: rotation ?? undefined,
       })
     }
 

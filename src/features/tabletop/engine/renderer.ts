@@ -1,3 +1,4 @@
+import type { TabletopAnimationFrame, TabletopVisualTransform } from '@/features/tabletop/engine/animationDirector'
 import type { Camera2D } from '@/features/tabletop/engine/camera2d'
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
@@ -388,8 +389,15 @@ export class GraphicsContext {
     }
   }
 
-  renderScene(session: TabletopSession, camera: Camera2D, cssWidth: number, cssHeight: number) {
+  renderScene(
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+    animation?: TabletopAnimationFrame,
+  ) {
     const { gl } = this
+    const transforms = animation?.transforms
 
     // 1. Внешний мир
     const [r, g, b, a] = hexToRgba(session.outColor)
@@ -422,7 +430,7 @@ export class GraphicsContext {
 
       const sortedFields = [...session.fields].sort((x, y) => x.zIndex - y.zIndex)
       for (const field of sortedFields) {
-        this.drawField(field)
+        this.drawField(field, transforms?.get(field.instanceId))
       }
     }
 
@@ -463,15 +471,15 @@ export class GraphicsContext {
       const sortedStacks = [...session.stacks].sort((a, b) => a.zIndex - b.zIndex)
       const sortedChips = [...session.chips].sort((a, b) => a.zIndex - b.zIndex)
       for (const stack of sortedStacks) {
-        this.drawStack(stack)
+        this.drawStack(stack, transforms?.get(stack.instanceId))
       }
       for (const chip of sortedChips) {
-        this.drawChip(chip)
+        this.drawChip(chip, transforms?.get(chip.instanceId))
       }
     }
   }
 
-  private drawStack(stack: PlacedStack) {
+  private drawStack(stack: PlacedStack, transform?: TabletopVisualTransform) {
     if (stack.items.length === 0)
       return
     const topItem = stack.items[stack.items.length - 1]!
@@ -486,14 +494,18 @@ export class GraphicsContext {
       return
 
     const { gl } = this
-    const w = stack.aspectW * stack.scale
-    const h = stack.aspectH * stack.scale
+    const scale = transform?.scale ?? 1
+    const w = stack.aspectW * stack.scale * scale
+    const h = stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1)
+    const x = transform?.x ?? stack.worldPos.x
+    const y = transform?.y ?? stack.worldPos.y
+    const rotation = transform?.rotation ?? stack.rotation
 
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, cached.texture)
     gl.uniform1i(this.fieldUniforms.u_tex, 0)
     gl.uniform2f(this.fieldUniforms.u_rectSize, w, h)
-    gl.uniform1f(this.fieldUniforms.u_rectRot, (stack.rotation * Math.PI) / 180)
+    gl.uniform1f(this.fieldUniforms.u_rectRot, (rotation * Math.PI) / 180)
     gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
     gl.uniform1i(this.fieldUniforms.u_patternType, 0)
     gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
@@ -511,8 +523,8 @@ export class GraphicsContext {
       const offY = maxShadow * t
       gl.uniform2f(
         this.fieldUniforms.u_rectPos,
-        stack.worldPos.x + offX - w * 0.5,
-        stack.worldPos.y + offY - h * 0.5,
+        x + offX - w * 0.5,
+        y + offY - h * 0.5,
       )
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
@@ -523,8 +535,8 @@ export class GraphicsContext {
       gl.uniform4fv(this.fieldUniforms.u_tintColor, [0.85, 0.85, 0.88, 0.95])
       gl.uniform2f(
         this.fieldUniforms.u_rectPos,
-        stack.worldPos.x + edgeOffset - w * 0.5,
-        stack.worldPos.y + edgeOffset - h * 0.5,
+        x + edgeOffset - w * 0.5,
+        y + edgeOffset - h * 0.5,
       )
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
@@ -533,8 +545,8 @@ export class GraphicsContext {
     gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
     gl.uniform2f(
       this.fieldUniforms.u_rectPos,
-      stack.worldPos.x - w * 0.5,
-      stack.worldPos.y - h * 0.5,
+      x - w * 0.5,
+      y - h * 0.5,
     )
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
@@ -696,7 +708,7 @@ export class GraphicsContext {
     }
   }
 
-  private drawField(field: PlacedField) {
+  private drawField(field: PlacedField, transform?: TabletopVisualTransform) {
     const cached = this.getOrRequestTexture(field.fieldAssetKey)
     if (!cached)
       return // Текстура еще грузится из IndexedDB
@@ -706,9 +718,19 @@ export class GraphicsContext {
     gl.bindTexture(gl.TEXTURE_2D, cached.texture)
     gl.uniform1i(this.fieldUniforms.u_tex, 0)
 
-    gl.uniform2f(this.fieldUniforms.u_rectPos, field.worldPos.x, field.worldPos.y)
-    gl.uniform2f(this.fieldUniforms.u_rectSize, field.size.x, field.size.y)
-    gl.uniform1f(this.fieldUniforms.u_rectRot, (field.rotation * Math.PI) / 180)
+    const scale = transform?.scale ?? 1
+    const x = transform?.x ?? field.worldPos.x
+    const y = transform?.y ?? field.worldPos.y
+    gl.uniform2f(this.fieldUniforms.u_rectPos, x, y)
+    gl.uniform2f(
+      this.fieldUniforms.u_rectSize,
+      field.size.x * scale,
+      field.size.y * scale * (transform?.scaleY ?? 1),
+    )
+    gl.uniform1f(
+      this.fieldUniforms.u_rectRot,
+      ((transform?.rotation ?? field.rotation) * Math.PI) / 180,
+    )
     gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
     gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
 
@@ -954,9 +976,9 @@ export class GraphicsContext {
     return shader
   }
 
-  private drawChip(chip: PlacedChip) {
+  private drawChip(chip: PlacedChip, transform?: TabletopVisualTransform) {
     const activeSide: ChipSideConfig
-      = chip.isFlipped && chip.backConfig
+      = (transform?.isFlipped ?? chip.isFlipped) && chip.backConfig
         ? chip.backConfig
         : chip.config.front
 
@@ -976,13 +998,20 @@ export class GraphicsContext {
     gl.bindTexture(gl.TEXTURE_2D, cached.texture)
     gl.uniform1i(this.fieldUniforms.u_tex, 0)
 
-    const width = chip.config.aspectW * chip.config.scale
-    const height = chip.config.aspectH * chip.config.scale
+    const scale = transform?.scale ?? 1
+    const width = chip.config.aspectW * chip.config.scale * scale
+    const height = Math.max(
+      0.001,
+      chip.config.aspectH * chip.config.scale * scale * (transform?.scaleY ?? 1),
+    )
+    const x = transform?.x ?? chip.worldPos.x
+    const y = transform?.y ?? chip.worldPos.y
+    const rotation = transform?.rotation ?? chip.rotation
 
     // worldPos фишки — это её центр, поэтому для шейдера сдвигаем на половину размера
-    gl.uniform2f(this.fieldUniforms.u_rectPos, chip.worldPos.x - width * 0.5, chip.worldPos.y - height * 0.5)
+    gl.uniform2f(this.fieldUniforms.u_rectPos, x - width * 0.5, y - height * 0.5)
     gl.uniform2f(this.fieldUniforms.u_rectSize, width, height)
-    gl.uniform1f(this.fieldUniforms.u_rectRot, (chip.rotation * Math.PI) / 180)
+    gl.uniform1f(this.fieldUniforms.u_rectRot, (rotation * Math.PI) / 180)
     gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
     gl.uniform1i(this.fieldUniforms.u_patternType, 0) // stretch
     gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)

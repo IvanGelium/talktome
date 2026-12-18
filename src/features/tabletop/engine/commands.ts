@@ -14,7 +14,7 @@ import type { Vec2 } from '@/types/basic'
 export type TabletopCommand
   = | {
     type: 'move_entities'
-    updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number }>
+    updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }>
   }
 
   | {
@@ -176,7 +176,7 @@ export interface ApplyCommandOptions {
 export function buildInverseCommand(session: TabletopSession, cmd: TabletopCommand): TabletopCommand | null {
   switch (cmd.type) {
     case 'move_entities': {
-      const prevUpdates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number }> = []
+      const prevUpdates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
       for (const u of cmd.updates) {
         if (u.kind === 'chip') {
           const c = session.chips.find(item => item.instanceId === u.id)
@@ -187,6 +187,9 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
               x: c.worldPos.x,
               y: c.worldPos.y,
               zIndex: c.zIndex,
+              ...(u.rotation !== undefined
+                ? { rotation: c.rotation }
+                : {}),
             })
           }
         }
@@ -199,6 +202,9 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
               x: f.worldPos.x,
               y: f.worldPos.y,
               zIndex: f.zIndex,
+              ...(u.rotation !== undefined
+                ? { rotation: f.rotation }
+                : {}),
             })
           }
         }
@@ -211,6 +217,9 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
               x: s.worldPos.x,
               y: s.worldPos.y,
               zIndex: s.zIndex,
+              ...(u.rotation !== undefined
+                ? { rotation: s.rotation }
+                : {}),
             })
           }
         }
@@ -313,6 +322,8 @@ export function applyCommandToSession(
             c.worldPos.y = u.y
             if (u.zIndex !== undefined)
               c.zIndex = u.zIndex
+            if (u.rotation !== undefined)
+              c.rotation = u.rotation
           }
         }
         else if (u.kind === 'field') {
@@ -322,6 +333,8 @@ export function applyCommandToSession(
             f.worldPos.y = u.y
             if (u.zIndex !== undefined)
               f.zIndex = u.zIndex
+            if (u.rotation !== undefined)
+              f.rotation = u.rotation
           }
         }
         else if (u.kind === 'stack') {
@@ -331,6 +344,8 @@ export function applyCommandToSession(
             s.worldPos.y = u.y
             if (u.zIndex !== undefined)
               s.zIndex = u.zIndex
+            if (u.rotation !== undefined)
+              s.rotation = u.rotation
           }
         }
       }

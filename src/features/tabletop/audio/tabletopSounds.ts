@@ -1,8 +1,9 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
 import { getAudioContext } from '@/services/audio'
+import { useUserStore } from '@/store/useUserStore'
 
-type EntitySoundType = 'card' | 'chip' | 'field'
+export type EntitySoundType = 'card' | 'chip' | 'field'
 type SoundDirection = 'up' | 'down' | 'neutral'
 type NoiseFilterType = 'bandpass' | 'highpass' | 'lowpass'
 
@@ -11,6 +12,17 @@ const MULTI_SECONDS_PER_ENTITY = 0.0385
 const MAX_MULTI_VOICES = 120
 
 const noiseBuffers = new WeakMap<AudioContext, AudioBuffer>()
+const masterGains = new WeakMap<AudioContext, GainNode>()
+
+function getOutput(ctx: AudioContext): GainNode {
+  const cached = masterGains.get(ctx)
+  if (cached)
+    return cached
+  const gain = ctx.createGain()
+  gain.connect(ctx.destination)
+  masterGains.set(ctx, gain)
+  return gain
+}
 
 function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
   const cached = noiseBuffers.get(ctx)
@@ -46,7 +58,7 @@ function scheduleNoise(
   gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
   source.connect(filter)
   filter.connect(gain)
-  gain.connect(ctx.destination)
+  gain.connect(getOutput(ctx))
   source.start(start, Math.random() * Math.max(0.01, buffer.duration - duration - 0.02), duration + 0.04)
   source.stop(start + duration + 0.05)
 }
@@ -74,7 +86,7 @@ function scheduleTone(
   gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, gainValue), start + attack)
   gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
   osc.connect(gain)
-  gain.connect(ctx.destination)
+  gain.connect(getOutput(ctx))
   osc.start(start)
   osc.stop(start + duration + 0.02)
 }
@@ -255,11 +267,21 @@ function withAudio(callback: (ctx: AudioContext) => void) {
     const ctx = getAudioContext()
     if (ctx.state === 'suspended')
       void ctx.resume()
+    const volume = (useUserStore().profile.value?.audio.sfxVolume ?? 80) / 100
+    getOutput(ctx).gain.value = Math.max(0, Math.min(1, volume))
+    if (volume <= 0)
+      return
     callback(ctx)
   }
   catch {
     // Аудиоконтекст может быть ещё заблокирован до жеста пользователя.
   }
+}
+
+export function playTabletopEntityLandingSound(type: EntitySoundType, delaySeconds = 0): void {
+  withAudio((ctx) => {
+    playEntityVoice(ctx, type, ctx.currentTime + 0.008 + Math.max(0, delaySeconds))
+  })
 }
 
 function playMoveEntitiesSound(

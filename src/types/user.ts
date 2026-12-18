@@ -8,6 +8,7 @@ export interface AudioSettings {
   noiseSuppression: boolean
   useCompressor: boolean // Компрессор динамического диапазона
   soundpadVolume: number // 0..100 (%)
+  sfxVolume: number // 0..100 (%), громкость звуков интерфейса/игр
 }
 
 export interface CacheSettings {
