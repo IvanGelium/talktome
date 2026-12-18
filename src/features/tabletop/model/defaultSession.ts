@@ -1,4 +1,5 @@
 import type { TabletopSession } from '@/features/tabletop/types/session'
+import { createDefaultLighting } from '@/features/tabletop/model/lighting'
 import { createPlayerSlots } from '@/features/tabletop/model/playerSlots'
 
 export function createDefaultSession(
@@ -44,6 +45,7 @@ export function createDefaultSession(
       allowAllToDraw: true,
       snapChipsToGrid: false,
     },
+    lighting: createDefaultLighting({ x: 40, y: 30 }),
     playerSlots: createPlayerSlots(hostPeerId, hostNickname, hostAvatarId),
     teams: [],
     fields: [],

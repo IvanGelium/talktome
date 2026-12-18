@@ -17,6 +17,7 @@ import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
+import { hasAnimatedLighting, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 import {
   canGroupSelectedIntoStack,
@@ -327,6 +328,7 @@ class TabletopApplication {
   }
 
   applyAuthoritativeSnapshot(snapshot: TabletopSession): void {
+    snapshot.lighting = normalizeLightingConfig(snapshot.lighting, snapshot.worldSize)
     this.undoStack = []
     this.state.selectedIds = []
     this.state.contextMenu.visible = false
@@ -503,6 +505,7 @@ class TabletopApplication {
       return false
 
     const next = JSON.parse(JSON.stringify(saved)) as TabletopSession
+    next.lighting = normalizeLightingConfig(next.lighting, next.worldSize)
     next.id = current.id
     next.hostPeerId = this.state.localPeerId
     next.hostEpoch = current.hostEpoch + 1
@@ -577,7 +580,11 @@ class TabletopApplication {
       this.lastTime = now
 
       this.game_update(dt)
-      if (this.renderDirty || this.animations.hasActive()) {
+      if (
+        this.renderDirty
+        || this.animations.hasActive()
+        || hasAnimatedLighting(this.state.session?.lighting)
+      ) {
         this.render_update()
         this.renderDirty = false
       }

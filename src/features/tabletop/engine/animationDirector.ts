@@ -13,6 +13,7 @@ export interface TabletopVisualTransform {
   scale?: number
   scaleX?: number
   scaleY?: number
+  z?: number
   isFlipped?: boolean
 }
 
@@ -52,6 +53,8 @@ interface MoveEntry {
   startRotation: number
   endRotation: number
   ease: MoveEase
+  lift: number
+  scaleBump: number
 }
 
 interface GhostEntry {
@@ -367,6 +370,8 @@ export class TabletopAnimationDirector {
           startRotation: field.rotation,
           endRotation: update.rotation ?? field.rotation,
           ease: 'field',
+          lift: 0,
+          scaleBump: 0,
         }
         entries.push(entry)
         fieldEndTimes.push(entry.startTime + entry.duration)
@@ -396,6 +401,20 @@ export class TabletopAnimationDirector {
         startRotation: entity.rotation,
         endRotation: update.rotation ?? entity.rotation,
         ease: easeFor(type),
+        lift: type === 'field'
+          ? 0
+          : update.kind === 'stack'
+            ? 2.2
+            : type === 'card'
+              ? 3.2
+              : 2.6,
+        scaleBump: type === 'field'
+          ? 0
+          : update.kind === 'stack'
+            ? 0.025
+            : type === 'card'
+              ? 0.08
+              : 0.065,
       }
       entries.push(entry)
 
@@ -772,10 +791,22 @@ export class TabletopAnimationDirector {
   private entryTransform(entry: AnimationEntry, progress: number): TabletopVisualTransform | null {
     if (entry.kind === 'move' || entry.kind === 'ghost') {
       const eased = easeValue(entry.ease, progress)
+      const lift = entry.kind === 'move'
+        ? Math.sin(progress * Math.PI) * entry.lift
+        : 0
+      const scale = entry.kind === 'move'
+        ? 1 + Math.sin(progress * Math.PI) * entry.scaleBump
+        : 1
       return {
         x: entry.startX + (entry.endX - entry.startX) * eased,
         y: entry.startY + (entry.endY - entry.startY) * eased,
         rotation: lerpAngle(entry.startRotation, entry.endRotation, eased),
+        ...(lift > 0
+          ? { z: lift }
+          : {}),
+        ...(entry.kind === 'move' && entry.scaleBump > 0
+          ? { scale }
+          : {}),
       }
     }
     if (entry.kind === 'flip') {

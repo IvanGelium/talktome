@@ -4,6 +4,7 @@ import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
+import { getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
 import { mediaDbService } from '@/services/db/mediaDb'
 
 const GRID_VS = `#version 300 es
@@ -160,6 +161,73 @@ void main() {
 }
 `
 
+const LIGHT_VS = `#version 300 es
+layout(location = 0) in vec2 a_pos;
+
+uniform vec2 u_resolution;
+uniform vec2 u_camPos;
+uniform float u_camZoom;
+uniform float u_camRot;
+uniform vec2 u_worldSize;
+
+out vec2 v_worldPos;
+out vec2 v_shadowUV;
+
+void main() {
+  vec2 worldPos = a_pos * u_worldSize;
+  v_worldPos = worldPos;
+
+  vec2 rel = worldPos - u_camPos;
+  float c = cos(u_camRot);
+  float s = sin(u_camRot);
+  vec2 rotated = vec2(rel.x * c - rel.y * s, rel.x * s + rel.y * c);
+  vec2 ndc = (rotated * u_camZoom) / (u_resolution * 0.5);
+  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+  v_shadowUV = gl_Position.xy * 0.5 + 0.5;
+}
+`
+
+const LIGHT_FS = `#version 300 es
+precision highp float;
+
+in vec2 v_worldPos;
+in vec2 v_shadowUV;
+
+uniform sampler2D u_shadowA;
+uniform sampler2D u_shadowB;
+uniform int u_lightCount;
+uniform vec3 u_lightColors[5];
+uniform vec2 u_lightPositions[5];
+uniform float u_lightHeights[5];
+uniform float u_lightPowers[5];
+uniform float u_ambient;
+
+out vec4 outColor;
+
+float shadowAt(int index, vec2 uv) {
+  if (index == 0) return texture(u_shadowA, uv).r;
+  if (index == 1) return texture(u_shadowA, uv).g;
+  if (index == 2) return texture(u_shadowA, uv).b;
+  if (index == 3) return texture(u_shadowA, uv).a;
+  if (index == 4) return texture(u_shadowB, uv).r;
+  return 0.0;
+}
+
+void main() {
+  vec3 light = vec3(u_ambient);
+  for (int i = 0; i < 5; i++) {
+    if (i >= u_lightCount) break;
+    vec2 delta = v_worldPos - u_lightPositions[i];
+    float radius = max(2.0, u_lightHeights[i] * 1.9);
+    float falloff = clamp(1.0 - length(delta) / radius, 0.0, 1.0);
+    falloff *= falloff;
+    float shadow = shadowAt(i, v_shadowUV);
+    light += u_lightColors[i] * (u_lightPowers[i] * falloff * (1.0 - shadow));
+  }
+  outColor = vec4(light, 1.0);
+}
+`
+
 const FIELD_VS = `#version 300 es
 layout(location = 0) in vec2 a_pos; // 0..1
 
@@ -268,6 +336,38 @@ interface GridUniforms {
   u_color: WebGLUniformLocation | null
 }
 
+interface LightUniforms {
+  u_resolution: WebGLUniformLocation | null
+  u_camPos: WebGLUniformLocation | null
+  u_camZoom: WebGLUniformLocation | null
+  u_camRot: WebGLUniformLocation | null
+  u_worldSize: WebGLUniformLocation | null
+  u_shadowA: WebGLUniformLocation | null
+  u_shadowB: WebGLUniformLocation | null
+  u_lightCount: WebGLUniformLocation | null
+  u_lightColors: WebGLUniformLocation | null
+  u_lightPositions: WebGLUniformLocation | null
+  u_lightHeights: WebGLUniformLocation | null
+  u_lightPowers: WebGLUniformLocation | null
+  u_ambient: WebGLUniformLocation | null
+}
+
+interface ShadowTarget {
+  texture: WebGLTexture
+  framebuffer: WebGLFramebuffer
+  width: number
+  height: number
+}
+
+interface ShadowCaster {
+  x: number
+  y: number
+  width: number
+  height: number
+  rotation: number
+  elevation: number
+}
+
 interface CachedTexture {
   texture: WebGLTexture
   width: number
@@ -308,10 +408,12 @@ export class GraphicsContext {
   private solidProgram: WebGLProgram
   private fieldProgram: WebGLProgram
   private gridProgram: WebGLProgram
+  private lightProgram: WebGLProgram
   private quadVao: WebGLVertexArrayObject
   private solidUniforms: SolidUniforms
   private fieldUniforms: FieldUniforms
   private gridUniforms: GridUniforms
+  private lightUniforms: LightUniforms
 
   private textures = new Map<string, CachedTexture>()
   private loadingKeys = new Set<string>()
@@ -320,6 +422,8 @@ export class GraphicsContext {
   private bakingKeys = new Set<string>()
   private failedBakeKeys = new Set<string>()
   private chipSvgCache = new WeakMap<ChipSideConfig, Map<string, { bakeKey: string, svg: string }>>()
+  private shadowMaskA: ShadowTarget | null = null
+  private shadowMaskB: ShadowTarget | null = null
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', {
@@ -338,6 +442,7 @@ export class GraphicsContext {
     this.solidProgram = this.createProgram(SOLID_VS, SOLID_FS)
     this.fieldProgram = this.createProgram(FIELD_VS, FIELD_FS)
     this.gridProgram = this.createProgram(GRID_VS, GRID_FS)
+    this.lightProgram = this.createProgram(LIGHT_VS, LIGHT_FS)
     this.quadVao = this.createQuadVao()
 
     this.solidUniforms = {
@@ -383,6 +488,22 @@ export class GraphicsContext {
       u_gridOffset: gl.getUniformLocation(this.gridProgram, 'u_gridOffset'),
       u_color: gl.getUniformLocation(this.gridProgram, 'u_color'),
     }
+
+    this.lightUniforms = {
+      u_resolution: gl.getUniformLocation(this.lightProgram, 'u_resolution'),
+      u_camPos: gl.getUniformLocation(this.lightProgram, 'u_camPos'),
+      u_camZoom: gl.getUniformLocation(this.lightProgram, 'u_camZoom'),
+      u_camRot: gl.getUniformLocation(this.lightProgram, 'u_camRot'),
+      u_worldSize: gl.getUniformLocation(this.lightProgram, 'u_worldSize'),
+      u_shadowA: gl.getUniformLocation(this.lightProgram, 'u_shadowA'),
+      u_shadowB: gl.getUniformLocation(this.lightProgram, 'u_shadowB'),
+      u_lightCount: gl.getUniformLocation(this.lightProgram, 'u_lightCount'),
+      u_lightColors: gl.getUniformLocation(this.lightProgram, 'u_lightColors[0]'),
+      u_lightPositions: gl.getUniformLocation(this.lightProgram, 'u_lightPositions[0]'),
+      u_lightHeights: gl.getUniformLocation(this.lightProgram, 'u_lightHeights[0]'),
+      u_lightPowers: gl.getUniformLocation(this.lightProgram, 'u_lightPowers[0]'),
+      u_ambient: gl.getUniformLocation(this.lightProgram, 'u_ambient'),
+    }
   }
 
   resize(width: number, height: number, dpr: number) {
@@ -404,6 +525,7 @@ export class GraphicsContext {
   ) {
     const { gl } = this
     const transforms = animation?.transforms
+    const lightingEnabled = Boolean(session.lighting?.enabled)
 
     // 1. Внешний мир
     const [r, g, b, a] = hexToRgba(session.outColor)
@@ -481,7 +603,7 @@ export class GraphicsContext {
       for (const stack of sortedStacks) {
         if (animation?.hiddenIds.has(stack.instanceId))
           continue
-        this.drawStack(stack, transforms?.get(stack.instanceId))
+        this.drawStack(stack, transforms?.get(stack.instanceId), !lightingEnabled)
       }
       for (const chip of sortedChips) {
         if (animation?.hiddenIds.has(chip.instanceId))
@@ -492,12 +614,327 @@ export class GraphicsContext {
         if (ghost.kind === 'chip')
           this.drawChip(ghost.entity as PlacedChip, ghost.transform)
         else
-          this.drawStack(ghost.entity as PlacedStack, ghost.transform)
+          this.drawStack(ghost.entity as PlacedStack, ghost.transform, !lightingEnabled)
       }
+    }
+    if (lightingEnabled) {
+      this.renderShadowMasks(session, camera, cssWidth, cssHeight, animation)
+      this.renderLightingPass(session, camera, cssWidth, cssHeight)
     }
   }
 
-  private drawStack(stack: PlacedStack, transform?: TabletopVisualTransform) {
+  private disposeShadowTarget(target: ShadowTarget | null) {
+    if (!target)
+      return
+    this.gl.deleteFramebuffer(target.framebuffer)
+    this.gl.deleteTexture(target.texture)
+  }
+
+  private createShadowTarget(width: number, height: number): ShadowTarget {
+    const { gl } = this
+    const texture = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+    const framebuffer = gl.createFramebuffer()!
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.bindTexture(gl.TEXTURE_2D, null)
+    return { texture, framebuffer, width, height }
+  }
+
+  private ensureShadowTargets(width: number, height: number): { a: ShadowTarget, b: ShadowTarget } {
+    const matches = (target: ShadowTarget | null): target is ShadowTarget =>
+      Boolean(target && target.width === width && target.height === height)
+    if (!matches(this.shadowMaskA)) {
+      this.disposeShadowTarget(this.shadowMaskA)
+      this.shadowMaskA = this.createShadowTarget(width, height)
+    }
+    if (!matches(this.shadowMaskB)) {
+      this.disposeShadowTarget(this.shadowMaskB)
+      this.shadowMaskB = this.createShadowTarget(width, height)
+    }
+    return { a: this.shadowMaskA!, b: this.shadowMaskB! }
+  }
+
+  private collectShadowCasters(
+    session: TabletopSession,
+    animation?: TabletopAnimationFrame,
+  ): ShadowCaster[] {
+    const casters: ShadowCaster[] = []
+    const transforms = animation?.transforms
+    const hidden = animation?.hiddenIds
+
+    const pushCaster = (
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      rotation: number,
+      elevation: number,
+    ) => {
+      if (width <= 0 || height <= 0 || elevation <= 0)
+        return
+      casters.push({
+        x,
+        y,
+        width,
+        height,
+        rotation,
+        elevation,
+      })
+    }
+
+    for (const stack of session.stacks) {
+      if (hidden?.has(stack.instanceId) || stack.items.length === 0)
+        continue
+      const transform = transforms?.get(stack.instanceId)
+      const scale = transform?.scale ?? 1
+      pushCaster(
+        transform?.x ?? stack.worldPos.x,
+        transform?.y ?? stack.worldPos.y,
+        stack.aspectW * stack.scale * scale * (transform?.scaleX ?? 1),
+        stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1),
+        transform?.rotation ?? stack.rotation,
+        getStackHeight(stack.items) + (transform?.z ?? 0),
+      )
+    }
+
+    for (const chip of session.chips) {
+      if (hidden?.has(chip.instanceId))
+        continue
+      const transform = transforms?.get(chip.instanceId)
+      if (!transform)
+        continue
+      const scale = transform.scale ?? 1
+      pushCaster(
+        transform.x ?? chip.worldPos.x,
+        transform.y ?? chip.worldPos.y,
+        chip.config.aspectW * chip.config.scale * scale * (transform.scaleX ?? 1),
+        chip.config.aspectH * chip.config.scale * scale * (transform.scaleY ?? 1),
+        transform.rotation ?? chip.rotation,
+        getEntityHeight(chip.entityType) + (transform.z ?? 0),
+      )
+    }
+
+    for (const ghost of animation?.ghosts ?? []) {
+      const transform = ghost.transform
+      const scale = transform.scale ?? 1
+      if (ghost.kind === 'chip') {
+        const chip = ghost.entity as PlacedChip
+        pushCaster(
+          transform.x ?? chip.worldPos.x,
+          transform.y ?? chip.worldPos.y,
+          chip.config.aspectW * chip.config.scale * scale * (transform.scaleX ?? 1),
+          chip.config.aspectH * chip.config.scale * scale * (transform.scaleY ?? 1),
+          transform.rotation ?? chip.rotation,
+          getEntityHeight(chip.entityType) + (transform.z ?? 0),
+        )
+      }
+      else {
+        const stack = ghost.entity as PlacedStack
+        pushCaster(
+          transform.x ?? stack.worldPos.x,
+          transform.y ?? stack.worldPos.y,
+          stack.aspectW * stack.scale * scale * (transform.scaleX ?? 1),
+          stack.aspectH * stack.scale * scale * (transform.scaleY ?? 1),
+          transform.rotation ?? stack.rotation,
+          getStackHeight(stack.items) + (transform.z ?? 0),
+        )
+      }
+    }
+
+    return casters
+  }
+
+  private drawCasterFootprint(caster: ShadowCaster) {
+    const { gl } = this
+    gl.uniform2f(
+      this.solidUniforms.u_rectPos,
+      caster.x - caster.width * 0.5,
+      caster.y - caster.height * 0.5,
+    )
+    gl.uniform2f(this.solidUniforms.u_rectSize, caster.width, caster.height)
+    gl.uniform1f(this.solidUniforms.u_rectRot, (caster.rotation * Math.PI) / 180)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+
+  private drawShadowForLight(caster: ShadowCaster, light: TabletopSession['lighting']['lights'][number]) {
+    const { gl } = this
+    const lightHeight = Math.max(1, light.height)
+    const elevation = Math.min(caster.elevation, Math.max(0.5, lightHeight - 0.5))
+    const factor = Math.min(
+      8,
+      elevation / Math.max(0.5, lightHeight - elevation),
+    )
+    const offsetX = (caster.x - light.x) * factor
+    const offsetY = (caster.y - light.y) * factor
+    const offsetLength = Math.hypot(offsetX, offsetY)
+    if (offsetLength < 0.04)
+      return
+
+    const stepLength = Math.max(0.45, Math.min(caster.width, caster.height) * 0.5)
+    const steps = Math.min(8, Math.max(1, Math.ceil(offsetLength / stepLength)))
+    for (let i = 1; i <= steps; i++) {
+      const t = steps === 1
+        ? 1
+        : i / steps
+      gl.uniform2f(
+        this.solidUniforms.u_rectPos,
+        caster.x + offsetX * t - caster.width * 0.5,
+        caster.y + offsetY * t - caster.height * 0.5,
+      )
+      gl.uniform2f(this.solidUniforms.u_rectSize, caster.width, caster.height)
+      gl.uniform1f(this.solidUniforms.u_rectRot, (caster.rotation * Math.PI) / 180)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+  }
+
+  private renderShadowMasks(
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+    animation?: TabletopAnimationFrame,
+  ) {
+    const { gl } = this
+    const width = gl.drawingBufferWidth
+    const height = gl.drawingBufferHeight
+    if (width < 1 || height < 1)
+      return
+
+    const { a, b } = this.ensureShadowTargets(width, height)
+    gl.colorMask(true, true, true, true)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, a.framebuffer)
+    gl.viewport(0, 0, width, height)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, b.framebuffer)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+
+    gl.disable(gl.BLEND)
+    gl.useProgram(this.solidProgram)
+    gl.bindVertexArray(this.quadVao)
+    gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
+    gl.uniform1i(this.solidUniforms.u_shape, 0)
+    gl.uniform4f(this.solidUniforms.u_color, 1, 1, 1, 1)
+
+    const casters = this.collectShadowCasters(session, animation)
+    const activeLights = session.lighting.lights
+      .filter(light => light.enabled && light.power > 0)
+      .slice(0, 5)
+
+    for (let i = 0; i < activeLights.length; i++) {
+      const target = i < 4
+        ? a
+        : b
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
+      if (i === 0)
+        gl.colorMask(true, false, false, false)
+      else if (i === 1)
+        gl.colorMask(false, true, false, false)
+      else if (i === 2)
+        gl.colorMask(false, false, true, false)
+      else if (i === 3)
+        gl.colorMask(false, false, false, true)
+      else
+        gl.colorMask(true, false, false, false)
+
+      for (const caster of casters)
+        this.drawShadowForLight(caster, activeLights[i]!)
+    }
+
+    // Кастеры не получают собственную тень: стол, поля и лежащие карты/фишки
+    // остаются получателями, а сами источники — нет. Это заодно убирает
+    // самозатемнение стопки от верхней лампы.
+    if (casters.length > 0) {
+      gl.colorMask(true, true, true, true)
+      gl.uniform4f(this.solidUniforms.u_color, 0, 0, 0, 0)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, a.framebuffer)
+      for (const caster of casters)
+        this.drawCasterFootprint(caster)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, b.framebuffer)
+      for (const caster of casters)
+        this.drawCasterFootprint(caster)
+    }
+
+    gl.colorMask(true, true, true, true)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  }
+
+  private renderLightingPass(
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+  ) {
+    const { gl } = this
+    const lighting = session.lighting
+    const activeLights = lighting.lights
+      .filter(light => light.enabled && light.power > 0)
+      .slice(0, 5)
+    const count = activeLights.length
+
+    const colors = new Float32Array(15)
+    const positions = new Float32Array(10)
+    const heights = new Float32Array(5)
+    const powers = new Float32Array(5)
+    const time = performance.now() / 1000
+    for (let i = 0; i < count; i++) {
+      const light = activeLights[i]!
+      const [r, g, b] = hexToRgba(light.color)
+      const flicker = getLightFlickerMultiplier(light, time)
+      colors[i * 3] = r * flicker
+      colors[i * 3 + 1] = g * flicker
+      colors[i * 3 + 2] = b * flicker
+      positions[i * 2] = light.x
+      positions[i * 2 + 1] = light.y
+      heights[i] = light.height
+      powers[i] = light.power / 100
+    }
+
+    gl.useProgram(this.lightProgram)
+    gl.bindVertexArray(this.quadVao)
+    gl.uniform2f(this.lightUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.lightUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.lightUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.lightUniforms.u_camRot, camera.rotation)
+    gl.uniform2f(this.lightUniforms.u_worldSize, session.worldSize.x, session.worldSize.y)
+    gl.uniform1i(this.lightUniforms.u_shadowA, 0)
+    gl.uniform1i(this.lightUniforms.u_shadowB, 1)
+    gl.uniform1i(this.lightUniforms.u_lightCount, count)
+    gl.uniform3fv(this.lightUniforms.u_lightColors, colors)
+    gl.uniform2fv(this.lightUniforms.u_lightPositions, positions)
+    gl.uniform1fv(this.lightUniforms.u_lightHeights, heights)
+    gl.uniform1fv(this.lightUniforms.u_lightPowers, powers)
+    gl.uniform1f(this.lightUniforms.u_ambient, lighting.ambient / 100)
+
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowMaskA!.texture)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowMaskB!.texture)
+    gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ONE, gl.ZERO)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    gl.activeTexture(gl.TEXTURE0)
+  }
+
+  private drawStack(
+    stack: PlacedStack,
+    transform?: TabletopVisualTransform,
+    drawLegacyShadow = true,
+  ) {
     if (stack.items.length === 0)
       return
     const topItem = stack.items[stack.items.length - 1]!
@@ -528,28 +965,31 @@ export class GraphicsContext {
     gl.uniform1i(this.fieldUniforms.u_patternType, 0)
     gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
 
-    // 1. Объемный шлейф тени: рисуем серию слоев от основания (0,0) до конца тени
-    const maxShadow = Math.min(0.55, 0.06 + stack.items.length * 0.009)
-    const steps = Math.min(8, Math.max(3, Math.ceil(stack.items.length / 4)))
+    // 1. Старый объемный шлейф тени нужен только при выключенном освещении.
+    if (drawLegacyShadow) {
+      const maxShadow = Math.min(0.55, 0.06 + stack.items.length * 0.009)
+      const steps = Math.min(8, Math.max(3, Math.ceil(stack.items.length / 4)))
 
-    gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
-    gl.uniform4fv(this.fieldUniforms.u_tintColor, [0.04, 0.06, 0.1, 0.09])
+      gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+      gl.uniform4fv(this.fieldUniforms.u_tintColor, [0.04, 0.06, 0.1, 0.09])
 
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps
-      const offX = maxShadow * t
-      const offY = maxShadow * t
-      gl.uniform2f(
-        this.fieldUniforms.u_rectPos,
-        x + offX - w * 0.5,
-        y + offY - h * 0.5,
-      )
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps
+        const offX = maxShadow * t
+        const offY = maxShadow * t
+        gl.uniform2f(
+          this.fieldUniforms.u_rectPos,
+          x + offX - w * 0.5,
+          y + offY - h * 0.5,
+        )
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      }
     }
 
     // 2. Тонкий темный кант самого среза стопки (имитация толщины пачки карт)
     const edgeOffset = Math.min(0.14, stack.items.length * 0.0025)
     if (edgeOffset > 0.01) {
+      gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
       gl.uniform4fv(this.fieldUniforms.u_tintColor, [0.85, 0.85, 0.88, 0.95])
       gl.uniform2f(
         this.fieldUniforms.u_rectPos,
@@ -950,6 +1390,11 @@ export class GraphicsContext {
     this.gl.deleteProgram(this.solidProgram)
     this.gl.deleteProgram(this.fieldProgram)
     this.gl.deleteProgram(this.gridProgram)
+    this.gl.deleteProgram(this.lightProgram)
+    this.disposeShadowTarget(this.shadowMaskA)
+    this.disposeShadowTarget(this.shadowMaskB)
+    this.shadowMaskA = null
+    this.shadowMaskB = null
     this.gl.deleteVertexArray(this.quadVao)
   }
 

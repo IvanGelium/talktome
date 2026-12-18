@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedField, TabletopGrid, TabletopSession } from '@/features/tabletop/types/session'
+import type { PlacedField, TabletopGrid, TabletopLightingConfig, TabletopLightSettings, TabletopSession } from '@/features/tabletop/types/session'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -12,6 +12,7 @@ import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
+import { LIGHT_FLICKER_OPTIONS } from '@/features/tabletop/model/lighting'
 import { notifyTabletopSessionReloaded } from '@/features/tabletop/net/session'
 import ChipBattleInspector from '@/features/tabletop/ui/ChipBattleInspector.vue'
 import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
@@ -204,7 +205,7 @@ function getSelectedField() {
   return TtApp.state.session?.fields.find(f => f.instanceId === selectedFieldId.value) ?? null
 }
 
-type EnvironmentPatch = Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor'>> & {
+type EnvironmentPatch = Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'lighting'>> & {
   grid?: Partial<TabletopGrid>
 }
 
@@ -230,6 +231,45 @@ function setEnvironmentColor(field: 'baseColor' | 'outColor', event: Event) {
     updateEnvironment({ baseColor: value })
   else
     updateEnvironment({ outColor: value })
+}
+
+function updateLighting(patch: Partial<TabletopLightingConfig>) {
+  const lighting = TtApp.state.session?.lighting
+  if (!lighting)
+    return
+  updateEnvironment({
+    lighting: {
+      ...lighting,
+      ...patch,
+    },
+  })
+}
+
+function updateLight(index: number, patch: Partial<TabletopLightSettings>) {
+  const lighting = TtApp.state.session?.lighting
+  if (!lighting)
+    return
+  updateEnvironment({
+    lighting: {
+      ...lighting,
+      lights: lighting.lights.map((light, i) => i === index
+        ? {
+            ...light,
+            ...patch,
+          }
+        : light),
+    },
+  })
+}
+
+function setLightColor(index: number, event: Event) {
+  updateLight(index, { color: (event.target as HTMLInputElement).value })
+}
+
+function setLightFlicker(index: number, value: string | number | undefined) {
+  if (typeof value === 'string') {
+    updateLight(index, { flicker: value as TabletopLightSettings['flicker'] })
+  }
 }
 
 function updateGrid(patch: Partial<TabletopGrid>) {
@@ -491,6 +531,143 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     class="color-picker"
                     @input="setEnvironmentColor('outColor', $event)"
                   >
+                </div>
+              </div>
+            </details>
+
+            <details class="drawer-accordion">
+              <summary class="drawer-accordion__summary">
+                <span class="drawer-accordion__label">Освещение</span>
+                <span class="players-count">
+                  {{ TtApp.state.session.lighting.enabled
+                    ? `${TtApp.state.session.lighting.lights.filter(light => light.enabled).length} вкл.`
+                    : 'выкл.' }}
+                </span>
+                <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+              </summary>
+              <div class="drawer-accordion__body">
+                <div class="color-row">
+                  <span class="field-label">Включить освещение</span>
+                  <UiToggle
+                    :model-value="TtApp.state.session.lighting.enabled"
+                    theme="tabletop"
+                    @update:model-value="(value: boolean) => updateLighting({ enabled: value })"
+                  />
+                </div>
+
+                <div class="field-group">
+                  <UiSlider
+                    label="Базовая яркость"
+                    :model-value="TtApp.state.session.lighting.ambient"
+                    theme="tabletop"
+                    :min="0"
+                    :max="100"
+                    :step="1"
+                    @update:model-value="(value: number) => updateLighting({ ambient: value })"
+                  />
+                </div>
+
+                <div v-if="TtApp.state.session.lighting.enabled" class="light-list">
+                  <div
+                    v-for="(light, index) in TtApp.state.session.lighting.lights"
+                    :key="light.id"
+                    class="light-card"
+                  >
+                    <div class="section-header">
+                      <span class="settings-title">Лампа {{ index + 1 }}</span>
+                      <UiToggle
+                        :model-value="light.enabled"
+                        theme="tabletop"
+                        @update:model-value="(value: boolean) => updateLight(index, { enabled: value })"
+                      />
+                    </div>
+
+                    <div class="grid-2">
+                      <div class="field-group">
+                        <UiSlider
+                          label="X"
+                          :model-value="light.x"
+                          theme="tabletop"
+                          :min="-TtApp.state.session.worldSize.x * 0.5"
+                          :max="TtApp.state.session.worldSize.x * 1.5"
+                          :step="0.5"
+                          unit=""
+                          @update:model-value="(value: number) => updateLight(index, { x: value })"
+                        />
+                      </div>
+                      <div class="field-group">
+                        <UiSlider
+                          label="Y"
+                          :model-value="light.y"
+                          theme="tabletop"
+                          :min="-TtApp.state.session.worldSize.y * 0.5"
+                          :max="TtApp.state.session.worldSize.y * 1.5"
+                          :step="0.5"
+                          unit=""
+                          @update:model-value="(value: number) => updateLight(index, { y: value })"
+                        />
+                      </div>
+                    </div>
+
+                    <div class="grid-2">
+                      <div class="field-group">
+                        <UiSlider
+                          label="Высота"
+                          :model-value="light.height"
+                          theme="tabletop"
+                          :min="4"
+                          :max="100"
+                          :step="1"
+                          unit=""
+                          @update:model-value="(value: number) => updateLight(index, { height: value })"
+                        />
+                      </div>
+                      <div class="field-group">
+                        <UiSlider
+                          label="Сила света"
+                          :model-value="light.power"
+                          theme="tabletop"
+                          :min="0"
+                          :max="100"
+                          :step="1"
+                          @update:model-value="(value: number) => updateLight(index, { power: value })"
+                        />
+                      </div>
+                    </div>
+
+                    <div class="color-row">
+                      <span class="field-label">Цвет света</span>
+                      <input
+                        :value="light.color"
+                        type="color"
+                        class="color-picker"
+                        @input="setLightColor(index, $event)"
+                      >
+                    </div>
+
+                    <div class="field-group">
+                      <span class="field-label">Мерцание</span>
+                      <UiSelect
+                        :model-value="light.flicker"
+                        theme="tabletop"
+                        :options="LIGHT_FLICKER_OPTIONS"
+                        @update:model-value="(value) => setLightFlicker(index, value)"
+                      />
+                    </div>
+
+                    <div v-if="light.flicker !== 'steady'" class="field-group">
+                      <UiSlider
+                        label="Скорость мерцания"
+                        :model-value="light.flickerSpeed"
+                        theme="tabletop"
+                        :min="0"
+                        :max="4"
+                        :step="0.1"
+                        unit="×"
+                        @update:model-value="(value: number) => updateLight(index, { flickerSpeed: value })"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             </details>
@@ -997,6 +1174,22 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   height: 1px;
   background-color: var(--tt-border);
   margin: var(--space-xs) 0;
+}
+
+.light-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.light-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  background-color: var(--tt-bg);
 }
 
 .field-group {

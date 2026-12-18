@@ -10,6 +10,7 @@ import type {
   TabletopTeam,
 } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
+import { normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 
 export type TabletopCommand
   = | {
@@ -128,7 +129,7 @@ export type TabletopCommand
   }
   | {
     type: 'update_environment'
-    patch: Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'rules'>> & {
+    patch: Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'rules' | 'lighting'>> & {
       grid?: Partial<TabletopGrid>
     }
   }
@@ -560,6 +561,7 @@ export function applyCommandToSession(
       Object.assign(session, rest)
       if (grid)
         Object.assign(session.grid, grid)
+      session.lighting = normalizeLightingConfig(session.lighting, session.worldSize)
       break
     }
 

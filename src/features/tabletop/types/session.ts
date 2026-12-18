@@ -39,6 +39,26 @@ export interface SessionRules {
   snapChipsToGrid: boolean
 }
 
+export type TabletopLightFlicker = 'steady' | 'candle' | 'torch' | 'lamp'
+
+export interface TabletopLightSettings {
+  id: string
+  enabled: boolean
+  x: number
+  y: number
+  height: number
+  power: number // 0..100
+  color: string // Hex
+  flicker: TabletopLightFlicker
+  flickerSpeed: number // 0..4
+}
+
+export interface TabletopLightingConfig {
+  enabled: boolean
+  ambient: number // 0..100, фоновая яркость стола при включённом свете
+  lights: TabletopLightSettings[]
+}
+
 export const TABLETOP_MAX_PLAYERS = 10
 
 export interface TabletopTeam {
@@ -158,6 +178,7 @@ export interface TabletopSession {
   grid: TabletopGrid
   paintConfig: TabletopPaintConfig
   rules: SessionRules
+  lighting: TabletopLightingConfig
 
   // Участники и права
   playerSlots: PlayerSlot[]

@@ -7,6 +7,7 @@ import type {
 import type { PlacedChip, PlacedField, TabletopSession } from '@/features/tabletop/types/session'
 import { reactive } from 'vue'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
+import { createDefaultLighting } from '@/features/tabletop/model/lighting'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { GraphicsContext } from './renderer'
 
@@ -245,6 +246,7 @@ class PackEditorController {
         allowCustomColor: false,
       },
       rules: { allowAllToDraw: false, snapChipsToGrid: false },
+      lighting: createDefaultLighting({ x: worldW, y: worldH }),
       playerSlots: [],
       teams: [],
       diceHistory: [],
