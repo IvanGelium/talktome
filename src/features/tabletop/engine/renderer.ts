@@ -430,6 +430,8 @@ export class GraphicsContext {
 
       const sortedFields = [...session.fields].sort((x, y) => x.zIndex - y.zIndex)
       for (const field of sortedFields) {
+        if (animation?.hiddenIds.has(field.instanceId))
+          continue
         this.drawField(field, transforms?.get(field.instanceId))
       }
     }
@@ -471,10 +473,20 @@ export class GraphicsContext {
       const sortedStacks = [...session.stacks].sort((a, b) => a.zIndex - b.zIndex)
       const sortedChips = [...session.chips].sort((a, b) => a.zIndex - b.zIndex)
       for (const stack of sortedStacks) {
+        if (animation?.hiddenIds.has(stack.instanceId))
+          continue
         this.drawStack(stack, transforms?.get(stack.instanceId))
       }
       for (const chip of sortedChips) {
+        if (animation?.hiddenIds.has(chip.instanceId))
+          continue
         this.drawChip(chip, transforms?.get(chip.instanceId))
+      }
+      for (const ghost of animation?.ghosts ?? []) {
+        if (ghost.kind === 'chip')
+          this.drawChip(ghost.entity as PlacedChip, ghost.transform)
+        else
+          this.drawStack(ghost.entity as PlacedStack, ghost.transform)
       }
     }
   }

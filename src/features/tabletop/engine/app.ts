@@ -134,9 +134,29 @@ class TabletopApplication {
     return getPlayerSlot(session, this.state.localPeerId)?.slotId ?? null
   }
 
+  private getPlayerSlotWorldTarget(slotId: string): { x: number, y: number } | null {
+    if (typeof document === 'undefined' || !this.canvas)
+      return null
+    const element = document.querySelector(`[data-tabletop-player-slot="${slotId}"]`)
+    if (!(element instanceof HTMLElement))
+      return null
+    const rect = element.getBoundingClientRect()
+    const canvasRect = this.canvas.getBoundingClientRect()
+    return this.camera.screenToWorld(
+      rect.left + rect.width / 2 - canvasRect.left,
+      rect.top + rect.height / 2 - canvasRect.top,
+      canvasRect.width,
+      canvasRect.height,
+    )
+  }
+
   private triggerTabletopEffects(cmd: TabletopCommand, sessionBefore: TabletopSession): void {
-    if (!this.animations.enqueueCommand(cmd, sessionBefore))
+    if (!this.animations.enqueueCommand(cmd, sessionBefore, {
+      localSlotId: this.getLocalSlotId(),
+      playerTarget: slotId => this.getPlayerSlotWorldTarget(slotId),
+    })) {
       playTabletopCommandSound(cmd, sessionBefore)
+    }
   }
 
   async dispatch(

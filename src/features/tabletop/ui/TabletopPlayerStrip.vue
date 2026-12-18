@@ -153,6 +153,7 @@ function onPlayerClick(slot: PlayerSlot) {
           v-if="slot && slot.peerId"
           type="button"
           class="player-figure"
+          :data-tabletop-player-slot="slot.slotId"
           :class="{
             'player-figure--actor': actorSlotIds.has(slot.slotId),
             'player-figure--target': targetSlotIds.has(slot.slotId),

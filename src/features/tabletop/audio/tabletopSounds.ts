@@ -171,11 +171,16 @@ function playEntitySequence(
   direction: SoundDirection,
   count: number,
 ) {
-  const totalDuration = Math.min(
-    MAX_MULTI_DURATION,
-    Math.max(0.16, count * MULTI_SECONDS_PER_ENTITY),
-  )
-  const voices = Math.max(2, Math.min(count, MAX_MULTI_VOICES))
+  const isChipGroup = type === 'chip' && count > 1
+  const voices = isChipGroup
+    ? Math.min(count, 7)
+    : Math.max(2, Math.min(count, MAX_MULTI_VOICES))
+  const totalDuration = isChipGroup
+    ? 0.2
+    : Math.min(
+        MAX_MULTI_DURATION,
+        Math.max(0.16, count * MULTI_SECONDS_PER_ENTITY),
+      )
   const levelScale = Math.min(1, 1.4 / Math.sqrt(voices))
   const now = ctx.currentTime + 0.012
   const span = Math.max(0, totalDuration - 0.06)
@@ -278,9 +283,27 @@ function withAudio(callback: (ctx: AudioContext) => void) {
   }
 }
 
-export function playTabletopEntityLandingSound(type: EntitySoundType, delaySeconds = 0): void {
+export function playTabletopEntityLandingSound(
+  type: EntitySoundType,
+  delaySeconds = 0,
+  pitch = 1,
+  levelScale = 1,
+): void {
   withAudio((ctx) => {
-    playEntityVoice(ctx, type, ctx.currentTime + 0.008 + Math.max(0, delaySeconds))
+    playEntityVoice(
+      ctx,
+      type,
+      ctx.currentTime + 0.008 + Math.max(0, delaySeconds),
+      pitch,
+      levelScale,
+      1.45,
+    )
+  })
+}
+
+export function playTabletopTakeToHandSound(delaySeconds = 0): void {
+  withAudio((ctx) => {
+    clothRustle(ctx, ctx.currentTime + 0.008 + Math.max(0, delaySeconds))
   })
 }
 

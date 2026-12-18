@@ -1,7 +1,10 @@
 import type { EntitySoundType } from '@/features/tabletop/audio/tabletopSounds'
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
-import type { TabletopSession } from '@/features/tabletop/types/session'
-import { playTabletopEntityLandingSound } from '@/features/tabletop/audio/tabletopSounds'
+import type { ChipStackItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import {
+  playTabletopEntityLandingSound,
+  playTabletopTakeToHandSound,
+} from '@/features/tabletop/audio/tabletopSounds'
 
 export interface TabletopVisualTransform {
   x?: number
@@ -12,15 +15,47 @@ export interface TabletopVisualTransform {
   isFlipped?: boolean
 }
 
-export interface TabletopAnimationFrame {
-  transforms: Map<string, TabletopVisualTransform>
+export interface TabletopAnimationGhost {
+  kind: 'chip' | 'stack'
+  entity: PlacedChip | PlacedStack
+  transform: TabletopVisualTransform
 }
 
-type MoveEase = 'chip' | 'throw' | 'field'
+export interface TabletopAnimationContext {
+  localSlotId?: string | null
+  playerTarget?: (slotId: string) => { x: number, y: number } | null
+}
+
+export interface TabletopAnimationFrame {
+  transforms: Map<string, TabletopVisualTransform>
+  ghosts: TabletopAnimationGhost[]
+  hiddenIds: Set<string>
+}
+
+interface GhostBody {
+  kind: 'chip' | 'stack'
+  entity: PlacedChip | PlacedStack
+}
+
+type MoveEase = 'chip' | 'throw' | 'field' | 'hand'
 
 interface MoveEntry {
   kind: 'move'
   id: string
+  startTime: number
+  duration: number
+  startX: number
+  startY: number
+  endX: number
+  endY: number
+  startRotation: number
+  endRotation: number
+  ease: MoveEase
+}
+
+interface GhostEntry {
+  kind: 'ghost'
+  ghost: GhostBody
   startTime: number
   duration: number
   startX: number
@@ -53,13 +88,19 @@ interface ShuffleEntry {
   angle: number
 }
 
-type AnimationEntry = MoveEntry | FlipEntry | ShuffleEntry
+interface HiddenEntry {
+  id: string
+  until: number
+}
+
+type AnimationEntry = MoveEntry | GhostEntry | FlipEntry | ShuffleEntry
 
 const CHIP_MOVE_DURATION = 160
 const CARD_THROW_DURATION = 190
 const FIELD_MOVE_DURATION = 200
 const CHIP_MULTI_DELAY_MS = 70
 const FLIP_DURATION = 160
+const HAND_FLY_DURATION = 220
 
 function easeInOutCubic(t: number): number {
   return t < 0.5
@@ -71,15 +112,21 @@ function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3
 }
 
-function easeFor(type: EntitySoundType, multi: boolean): MoveEase {
+function easeInQuad(t: number): number {
+  return t * t
+}
+
+function easeFor(type: EntitySoundType): MoveEase {
   if (type === 'card')
     return 'throw'
   if (type === 'field')
     return 'field'
-  return multi ? 'chip' : 'chip'
+  return 'chip'
 }
 
 function easeValue(ease: MoveEase, t: number): number {
+  if (ease === 'hand')
+    return easeInQuad(t)
   return ease === 'throw'
     ? easeOutCubic(t)
     : easeInOutCubic(t)
@@ -116,29 +163,102 @@ function dominantType(types: EntitySoundType[]): EntitySoundType {
   return 'chip'
 }
 
+function durationFor(type: EntitySoundType): number {
+  if (type === 'card')
+    return CARD_THROW_DURATION
+  if (type === 'field')
+    return FIELD_MOVE_DURATION
+  return CHIP_MOVE_DURATION
+}
+
+function sequenceSpreadSec(type: EntitySoundType, count: number): number {
+  if (count <= 1)
+    return 0
+  if (type === 'card') {
+    const total = Math.min(2, Math.max(0.16, count * 0.0385))
+    return Math.max(0, total - 0.06)
+  }
+  const total = Math.min(0.2, Math.max(0.12, count * 0.02))
+  return Math.max(0, total - 0.06)
+}
+
+function cloneChip(chip: PlacedChip): PlacedChip {
+  return JSON.parse(JSON.stringify(chip)) as PlacedChip
+}
+
+function cloneStack(stack: PlacedStack): PlacedStack {
+  return JSON.parse(JSON.stringify(stack)) as PlacedStack
+}
+
+function chipGhostFromStackItem(stack: PlacedStack, item: ChipStackItem, index: number): PlacedChip {
+  return {
+    instanceId: `split-ghost-${stack.instanceId}-${index}`,
+    packInstanceId: stack.packInstanceId,
+    name: item.name,
+    entityType: item.entityType,
+    kind: stack.kind,
+    config: JSON.parse(JSON.stringify(item.config)),
+    backConfig: item.backConfig
+      ? JSON.parse(JSON.stringify(item.backConfig))
+      : undefined,
+    flippable: item.flippable,
+    canTakeToHand: item.canTakeToHand,
+    isFlipped: stack.isFlipped,
+    gmOnly: item.gmOnly,
+    worldPos: { ...stack.worldPos },
+    rotation: stack.rotation,
+    zIndex: stack.zIndex,
+    teamId: item.teamId,
+    label: item.label,
+  }
+}
+
 export class TabletopAnimationDirector {
   private entries: AnimationEntry[] = []
+  private hidden: HiddenEntry[] = []
 
-  enqueueCommand(cmd: TabletopCommand, sessionBefore: TabletopSession): boolean {
+  enqueueCommand(
+    cmd: TabletopCommand,
+    sessionBefore: TabletopSession,
+    context?: TabletopAnimationContext,
+  ): boolean {
     if (cmd.type === 'move_entities') {
       return this.enqueueMove(cmd, sessionBefore)
     }
     if (cmd.type === 'flip_chips') {
       return this.enqueueFlip(cmd, sessionBefore)
     }
-    if (cmd.type === 'update_stack_items' && this.isShuffleCommand(cmd)) {
-      this.enqueueShuffle(cmd.stackId, cmd.items.length, sessionBefore)
-      return false
+    if (cmd.type === 'group_into_stack') {
+      return this.enqueueGroupMove(cmd, sessionBefore)
+    }
+    if (cmd.type === 'merge_into_stack') {
+      return this.enqueueMergeMove(cmd, sessionBefore)
+    }
+    if (cmd.type === 'take_to_hand') {
+      if (cmd.slotId === context?.localSlotId)
+        return false
+      const target = context?.playerTarget?.(cmd.slotId)
+      if (!target)
+        return false
+      return this.enqueueTakeToHand(cmd, sessionBefore, target)
+    }
+    if (cmd.type === 'update_stack_items') {
+      if (cmd.spawnedStacks?.length)
+        return this.enqueueSplit(cmd, sessionBefore)
+      if (this.isShuffleCommand(cmd))
+        this.enqueueShuffle(cmd.stackId, cmd.items.length, sessionBefore)
     }
     return false
   }
 
   clear(): void {
     this.entries = []
+    this.hidden = []
   }
 
   getFrame(now = performance.now()): TabletopAnimationFrame {
     const transforms = new Map<string, TabletopVisualTransform>()
+    const ghosts: TabletopAnimationGhost[] = []
     const remaining: AnimationEntry[] = []
 
     for (const entry of this.entries) {
@@ -152,12 +272,20 @@ export class TabletopAnimationDirector {
       remaining.push(entry)
       const progress = Math.max(0, Math.min(1, raw))
       const transform = this.entryTransform(entry, progress)
-      if (transform)
+      if (!transform)
+        continue
+      if (entry.kind === 'ghost') {
+        ghosts.push({ ...entry.ghost, transform })
+      }
+      else {
         transforms.set(entry.id, transform)
+      }
     }
 
     this.entries = remaining
-    return { transforms }
+    this.hidden = this.hidden.filter(entry => entry.until > now)
+    const hiddenIds = new Set(this.hidden.map(entry => entry.id))
+    return { transforms, ghosts, hiddenIds }
   }
 
   private isShuffleCommand(cmd: Extract<TabletopCommand, { type: 'update_stack_items' }>): boolean {
@@ -171,7 +299,15 @@ export class TabletopAnimationDirector {
     if (this.entries.length === 0)
       return
     const idSet = new Set(ids)
-    this.entries = this.entries.filter(entry => !idSet.has(entry.id))
+    this.entries = this.entries.filter(entry => entry.kind === 'ghost' || !idSet.has(entry.id))
+  }
+
+  private hideUntil(id: string, until: number): void {
+    const existing = this.hidden.find(entry => entry.id === id)
+    if (existing)
+      existing.until = Math.max(existing.until, until)
+    else
+      this.hidden.push({ id, until })
   }
 
   private enqueueMove(
@@ -182,18 +318,20 @@ export class TabletopAnimationDirector {
     const ids = cmd.updates.map(update => update.id)
     this.removeEntriesFor(ids)
 
-    const chipCount = cmd.updates.filter((update) => {
+    const chipUpdates = cmd.updates.filter((update) => {
       if (update.kind === 'field')
         return false
       const entity = update.kind === 'chip'
         ? sessionBefore.chips.find(item => item.instanceId === update.id)
         : sessionBefore.stacks.find(item => item.instanceId === update.id)
       return entityTypeOf(entity) === 'chip'
-    }).length
+    })
+    const chipCount = chipUpdates.length
 
     const entries: MoveEntry[] = []
     const cardEndTimes: number[] = []
     const fieldEndTimes: number[] = []
+    const chipLandings: number[] = []
 
     for (const update of cmd.updates) {
       if (update.kind === 'field') {
@@ -229,35 +367,27 @@ export class TabletopAnimationDirector {
       const delay = isMultiChip
         ? Math.round(hashUnit(update.id) * CHIP_MULTI_DELAY_MS)
         : 0
-      const duration = type === 'card'
-        ? CARD_THROW_DURATION
-        : type === 'field'
-          ? FIELD_MOVE_DURATION
-          : CHIP_MOVE_DURATION
       const entry: MoveEntry = {
         kind: 'move',
         id: update.id,
         startTime: now + delay,
-        duration,
+        duration: durationFor(type),
         startX: entity.worldPos.x,
         startY: entity.worldPos.y,
         endX: update.x,
         endY: update.y,
         startRotation: entity.rotation,
         endRotation: update.rotation ?? entity.rotation,
-        ease: easeFor(type, isMultiChip),
+        ease: easeFor(type),
       }
       entries.push(entry)
 
-      if (type === 'card') {
+      if (type === 'card')
         cardEndTimes.push(entry.startTime + entry.duration)
-      }
-      else if (type === 'field') {
+      else if (type === 'field')
         fieldEndTimes.push(entry.startTime + entry.duration)
-      }
-      else {
-        playTabletopEntityLandingSound('chip', (entry.startTime + entry.duration - now) / 1000)
-      }
+      else
+        chipLandings.push(entry.startTime + entry.duration)
     }
 
     if (entries.length === 0)
@@ -265,6 +395,16 @@ export class TabletopAnimationDirector {
 
     this.entries.push(...entries)
 
+    if (chipLandings.length > 0) {
+      const sorted = chipLandings.sort((a, b) => a - b)
+      const sounds = Math.min(sorted.length, 7)
+      for (let i = 0; i < sounds; i++) {
+        const index = sounds === 1
+          ? 0
+          : Math.round(i * (sorted.length - 1) / (sounds - 1))
+        playTabletopEntityLandingSound('chip', (sorted[index]! - now) / 1000)
+      }
+    }
     if (cardEndTimes.length > 0) {
       const latest = Math.max(...cardEndTimes)
       playTabletopEntityLandingSound('card', (latest - now) / 1000)
@@ -324,8 +464,266 @@ export class TabletopAnimationDirector {
     })
   }
 
+  private collectRemovedSources(
+    chipIds: readonly string[],
+    stackIds: readonly string[],
+    sessionBefore: TabletopSession,
+  ) {
+    const sources: Array<{ ghost: GhostBody, type: EntitySoundType, x: number, y: number, rotation: number }> = []
+    for (const id of chipIds) {
+      const chip = sessionBefore.chips.find(item => item.instanceId === id)
+      if (!chip)
+        continue
+      sources.push({
+        ghost: {
+          kind: 'chip',
+          entity: cloneChip(chip),
+        },
+        type: entitySoundType(chip.entityType),
+        x: chip.worldPos.x,
+        y: chip.worldPos.y,
+        rotation: chip.rotation,
+      })
+    }
+    for (const id of stackIds) {
+      const stack = sessionBefore.stacks.find(item => item.instanceId === id)
+      if (!stack)
+        continue
+      sources.push({
+        ghost: {
+          kind: 'stack',
+          entity: cloneStack(stack),
+        },
+        type: entitySoundType(stack.entityType),
+        x: stack.worldPos.x,
+        y: stack.worldPos.y,
+        rotation: stack.rotation,
+      })
+    }
+    return sources
+  }
+
+  private scheduleSequentialLandings(
+    landings: Array<{ end: number, progress: number }>,
+    type: EntitySoundType,
+    direction: 'up' | 'down',
+    now: number,
+  ): void {
+    if (landings.length === 0)
+      return
+    const sounds = type === 'chip'
+      ? Math.min(landings.length, 7)
+      : landings.length
+    const levelScale = Math.min(1, 1.4 / Math.sqrt(sounds))
+    for (let i = 0; i < sounds; i++) {
+      const index = type === 'chip' && sounds > 1
+        ? Math.round(i * (landings.length - 1) / (sounds - 1))
+        : i
+      const landing = landings[index]!
+      const progress = type === 'chip'
+        ? (sounds > 1
+            ? i / (sounds - 1)
+            : landing.progress)
+        : landing.progress
+      const pitch = direction === 'up'
+        ? 0.82 + progress * 0.8
+        : 1.62 - progress * 0.8
+      playTabletopEntityLandingSound(
+        type,
+        Math.max(0, landing.end - now) / 1000,
+        pitch,
+        levelScale,
+      )
+    }
+  }
+
+  private addGhostMoveEntries(params: {
+    sources: Array<{ ghost: GhostBody, type: EntitySoundType, x: number, y: number, rotation: number }>
+    destination: { x: number, y: number }
+    now: number
+    spreadMs: number
+  }): { maxEnd: number, landings: Array<{ end: number, progress: number }> } {
+    const { sources, destination, now, spreadMs } = params
+    let maxEnd = now
+    const landings: Array<{ end: number, progress: number }> = []
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i]!
+      const type = source.type
+      const delay = sources.length <= 1
+        ? 0
+        : Math.round(i * spreadMs / (sources.length - 1))
+      this.entries.push({
+        kind: 'ghost',
+        ghost: source.ghost,
+        startTime: now + delay,
+        duration: durationFor(type),
+        startX: source.x,
+        startY: source.y,
+        endX: destination.x,
+        endY: destination.y,
+        startRotation: source.rotation,
+        endRotation: source.rotation,
+        ease: easeFor(type),
+      })
+      const end = now + delay + durationFor(type)
+      maxEnd = Math.max(maxEnd, end)
+      landings.push({
+        end,
+        progress: sources.length <= 1
+          ? 0.5
+          : i / (sources.length - 1),
+      })
+    }
+    return { maxEnd, landings }
+  }
+
+  private enqueueGroupMove(
+    cmd: Extract<TabletopCommand, { type: 'group_into_stack' }>,
+    sessionBefore: TabletopSession,
+  ): boolean {
+    const now = performance.now()
+    const sources = this.collectRemovedSources(
+      cmd.removedChipIds,
+      cmd.removedStackIds ?? [],
+      sessionBefore,
+    )
+    if (sources.length === 0)
+      return false
+    const type = dominantType(sources.map(source => source.type))
+    const spreadMs = sequenceSpreadSec(type, sources.length) * 1000
+    const { maxEnd, landings } = this.addGhostMoveEntries({
+      sources,
+      destination: cmd.stack.worldPos,
+      now,
+      spreadMs,
+    })
+    this.hideUntil(cmd.stack.instanceId, maxEnd)
+    this.scheduleSequentialLandings(landings, type, 'up', now)
+    return true
+  }
+
+  private enqueueMergeMove(
+    cmd: Extract<TabletopCommand, { type: 'merge_into_stack' }>,
+    sessionBefore: TabletopSession,
+  ): boolean {
+    const now = performance.now()
+    const target = sessionBefore.stacks.find(stack => stack.instanceId === cmd.targetStackId)
+    const sources = this.collectRemovedSources(cmd.removedChipIds, cmd.removedStackIds, sessionBefore)
+    if (!target || sources.length === 0)
+      return false
+    this.removeEntriesFor([cmd.targetStackId])
+    const type = dominantType(sources.map(source => source.type))
+    const spreadMs = sequenceSpreadSec(type, sources.length) * 1000
+    const { maxEnd, landings } = this.addGhostMoveEntries({
+      sources,
+      destination: target.worldPos,
+      now,
+      spreadMs,
+    })
+    this.entries.push({
+      kind: 'ghost',
+      ghost: {
+        kind: 'stack',
+        entity: cloneStack(target),
+      },
+      startTime: now,
+      duration: Math.max(1, maxEnd - now),
+      startX: target.worldPos.x,
+      startY: target.worldPos.y,
+      endX: target.worldPos.x,
+      endY: target.worldPos.y,
+      startRotation: target.rotation,
+      endRotation: target.rotation,
+      ease: 'chip',
+    })
+    this.hideUntil(cmd.targetStackId, maxEnd)
+    this.scheduleSequentialLandings(landings, type, 'up', now)
+    return true
+  }
+
+  private enqueueSplit(
+    cmd: Extract<TabletopCommand, { type: 'update_stack_items' }>,
+    sessionBefore: TabletopSession,
+  ): boolean {
+    const spawnedStack = cmd.spawnedStacks?.[0]
+    const sourceStack = sessionBefore.stacks.find(stack => stack.instanceId === cmd.stackId)
+    if (!spawnedStack || !sourceStack || spawnedStack.items.length === 0)
+      return false
+    const now = performance.now()
+    const type = entitySoundType(spawnedStack.entityType)
+    const count = spawnedStack.items.length
+    const spreadMs = sequenceSpreadSec(type, count) * 1000
+    const landings: Array<{ end: number, progress: number }> = []
+    for (let i = 0; i < count; i++) {
+      const item = spawnedStack.items[i]!
+      const delay = count <= 1
+        ? 0
+        : Math.round(i * spreadMs / (count - 1))
+      this.entries.push({
+        kind: 'ghost',
+        ghost: {
+          kind: 'chip',
+          entity: chipGhostFromStackItem(spawnedStack, item, i),
+        },
+        startTime: now + delay,
+        duration: durationFor(type),
+        startX: sourceStack.worldPos.x,
+        startY: sourceStack.worldPos.y,
+        endX: spawnedStack.worldPos.x,
+        endY: spawnedStack.worldPos.y,
+        startRotation: sourceStack.rotation,
+        endRotation: spawnedStack.rotation,
+        ease: easeFor(type),
+      })
+      landings.push({
+        end: now + delay + durationFor(type),
+        progress: count <= 1
+          ? 0.5
+          : i / (count - 1),
+      })
+    }
+    const maxEnd = now + spreadMs + durationFor(type)
+    this.hideUntil(spawnedStack.instanceId, maxEnd)
+    this.scheduleSequentialLandings(landings, type, 'down', now)
+    return true
+  }
+
+  private enqueueTakeToHand(
+    cmd: Extract<TabletopCommand, { type: 'take_to_hand' }>,
+    sessionBefore: TabletopSession,
+    target: { x: number, y: number },
+  ): boolean {
+    const now = performance.now()
+    const sources = cmd.chipIds
+      .map(id => sessionBefore.chips.find(chip => chip.instanceId === id))
+      .filter((chip): chip is PlacedChip => Boolean(chip))
+    if (sources.length === 0)
+      return false
+
+    for (const chip of sources) {
+      this.entries.push({
+        kind: 'ghost',
+        ghost: {
+          kind: 'chip',
+          entity: cloneChip(chip),
+        },
+        startTime: now,
+        duration: HAND_FLY_DURATION,
+        startX: chip.worldPos.x,
+        startY: chip.worldPos.y,
+        endX: target.x,
+        endY: target.y,
+        startRotation: chip.rotation,
+        endRotation: chip.rotation,
+        ease: 'hand',
+      })
+    }
+    playTabletopTakeToHandSound(HAND_FLY_DURATION / 1000)
+    return true
+  }
+
   private entryTransform(entry: AnimationEntry, progress: number): TabletopVisualTransform | null {
-    if (entry.kind === 'move') {
+    if (entry.kind === 'move' || entry.kind === 'ghost') {
       const eased = easeValue(entry.ease, progress)
       return {
         x: entry.startX + (entry.endX - entry.startX) * eased,
