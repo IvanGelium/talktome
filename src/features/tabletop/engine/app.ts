@@ -32,6 +32,8 @@ import {
 } from '@/features/tabletop/model/stackActions'
 import { GraphicsContext } from './renderer'
 
+const RENDER_DPR_CAP = 1.5
+
 class TabletopApplication {
   gfx: GraphicsContext | null = null
 
@@ -573,7 +575,11 @@ class TabletopApplication {
       return
 
     const rect = this.canvas.getBoundingClientRect()
-    this.gfx.resize(rect.width, rect.height, window.devicePixelRatio || 1)
+    this.gfx.resize(
+      rect.width,
+      rect.height,
+      Math.min(window.devicePixelRatio || 1, RENDER_DPR_CAP),
+    )
     const animationFrame = this.animations.getFrame()
     this.gfx.renderScene(this.state.session, this.camera, rect.width, rect.height, animationFrame)
     this.gfx.renderSelectionOverlay(this.state.session, this.camera, rect.width, rect.height, {

@@ -320,7 +320,11 @@ export class GraphicsContext {
   private failedBakeKeys = new Set<string>()
 
   constructor(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false })
+    const gl = canvas.getContext('webgl2', {
+      antialias: false,
+      alpha: false,
+      powerPreference: 'low-power',
+    })
     if (!gl)
       throw new Error('WebGL2 не поддерживается')
     this.gl = gl
