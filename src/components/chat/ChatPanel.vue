@@ -1,18 +1,17 @@
 <script setup vapor lang="ts">
-import type { ChatMessage, ChatReplyRef } from '@/types/chat'
+import type { ChatMessage } from '@/types/chat'
 import { computed, nextTick, ref, watch } from 'vue'
 import ImageLightbox from '@/components/chat/ImageLightbox.vue'
 import RichInput from '@/components/chat/RichInput.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { getProcessedStream, initMicStream } from '@/services/audio'
+import { sanitizeAndLinkify } from '@/features/chat/messageHtml'
+import { useChatPanelActions } from '@/features/chat/useChatPanelActions'
 import { useDirectSession } from '@/services/directSession'
-import { formatFileSize, useFileShare } from '@/services/fileShare'
-import { useGroupSession } from '@/services/groupSession'
+import { formatFileSize } from '@/services/fileShare'
 import { useCallStore } from '@/store/useCallStore'
 import { useChatStore } from '@/store/useChatStore'
-import { useUserStore } from '@/store/useUserStore'
 
 const props = withDefaults(defineProps<{
   mode?: 'main' | 'sidebar'
@@ -20,18 +19,33 @@ const props = withDefaults(defineProps<{
   mode: 'sidebar',
 })
 
-const userStore = useUserStore()
-const { state: callState, postChatMessage } = useCallStore()
+const { state: callState } = useCallStore()
 const chatStore = useChatStore()
 const directSession = useDirectSession()
 
 const previewImageUrl = ref<string | null>(null)
 const listRef = ref<HTMLDivElement | null>(null)
-const replyingTo = ref<ChatReplyRef | null>(null)
 const remoteScreenVideo = ref<HTMLVideoElement | null>(null)
 
 const isMainMode = computed(() => props.mode === 'main')
 const isDmMode = computed(() => isMainMode.value && chatStore.state.mode === 'dm')
+
+const {
+  userStore,
+  fileShare,
+  groupSession,
+  replyingTo,
+  handleSend,
+  startReply,
+  handleStartDmCall,
+  handleAcceptDmCall,
+  handleShareFile,
+  isFileOwnerOnline,
+  handleDownloadFile,
+} = useChatPanelActions({
+  isMainMode: () => isMainMode.value,
+  isDmMode: () => isDmMode.value,
+})
 
 const activeMessages = computed<readonly ChatMessage[]>(() =>
   isMainMode.value ? chatStore.messages.value : callState.messages,
@@ -53,106 +67,8 @@ watch(
   },
 )
 
-function sanitizeAndLinkify(rawHtml: string): string {
-  const parser = new DOMParser()
-  const doc = parser.parseFromString(rawHtml, 'text/html')
-
-  function cleanNode(node: Node): string {
-    if (node.nodeType === Node.TEXT_NODE) {
-      const escaped = (node.textContent || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-
-      return escaped.replace(
-        /(https?:\/\/[^\s<]+)/g,
-        '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>',
-      )
-    }
-
-    if (node.nodeType !== Node.ELEMENT_NODE)
-      return ''
-
-    const el = node as HTMLElement
-    const tag = el.tagName.toLowerCase()
-    const childrenHtml = Array.from(el.childNodes).map(cleanNode).join('')
-
-    if (tag === 'br')
-      return '<br>'
-    if (tag === 'div' || tag === 'p') {
-      return childrenHtml
-        ? `<br>${childrenHtml}`
-        : ''
-    }
-    if (tag === 'strong' || tag === 'b')
-      return `<strong>${childrenHtml}</strong>`
-    if (tag === 'em' || tag === 'i')
-      return `<em>${childrenHtml}</em>`
-    if (tag === 'code')
-      return `<code>${childrenHtml}</code>`
-
-    return childrenHtml
-  }
-
-  const result = Array.from(doc.body.childNodes).map(cleanNode).join('')
-  return result.replace(/^(<br>)+/, '')
-}
-
-async function handleSend(payload: { html: string, plainText: string, imageBlob?: Blob }) {
-  const cleanHtml = sanitizeAndLinkify(payload.html)
-
-  if (isMainMode.value) {
-    chatStore.setReplyTo(replyingTo.value)
-    await chatStore.sendTextMessage(payload.plainText, cleanHtml, payload.imageBlob)
-  }
-  else {
-    await postChatMessage({
-      html: cleanHtml,
-      plainText: payload.plainText,
-      replyTo: replyingTo.value ?? undefined,
-      imageBlob: payload.imageBlob,
-    })
-  }
-
-  replyingTo.value = null
-}
-
-function startReply(msg: ChatMessage) {
-  replyingTo.value = {
-    messageId: msg.id,
-    authorName: msg.authorName,
-    previewText: msg.plainText.slice(0, 80),
-  }
-}
-
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
-async function ensureLocalMic(): Promise<MediaStream | null> {
-  if (!getProcessedStream()) {
-    const cfg = userStore.profile.value?.audio
-    await initMicStream({
-      micId: cfg?.inputDeviceId,
-      micGain: (cfg?.micVolume ?? 100) / 100,
-      useRnnoise: cfg?.noiseSuppression ?? true,
-    })
-  }
-  return getProcessedStream()
-}
-
-async function handleStartDmCall() {
-  const stream = await ensureLocalMic()
-  if (stream) {
-    await directSession.startDirectCall(stream)
-  }
-}
-
-async function handleAcceptDmCall() {
-  const stream = await ensureLocalMic()
-  if (stream) {
-    await directSession.acceptDirectCall(stream)
-  }
 }
 
 watch(
@@ -165,32 +81,6 @@ watch(
   },
   { immediate: true },
 )
-
-const fileShare = useFileShare()
-const groupSession = useGroupSession()
-async function handleShareFile(file: File) {
-  const offer = fileShare.registerSharedFile(file)
-  await chatStore.sendTextMessage(`Файл: ${offer.fileName}`, '', undefined, offer)
-}
-function isFileOwnerOnline(ownerId: string): boolean {
-  if (isDmMode.value) {
-    return directSession.state.isFriendOnline
-  }
-  return groupSession.state.onlineMembers.has(ownerId)
-}
-
-async function handleDownloadFile(msg: ChatMessage) {
-  if (!msg.fileOffer)
-    return
-  await fileShare.startDownload(msg.fileOffer, msg.senderPeerId, async (type, fields, toPeerId) => {
-    if (isDmMode.value) {
-      await directSession.sendDirectFilePacket(type, fields, toPeerId)
-    }
-    else {
-      await groupSession.sendGroupFilePacket(type, fields, toPeerId)
-    }
-  })
-}
 </script>
 
 <template>
