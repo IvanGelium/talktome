@@ -176,15 +176,15 @@ function getGroupMembersDisplay(group: GroupRecord) {
           <AppIcon name="plus" size="16" />
           Новая группа
         </UiButton>
-        <UiButton
-          variant="secondary"
-          class="sidebar-invite-button"
+        <button
+          type="button"
+          class="icon-button sidebar-invite-button"
           title="Войти по ссылке из буфера обмена"
           aria-label="Войти по ссылке из буфера обмена"
           @click="handleJoinFromClipboard"
         >
-          <AppIcon name="link" size="17" />
-        </UiButton>
+          <AppIcon name="link" size="20" />
+        </button>
       </div>
       <button
         type="button"
@@ -362,8 +362,14 @@ function getGroupMembersDisplay(group: GroupRecord) {
 }
 
 .sidebar-invite-button {
-  padding-left: 10px;
-  padding-right: 10px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
   flex-shrink: 0;
 }
 
