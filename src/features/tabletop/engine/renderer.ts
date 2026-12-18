@@ -318,6 +318,7 @@ export class GraphicsContext {
   private bakedChips = new Map<string, CachedTexture>()
   private bakingKeys = new Set<string>()
   private failedBakeKeys = new Set<string>()
+  private chipSvgCache = new WeakMap<ChipSideConfig, Map<string, { bakeKey: string, svg: string }>>()
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false })
@@ -501,8 +502,7 @@ export class GraphicsContext {
       ? topItem.backConfig
       : topItem.config.front
 
-    const svg = buildChipSideSvg(activeSide, stack.aspectW, stack.aspectH, false)
-    const cached = this.getOrBakeChipTexture(this.hashString(svg), svg)
+    const cached = this.getOrBakeChipTextureFor(activeSide, stack.aspectW, stack.aspectH)
     if (!cached)
       return
 
@@ -572,8 +572,7 @@ export class GraphicsContext {
     const activeSide = chip.isFlipped && chip.backConfig
       ? chip.backConfig
       : chip.config.front
-    const svg = buildChipSideSvg(activeSide, chip.config.aspectW, chip.config.aspectH, false)
-    const cached = this.getOrBakeChipTexture(this.hashString(svg), svg)
+    const cached = this.getOrBakeChipTextureFor(activeSide, chip.config.aspectW, chip.config.aspectH)
     if (!cached)
       return
 
@@ -618,8 +617,7 @@ export class GraphicsContext {
       ? topItem.backConfig
       : topItem.config.front
 
-    const svg = buildChipSideSvg(activeSide, stack.aspectW, stack.aspectH, false)
-    const cached = this.getOrBakeChipTexture(this.hashString(svg), svg)
+    const cached = this.getOrBakeChipTextureFor(activeSide, stack.aspectW, stack.aspectH)
     if (!cached)
       return
 
@@ -995,14 +993,11 @@ export class GraphicsContext {
         ? chip.backConfig
         : chip.config.front
 
-    const svg = buildChipSideSvg(
+    const cached = this.getOrBakeChipTextureFor(
       activeSide,
       chip.config.aspectW,
       chip.config.aspectH,
-      false,
     )
-    const bakeKey = this.hashString(svg)
-    const cached = this.getOrBakeChipTexture(bakeKey, svg)
     if (!cached)
       return
 
@@ -1034,6 +1029,29 @@ export class GraphicsContext {
     gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+
+  private getOrBakeChipTextureFor(
+    side: ChipSideConfig,
+    aspectW: number,
+    aspectH: number,
+  ): CachedTexture | null {
+    const aspectKey = `${aspectW}:${aspectH}`
+    let entries = this.chipSvgCache.get(side)
+    if (!entries) {
+      entries = new Map()
+      this.chipSvgCache.set(side, entries)
+    }
+    let entry = entries.get(aspectKey)
+    if (!entry) {
+      const svg = buildChipSideSvg(side, aspectW, aspectH, false)
+      entry = {
+        bakeKey: this.hashString(svg),
+        svg,
+      }
+      entries.set(aspectKey, entry)
+    }
+    return this.getOrBakeChipTexture(entry.bakeKey, entry.svg)
   }
 
   private getOrBakeChipTexture(bakeKey: string, svg: string): CachedTexture | null {
