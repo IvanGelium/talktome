@@ -3,6 +3,7 @@
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
     "paths": {
+      "@/thirdParty/vendor-rnnoise": ["./src/types/vendor-rnnoise.d.ts"],
       "@/*": ["./src/*"]
     },
     "noUncheckedIndexedAccess": true
