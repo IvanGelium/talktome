@@ -1,22 +1,18 @@
 import type { TabletopCommand, TabletopNetworkAdapter, UndoEntry } from '@/services/apps/tabletop/commands'
-import type { GhostPathPreview } from '@/services/apps/tabletop/ghostMove'
-import type { HitTarget } from '@/services/apps/tabletop/hitTest'
 import type { KeybindingMap, TabletopActionId } from '@/services/apps/tabletop/hotkeys'
-import type { RulerState } from '@/services/apps/tabletop/model/ruler'
+import type { TabletopAppState } from '@/services/apps/tabletop/model/appState'
 import type { DiceGroup } from '@/types/apps/tabletop/dice'
 import type { TabletopGamepack } from '@/types/apps/tabletop/gamepack'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/types/apps/tabletop/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopTeam } from '@/types/apps/tabletop/session'
 import { reactive } from 'vue'
 import { Camera2D } from '@/services/apps/tabletop/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/services/apps/tabletop/commands'
 import { executeDiceRoll } from '@/services/apps/tabletop/diceRoller'
-import { computeGhostPath } from '@/services/apps/tabletop/ghostMove'
-import { hitTestBox, hitTestTopEntity } from '@/services/apps/tabletop/hitTest'
-import { DEFAULT_KEYBINDINGS, isTypingTarget, serializeKeyEvent } from '@/services/apps/tabletop/hotkeys'
+import { DEFAULT_KEYBINDINGS } from '@/services/apps/tabletop/hotkeys'
+import { TabletopInputController } from '@/services/apps/tabletop/inputController'
 import { createDefaultSession } from '@/services/apps/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/services/apps/tabletop/model/diceActions'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/services/apps/tabletop/model/handActions'
-import { computeRulerArea } from '@/services/apps/tabletop/model/ruler'
 import {
   canGroupSelectedIntoStack,
   canMergeSelectedIntoStack,
@@ -33,66 +29,14 @@ import {
   planShuffleStack,
   planSplitStack,
 } from '@/services/apps/tabletop/model/stackActions'
-import { canInteractWithChip, isGameMaster } from '@/services/apps/tabletop/sessionActions'
 import { GraphicsContext } from './renderer'
-
-export interface ContextMenuState {
-  visible: boolean
-  screenX: number
-  screenY: number
-  worldPos: { x: number, y: number }
-  mode: 'selection' | 'inspect' | 'tool'
-  inspectedTarget: HitTarget | null
-}
-
-export interface GhostMoveState {
-  active: boolean
-  anchorWorld: { x: number, y: number }
-  currentWorld: { x: number, y: number }
-  screenX: number
-  screenY: number
-  path: GhostPathPreview | null
-}
-
-export interface StackPopupState {
-  visible: boolean
-  mode: 'draw' | 'merge'
-  targetStackId: string
-  screenX: number
-  screenY: number
-  count: number
-  maxCount: number
-}
 
 class TabletopApplication {
   gfx: GraphicsContext | null = null
-  private selectionBox: { start: { x: number, y: number }, end: { x: number, y: number } } | null = null
-  private isSpacePressed = false
-  private holdTimer: number | null = null
-  private rotatingTarget: {
-    id: string
-    kind: 'chip' | 'field' | 'stack'
-    center: { x: number, y: number }
-    initialRotation: number
-    currentRotation: number
-    editingChipId: string | null
-  } | null = null
 
   camera = new Camera2D()
 
-  state = reactive<{
-    session: TabletopSession | null
-    localPeerId: string
-    activeTool: 'hand' | 'paint' | 'ruler'
-    selectedIds: string[]
-    contextMenu: ContextMenuState
-    ghostMove: GhostMoveState
-    stackPopup: StackPopupState
-    isHoveringHandZone: boolean
-    editingChipId: string | null
-    ruler: RulerState
-
-  }>({
+  state = reactive<TabletopAppState>({
     session: null,
     isHoveringHandZone: false,
     editingChipId: null,
@@ -123,7 +67,7 @@ class TabletopApplication {
       screenY: 0,
       count: 1,
       maxCount: 1,
-    } as StackPopupState,
+    },
     ruler: {
       active: false,
       shape: 'line',
@@ -131,7 +75,7 @@ class TabletopApplication {
       endWorld: { x: 0, y: 0 },
       screenX: 0,
       screenY: 0,
-      path: null as GhostPathPreview | null,
+      path: null,
     },
   })
 
@@ -139,21 +83,9 @@ class TabletopApplication {
   private rafId: number | null = null
 
   private lastTime = 0
-  private isPanning = false
-  private lastPointer = { x: 0, y: 0 }
 
   private network: TabletopNetworkAdapter | null = null
   private undoStack: UndoEntry[] = []
-
-  private stackHoldAction: {
-    type: 'draw' | 'merge'
-    stackId: string
-    maxCount: number
-    screenX: number
-    screenY: number
-  } | null = null
-
-  private pointerDownScreen = { x: 0, y: 0 }
 
   keybindings = reactive<KeybindingMap>({ ...DEFAULT_KEYBINDINGS })
   private viewportEl: HTMLElement | null = null
@@ -172,12 +104,18 @@ class TabletopApplication {
     cancel_action: () => { /* отмена ghostMove / снятие выделения */ },
   }
 
+  private input = new TabletopInputController(this)
+
   setViewportElement(el: HTMLElement | null) {
     this.viewportEl = el
   }
 
   setNetworkAdapter(adapter: TabletopNetworkAdapter | null) {
     this.network = adapter
+  }
+
+  handleKeyboardAction(actionId: TabletopActionId) {
+    this.actionHandlers[actionId]?.()
   }
 
   dispatch(cmd: TabletopCommand, options?: { fromNetwork?: boolean, skipUndo?: boolean }) {
@@ -218,35 +156,6 @@ class TabletopApplication {
     }
     else {
       await document.exitFullscreen().catch(() => {})
-    }
-  }
-
-  private onContextMenu = (e: MouseEvent) => {
-    e.preventDefault()
-  }
-
-  private onKeyDown = (e: KeyboardEvent) => {
-    if (isTypingTarget(e.target))
-      return
-
-    if (e.code === 'Space') {
-      e.preventDefault()
-      this.isSpacePressed = true
-      return
-    }
-
-    const combo = serializeKeyEvent(e)
-    const actionId = this.keybindings[combo]
-    if (!actionId)
-      return
-
-    e.preventDefault()
-    this.actionHandlers[actionId]?.()
-  }
-
-  private onKeyUp = (e: KeyboardEvent) => {
-    if (e.code === 'Space') {
-      this.isSpacePressed = false
     }
   }
 
@@ -342,7 +251,7 @@ class TabletopApplication {
   mount(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.gfx = new GraphicsContext(canvas)
-    this.bindEvents(canvas)
+    this.input.bind(canvas)
 
     if (this.state.session) {
       const rect = canvas.getBoundingClientRect()
@@ -372,8 +281,7 @@ class TabletopApplication {
     if (this.rafId !== null)
       cancelAnimationFrame(this.rafId)
     this.rafId = null
-    if (this.canvas)
-      this.unbindEvents(this.canvas)
+    this.input.unbind()
     this.gfx?.destroy()
     this.gfx = null
     this.canvas = null
@@ -398,7 +306,7 @@ class TabletopApplication {
     this.gfx.renderScene(this.state.session, this.camera, rect.width, rect.height)
     this.gfx.renderSelectionOverlay(this.state.session, this.camera, rect.width, rect.height, {
       selectedIds: new Set(this.state.selectedIds),
-      selectionBox: this.selectionBox,
+      selectionBox: this.input.selectionBox,
     })
 
     if (this.state.ruler.active && this.state.ruler.path) {
@@ -551,528 +459,6 @@ class TabletopApplication {
 
     this.dispatch(command)
     this.state.contextMenu.visible = false
-  }
-
-  private onPointerDown = (e: PointerEvent) => {
-    if (!this.canvas || !this.state.session)
-      return
-    if (this.state.contextMenu.visible) {
-      this.state.contextMenu.visible = false
-    }
-    if (this.state.stackPopup.visible) {
-      this.state.stackPopup.visible = false
-    }
-
-    const rect = this.canvas.getBoundingClientRect()
-    const screenX = e.clientX - rect.left
-    const screenY = e.clientY - rect.top
-    const world = this.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
-
-    // 0. Линейка
-    if (e.button === 0 && this.state.activeTool === 'ruler') {
-      this.state.ruler.active = true
-      this.state.ruler.startWorld = { ...world }
-      this.state.ruler.endWorld = { ...world }
-      this.state.ruler.screenX = screenX
-      this.state.ruler.screenY = screenY
-      this.state.ruler.path = computeRulerArea(
-        this.state.ruler.shape,
-        world,
-        world,
-        this.state.session.grid,
-      )
-      this.canvas.setPointerCapture(e.pointerId)
-      return
-    }
-
-    // 1. Если уже летим в режиме призрака
-    if (this.state.ghostMove.active) {
-      if (e.button === 0 && this.state.isHoveringHandZone) {
-        this.takeCarriedChipsToHand()
-        return
-      }
-      if (e.button === 2) {
-        this.cancelGhostMove()
-        return
-      }
-      if (e.button === 0) {
-        const carryingIds = new Set(this.state.selectedIds)
-        const hit = hitTestTopEntity(this.state.session, world, {
-          ignoreLockedFields: true,
-          excludeIds: carryingIds,
-        })
-
-        this.pointerDownScreen = { x: screenX, y: screenY }
-        if (this.holdTimer !== null) {
-          clearTimeout(this.holdTimer)
-          this.holdTimer = null
-        }
-
-        // Вариант А: бросили несомое на существующую стопку с тем же kind -> подмешиваем (merge)
-        if (hit && hit.kind === 'stack' && !carryingIds.has(hit.id) && this.canMergeSelectedIntoStack(hit.item)) {
-          this.stackHoldAction = {
-            type: 'merge',
-            stackId: hit.id,
-            maxCount: 1,
-            screenX,
-            screenY,
-          }
-          this.holdTimer = window.setTimeout(() => {
-            this.holdTimer = null
-            if (!this.stackHoldAction)
-              return
-            const act = this.stackHoldAction
-            this.stackHoldAction = null
-            this.state.stackPopup = {
-              visible: true,
-              mode: 'merge',
-              targetStackId: act.stackId,
-              screenX: act.screenX,
-              screenY: act.screenY,
-              count: 1,
-              maxCount: 1,
-            }
-          }, 250)
-          return
-        }
-
-        // Вариант Б: бросили карту на карту с тем же kind -> создаем новую стопку
-        if (hit && hit.kind === 'chip' && !carryingIds.has(hit.id) && this.canMergeSelectedWithChip(hit.item)) {
-          this.mergeSelectedWithChip(hit.item)
-          return
-        }
-
-        // Вариант В: клик в пустое место -> ставим призраков на стол
-        this.commitGhostMove()
-      }
-      return
-    }
-
-    // 2. Обработка ПКМ
-    if (e.button === 2) {
-      if (this.state.activeTool !== 'hand') {
-        this.state.contextMenu = {
-          visible: true,
-          screenX,
-          screenY,
-          worldPos: world,
-          mode: 'tool',
-          inspectedTarget: null,
-        }
-        return
-      }
-
-      const hit = hitTestTopEntity(this.state.session, world, { ignoreLockedFields: false })
-
-      if (hit) {
-        if (this.state.selectedIds.length > 1 && this.state.selectedIds.includes(hit.id)) {
-          this.state.contextMenu = {
-            visible: true,
-            screenX,
-            screenY,
-            worldPos: world,
-            mode: 'selection',
-            inspectedTarget: null,
-          }
-        }
-        else {
-          this.state.selectedIds = [hit.id]
-          this.state.contextMenu = {
-            visible: true,
-            screenX,
-            screenY,
-            worldPos: world,
-            mode: 'inspect',
-            inspectedTarget: hit,
-          }
-        }
-      }
-      else {
-        this.state.selectedIds = []
-        this.state.contextMenu = {
-          visible: true,
-          screenX,
-          screenY,
-          worldPos: world,
-          mode: 'tool',
-          inspectedTarget: null,
-        }
-      }
-      return
-    }
-
-    // 3. Панорамирование камеры: СКМ или Пробел + ЛКМ
-    if (e.button === 1 || (e.button === 0 && this.isSpacePressed)) {
-      this.isPanning = true
-      this.lastPointer = { x: e.clientX, y: e.clientY }
-      this.canvas.setPointerCapture(e.pointerId)
-      return
-    }
-
-    // 4. ЛКМ в режиме "Рука"
-    if (e.button === 0 && this.state.activeTool === 'hand') {
-      const hit = hitTestTopEntity(this.state.session, world, { ignoreLockedFields: true })
-
-      if (hit) {
-        const allowed = hit.kind === 'field'
-          ? isGameMaster(this.state.session, this.state.localPeerId)
-          : canInteractWithChip(this.state.session, this.state.localPeerId, hit.item)
-
-        if (allowed) {
-          this.pointerDownScreen = { x: screenX, y: screenY }
-          if (this.holdTimer !== null) {
-            clearTimeout(this.holdTimer)
-            this.holdTimer = null
-          }
-
-          if (e.shiftKey) {
-            const idx = this.state.selectedIds.indexOf(hit.id)
-            if (idx >= 0)
-              this.state.selectedIds.splice(idx, 1)
-            else this.state.selectedIds.push(hit.id)
-            return
-          }
-
-          // Клик по одиночной стопке -> режим вытягивания карт (короткий = 1 шт., удержание = попап с колесиком)
-          if (hit.kind === 'stack' && this.state.selectedIds.length <= 1) {
-            this.state.selectedIds = []
-            this.stackHoldAction = {
-              type: 'draw',
-              stackId: hit.id,
-              maxCount: hit.item.items.length,
-              screenX,
-              screenY,
-            }
-
-            this.holdTimer = window.setTimeout(() => {
-              this.holdTimer = null
-              if (!this.stackHoldAction)
-                return
-              const act = this.stackHoldAction
-              this.stackHoldAction = null
-              this.state.stackPopup = {
-                visible: true,
-                mode: 'draw',
-                targetStackId: act.stackId,
-                screenX: act.screenX,
-                screenY: act.screenY,
-                count: 1,
-                maxCount: act.maxCount,
-              }
-            }, 250)
-            return
-          }
-
-          // Фишка / поле / группа -> короткий клик = ghostMove, удержание = вращение
-          if (!this.state.selectedIds.includes(hit.id)) {
-            this.state.selectedIds = [hit.id]
-          }
-
-          const center = hit.kind === 'field'
-            ? { x: hit.item.worldPos.x + hit.item.size.x * 0.5, y: hit.item.worldPos.y + hit.item.size.y * 0.5 }
-            : { x: hit.item.worldPos.x, y: hit.item.worldPos.y }
-
-          this.holdTimer = window.setTimeout(() => {
-            this.holdTimer = null
-            this.rotatingTarget = {
-              editingChipId: '',
-              id: hit.id,
-              kind: hit.kind,
-              center,
-              initialRotation: hit.item.rotation,
-              currentRotation: hit.item.rotation,
-            }
-          }, 250)
-          return
-        }
-      }
-
-      // Клик по пустому месту — рисуем рамку выделения
-      if (!e.shiftKey)
-        this.state.selectedIds = []
-      this.selectionBox = {
-        start: { ...world },
-        end: { ...world },
-      }
-      this.canvas.setPointerCapture(e.pointerId)
-    }
-  }
-
-  private onPointerMove = (e: PointerEvent) => {
-    if (!this.canvas)
-      return
-
-    if (this.holdTimer !== null && this.canvas) {
-      const rect = this.canvas.getBoundingClientRect()
-      const sx = e.clientX - rect.left
-      const sy = e.clientY - rect.top
-      const dist = Math.hypot(sx - this.pointerDownScreen.x, sy - this.pointerDownScreen.y)
-
-      if (dist > 6) {
-        clearTimeout(this.holdTimer)
-        this.holdTimer = null
-
-        if (this.stackHoldAction) {
-          const act = this.stackHoldAction
-          this.stackHoldAction = null
-          if (act.type === 'draw') {
-            this.drawFromStackToGhost(act.stackId, 1, 'top', sx, sy)
-          }
-          else {
-            this.mergeSelectedIntoStack(act.stackId, 'top')
-          }
-        }
-        else {
-          this.startGhostMove(sx, sy)
-        }
-      }
-      return
-    }
-
-    if (this.state.ruler.active && this.state.session && this.canvas) {
-      const rect = this.canvas.getBoundingClientRect()
-      const screenX = e.clientX - rect.left
-      const screenY = e.clientY - rect.top
-      const world = this.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
-
-      this.state.ruler.endWorld = world
-      this.state.ruler.screenX = screenX
-      this.state.ruler.screenY = screenY
-      this.state.ruler.path = computeRulerArea(
-        this.state.ruler.shape,
-        this.state.ruler.startWorld,
-        world,
-        this.state.session.grid,
-      )
-      return
-    }
-
-    if (this.state.ghostMove.active && this.state.session) {
-      const rect = this.canvas.getBoundingClientRect()
-      const screenX = e.clientX - rect.left
-      const screenY = e.clientY - rect.top
-      const world = this.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
-
-      this.state.ghostMove.screenX = screenX
-      this.state.ghostMove.screenY = screenY
-      this.state.ghostMove.currentWorld = world
-
-      if (this.state.session.grid.enabled) {
-        this.state.ghostMove.path = computeGhostPath(
-          this.state.ghostMove.anchorWorld,
-          world,
-          this.state.session.grid,
-        )
-      }
-      else {
-        this.state.ghostMove.path = null
-      }
-      return
-    }
-
-    if (this.rotatingTarget && this.canvas && this.state.session) {
-      const rect = this.canvas.getBoundingClientRect()
-      const world = this.camera.screenToWorld(
-        e.clientX - rect.left,
-        e.clientY - rect.top,
-        rect.width,
-        rect.height,
-      )
-      const angleRad = Math.atan2(
-        world.y - this.rotatingTarget.center.y,
-        world.x - this.rotatingTarget.center.x,
-      )
-      // +90°, чтобы верх фишки смотрел прямо на курсор, шаг 15° (с Shift — плавно 1°)
-      const rawDeg = (angleRad * 180) / Math.PI + 90
-      const step = e.shiftKey ? 1 : 15
-      const snappedDeg = (Math.round(rawDeg / step) * step + 360) % 360
-
-      this.rotatingTarget.currentRotation = snappedDeg
-
-      // Обновляем локально для плавного визуала (в историю и сеть уйдет на pointerup)
-      if (this.rotatingTarget.kind === 'chip') {
-        const c = this.state.session.chips.find(item => item.instanceId === this.rotatingTarget!.id)
-        if (c)
-          c.rotation = snappedDeg
-      }
-      else if (this.rotatingTarget.kind === 'field') {
-        const f = this.state.session.fields.find(item => item.instanceId === this.rotatingTarget!.id)
-        if (f)
-          f.rotation = snappedDeg
-      }
-      return
-    }
-
-    if (this.isPanning) {
-      const dx = e.clientX - this.lastPointer.x
-      const dy = e.clientY - this.lastPointer.y
-      this.lastPointer = { x: e.clientX, y: e.clientY }
-      this.camera.panByScreenDelta(dx, dy)
-      return
-    }
-
-    if (this.selectionBox) {
-      const rect = this.canvas.getBoundingClientRect()
-      this.selectionBox.end = this.camera.screenToWorld(
-        e.clientX - rect.left,
-        e.clientY - rect.top,
-        rect.width,
-        rect.height,
-      )
-    }
-  }
-
-  private onPointerUp = (e: PointerEvent) => {
-    if (this.stackHoldAction) {
-      if (this.holdTimer !== null) {
-        clearTimeout(this.holdTimer)
-        this.holdTimer = null
-      }
-      const act = this.stackHoldAction
-      this.stackHoldAction = null
-      this.canvas?.releasePointerCapture(e.pointerId)
-
-      if (act.type === 'draw') {
-        this.drawFromStackToGhost(act.stackId, 1, 'top', act.screenX, act.screenY)
-      }
-      else {
-        this.mergeSelectedIntoStack(act.stackId, 'top')
-      }
-      return
-    }
-
-    if (this.state.ruler.active) {
-      this.state.ruler.active = false
-      this.state.ruler.path = null
-      this.canvas?.releasePointerCapture(e.pointerId)
-      return
-    }
-
-    if (this.isPanning) {
-      this.isPanning = false
-      this.canvas?.releasePointerCapture(e.pointerId)
-    }
-
-    if (this.holdTimer !== null) {
-      clearTimeout(this.holdTimer)
-      this.holdTimer = null
-      this.canvas?.releasePointerCapture(e.pointerId)
-      if (this.canvas) {
-        const rect = this.canvas.getBoundingClientRect()
-        this.startGhostMove(e.clientX - rect.left, e.clientY - rect.top)
-      }
-      return
-    }
-
-    // Если вращали сущность — фиксируем результат в dispatch (для P2P и стека Undo)
-    if (this.rotatingTarget && this.state.session) {
-      const { id, kind, initialRotation, currentRotation } = this.rotatingTarget
-      this.rotatingTarget = null
-      this.canvas?.releasePointerCapture(e.pointerId)
-
-      if (initialRotation !== currentRotation) {
-        // Возвращаем исходный угол на долю мс, чтобы buildInverseCommand записал правильный откат
-        if (kind === 'chip') {
-          const c = this.state.session.chips.find(item => item.instanceId === id)
-          if (c)
-            c.rotation = initialRotation
-        }
-        else if (kind === 'field') {
-          const f = this.state.session.fields.find(item => item.instanceId === id)
-          if (f)
-            f.rotation = initialRotation
-        }
-        this.dispatch({
-          type: 'rotate_entities',
-          updates: [
-            { id, kind, rotation: currentRotation },
-          ],
-        })
-      }
-      return
-    }
-
-    if (this.selectionBox && this.state.session) {
-      const hits = hitTestBox(this.state.session, this.selectionBox.start, this.selectionBox.end)
-      const allowedIds = hits
-        .filter((h) => {
-          if (h.kind === 'field')
-            return isGameMaster(this.state.session!, this.state.localPeerId)
-          const item = h.kind === 'chip'
-            ? this.state.session!.chips.find(c => c.instanceId === h.id)
-            : this.state.session!.stacks.find(s => s.instanceId === h.id)
-          return item
-            ? canInteractWithChip(this.state.session!, this.state.localPeerId, item)
-            : false
-        })
-        .map(h => h.id)
-
-      if (e.shiftKey) {
-        const merged = new Set([
-          ...this.state.selectedIds,
-          ...allowedIds,
-        ])
-        const arrayFromMerged = Array.from(merged)
-        this.state.selectedIds = arrayFromMerged.length > 1
-          ? arrayFromMerged
-          : []
-      }
-      else {
-        this.state.selectedIds = allowedIds.length > 1
-          ? allowedIds
-          : []
-      }
-
-      this.selectionBox = null
-      this.canvas?.releasePointerCapture(e.pointerId)
-    }
-  }
-
-  private onWheel = (e: WheelEvent) => {
-    e.preventDefault()
-    if (!this.canvas)
-      return
-
-    if (this.state.stackPopup.visible) {
-      e.preventDefault()
-      const delta = e.deltaY < 0
-        ? 1
-        : -1
-      const next = this.state.stackPopup.count + delta
-      this.state.stackPopup.count = Math.max(1, Math.min(this.state.stackPopup.maxCount, next))
-      return
-    }
-    const rect = this.canvas.getBoundingClientRect()
-    const zoomFactor = e.deltaY < 0
-      ? 1.15
-      : 1 / 1.15
-    this.camera.zoomAtScreenPoint(
-      zoomFactor,
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      rect.width,
-      rect.height,
-    )
-  }
-
-  private bindEvents(canvas: HTMLCanvasElement) {
-    canvas.addEventListener('contextmenu', this.onContextMenu)
-    canvas.addEventListener('pointerdown', this.onPointerDown)
-    canvas.addEventListener('pointermove', this.onPointerMove)
-    canvas.addEventListener('pointerup', this.onPointerUp)
-    window.addEventListener('keydown', this.onKeyDown)
-    window.addEventListener('keyup', this.onKeyUp)
-    canvas.addEventListener('wheel', this.onWheel, { passive: false })
-  }
-
-  private unbindEvents(canvas: HTMLCanvasElement) {
-    canvas.removeEventListener('contextmenu', this.onContextMenu)
-    canvas.removeEventListener('pointerdown', this.onPointerDown)
-    canvas.removeEventListener('pointermove', this.onPointerMove)
-    canvas.removeEventListener('pointerup', this.onPointerUp)
-    window.removeEventListener('keydown', this.onKeyDown)
-    window.removeEventListener('keyup', this.onKeyUp)
-    canvas.removeEventListener('wheel', this.onWheel)
   }
 
   addFieldToTable(assetKey: string, name: string) {
