@@ -1,11 +1,16 @@
 import type { Bytes } from '@/core/crypto'
+import type { StoredFileTransfer } from '@/services/db/fileTransferDb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PacketCodec } from '@/core/codec'
-import { FILE_CHUNK_SIZE, useFileShare } from '@/services/fileShare'
+import {
+  FILE_CHECKPOINT_CHUNKS,
+  FILE_CHUNK_SIZE,
+  useFileShare,
+} from '@/services/fileShare'
 
 const transferDb = vi.hoisted(() => ({
   getStoredFileTransfer: vi.fn(),
-  saveStoredFileTransfer: vi.fn(async () => {}),
+  saveStoredFileTransfer: vi.fn(async (_record: StoredFileTransfer) => {}),
   deleteStoredFileTransfer: vi.fn(async () => {}),
   getAllStoredSharedFiles: vi.fn(async () => []),
   getStoredSharedFile: vi.fn(),
@@ -127,5 +132,64 @@ describe('resumable file downloads', () => {
     })
     expect(share.state.downloads['resume-file']?.status).toBe('completed')
     expect(transferDb.deleteStoredFileTransfer).toHaveBeenCalledWith('resume-file')
+  })
+
+  it('commits the output file before persisting progress at a checkpoint', async () => {
+    const fileId = `checkpoint-${crypto.randomUUID()}`
+    const writables: Array<{
+      write: ReturnType<typeof vi.fn>
+      close: ReturnType<typeof vi.fn>
+      abort: ReturnType<typeof vi.fn>
+    }> = []
+    const handle = {
+      createWritable: vi.fn(async () => {
+        const writable = {
+          write: vi.fn(async () => {}),
+          close: vi.fn(async () => {}),
+          abort: vi.fn(async () => {}),
+        }
+        writables.push(writable)
+        return writable
+      }),
+    }
+    vi.stubGlobal('window', {
+      showSaveFilePicker: vi.fn(async () => handle),
+    })
+    transferDb.getStoredFileTransfer.mockResolvedValue(undefined)
+
+    const requests: Array<{ requestId: string, offset: number, length: number }> = []
+    const sendPacketFn = vi.fn(async (_type: number, fields: Map<number, Bytes>) => {
+      requests.push(JSON.parse(PacketCodec.decodeText(fields.get(1))) as typeof requests[number])
+    })
+    const share = useFileShare()
+
+    await share.startDownload({
+      fileId,
+      fileName: 'checkpoint.bin',
+      fileSize: FILE_CHUNK_SIZE * FILE_CHECKPOINT_CHUNKS + 1,
+      mimeType: 'application/octet-stream',
+    }, 'owner', sendPacketFn)
+
+    for (let index = 0; index <= FILE_CHECKPOINT_CHUNKS; index++) {
+      const request = requests[index]
+      if (!request)
+        throw new Error(`Missing request ${index}`)
+      await share.handleChunkData(JSON.stringify({
+        fileId,
+        requestId: request.requestId,
+        offset: request.offset,
+        stopped: false,
+      }), new Uint8Array(request.length))
+    }
+
+    expect(handle.createWritable).toHaveBeenNthCalledWith(1)
+    expect(handle.createWritable).toHaveBeenNthCalledWith(2, { keepExistingData: true })
+    expect(writables[0]?.close).toHaveBeenCalled()
+    const lastSaved = transferDb.saveStoredFileTransfer.mock.calls.at(-1)?.[0] as
+      | { receivedChunks: number[] }
+      | undefined
+    expect(lastSaved?.receivedChunks).toHaveLength(256)
+    expect(lastSaved?.receivedChunks.slice(0, 3)).toEqual([0, 1, 2])
+    expect(transferDb.deleteStoredFileTransfer).toHaveBeenCalledWith(fileId)
   })
 })

@@ -15,6 +15,7 @@ export const FILE_CHUNK_SIZE = 65536 // 64 КБ на один чанк
 export const FILE_CHUNK_WINDOW = 4 // 4 параллельных чанка в окне (256 КБ)
 export const FILE_CHUNK_TIMEOUT_MS = 4000
 export const FILE_CHUNK_MAX_ATTEMPTS = 4
+export const FILE_CHECKPOINT_CHUNKS = 256
 
 export type FileTransferStatus = 'idle' | 'downloading' | 'paused' | 'completed' | 'error' | 'stopped'
 
@@ -47,6 +48,9 @@ interface DownloadTask {
   nextChunkIndex: number
   inFlight: Map<string, ChunkDescriptor>
   receivedChunks: Set<number>
+  committedChunks: Set<number>
+  chunksSinceCheckpoint: number
+  processingChain: Promise<void>
   lastSpeedCalcTime: number
   lastSpeedCalcBytes: number
   finished: boolean
@@ -312,6 +316,9 @@ export function useFileShare() {
       nextChunkIndex: 0,
       inFlight: new Map(),
       receivedChunks,
+      committedChunks: new Set(receivedChunks),
+      chunksSinceCheckpoint: 0,
+      processingChain: Promise.resolve(),
       lastSpeedCalcTime: Date.now(),
       lastSpeedCalcBytes: 0,
       finished: false,
@@ -370,7 +377,7 @@ export function useFileShare() {
         fileSize: task.offer.fileSize,
         mimeType: task.offer.mimeType,
         ownerPeerId: task.ownerPeerId,
-        receivedChunks: [...task.receivedChunks].sort((left, right) => left - right),
+        receivedChunks: [...task.committedChunks].sort((left, right) => left - right),
         handle: task.handle,
         updatedAt: now,
       }))
@@ -511,45 +518,78 @@ export function useFileShare() {
     task.inFlight.delete(request.requestId as string)
     request.requestId = null
 
-    if (task.receivedChunks.has(request.index)) {
+    const operation = task.processingChain.then(async () => {
+      if (task.finished)
+        return
+      if (task.receivedChunks.has(request.index)) {
+        pumpDownloadWindow(task)
+        return
+      }
+
+      try {
+        // Пишем по смещению: порядок прихода чанков не важен.
+        if (task.writable) {
+          await task.writable.write({ type: 'write', position: request.offset, data: chunkBytes })
+        }
+        else {
+          task.memoryChunks?.set(request.index, chunkBytes)
+        }
+      }
+      catch {
+        failDownload(task, 'error', 'Не удалось записать полученный фрагмент файла')
+        return
+      }
+      if (task.finished)
+        return
+
+      task.receivedChunks.add(request.index)
+      dlState.bytesReceived += chunkBytes.length
+
+      // Пересчитываем скорость раз в 500 мс
+      const now = Date.now()
+      const elapsed = (now - task.lastSpeedCalcTime) / 1000
+      if (elapsed >= 0.5) {
+        dlState.speedBytesPerSec = Math.round((dlState.bytesReceived - task.lastSpeedCalcBytes) / elapsed)
+        task.lastSpeedCalcTime = now
+        task.lastSpeedCalcBytes = dlState.bytesReceived
+      }
+
+      if (task.receivedChunks.size === task.chunks.length) {
+        await finishDownload(task)
+        return
+      }
+
+      task.chunksSinceCheckpoint += 1
+      if (task.handle && task.writable && task.chunksSinceCheckpoint >= FILE_CHECKPOINT_CHUNKS) {
+        try {
+          await checkpointProgress(task)
+        }
+        catch {
+          failDownload(task, 'error', 'Не удалось сохранить промежуточный прогресс файла')
+          return
+        }
+      }
+
       pumpDownloadWindow(task)
+    })
+    task.processingChain = operation.catch(() => {})
+    await operation
+  }
+
+  async function checkpointProgress(task: DownloadTask): Promise<void> {
+    if (!task.handle || !task.writable)
       return
-    }
-    task.receivedChunks.add(request.index)
 
-    try {
-      // Пишем по смещению: порядок прихода чанков не важен.
-      if (task.writable) {
-        await task.writable.write({ type: 'write', position: request.offset, data: chunkBytes })
-      }
-      else {
-        task.memoryChunks?.set(request.index, chunkBytes)
-      }
-    }
-    catch {
-      task.receivedChunks.delete(request.index)
-      failDownload(task, 'error', 'Не удалось записать полученный фрагмент файла')
-      return
-    }
+    // FileSystemWritableFileStream сохраняет изменения в основном файле только после close().
+    await task.writable.close()
+    task.writable = undefined
+    task.committedChunks = new Set(task.receivedChunks)
+    task.chunksSinceCheckpoint = 0
+    queueProgressPersist(task, true)
 
-    dlState.bytesReceived += chunkBytes.length
-    queueProgressPersist(task)
-
-    // Пересчитываем скорость раз в 500 мс
-    const now = Date.now()
-    const elapsed = (now - task.lastSpeedCalcTime) / 1000
-    if (elapsed >= 0.5) {
-      dlState.speedBytesPerSec = Math.round((dlState.bytesReceived - task.lastSpeedCalcBytes) / elapsed)
-      task.lastSpeedCalcTime = now
-      task.lastSpeedCalcBytes = dlState.bytesReceived
+    if (task.receivedChunks.size < task.chunks.length) {
+      task.writable = await task.handle.createWritable({ keepExistingData: true })
     }
-
-    if (task.receivedChunks.size === task.chunks.length) {
-      await finishDownload(task)
-      return
-    }
-
-    pumpDownloadWindow(task)
   }
 
   async function finishDownload(task: DownloadTask): Promise<void> {
