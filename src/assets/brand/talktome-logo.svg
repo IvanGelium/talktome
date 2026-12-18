@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 600 200" role="img" aria-labelledby="tt-logo-title">
   <title id="tt-logo-title">TalkToMe</title>
-  <defs><linearGradient id="tt-mark" x1="18" y1="18" x2="112" y2="118" gradientUnits="userSpaceOnUse"><stop stop-color="#7AC9FA"/><stop offset="1" stop-color="#3F8DD6"/></linearGradient><linearGradient id="tt-word" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="8830.0" y2="0"><stop stop-color="#3C8FD3"/><stop offset="1" stop-color="#66C0EA"/></linearGradient></defs>
+  <defs><linearGradient id="tt-mark" x1="18" y1="18" x2="112" y2="118" gradientUnits="userSpaceOnUse"><stop stop-color="#7AC9FA"/><stop offset="1" stop-color="#3F8DD6"/></linearGradient><linearGradient id="tt-word" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="8830.0" y2="0"><stop stop-color="#8CCBF1"/><stop offset="1" stop-color="#C3E8FA"/></linearGradient></defs>
   <g transform="translate(16 36)"><g id="tt-mark-symbol">
   <path d="M38 80 C38 93 30 105 18 113 C15 115 17 120 22 118 C41 112 57 102 68 89 Z" fill="url(#tt-mark)"/>
   <rect x="14" y="18" width="100" height="80" rx="30" fill="url(#tt-mark)"/>
