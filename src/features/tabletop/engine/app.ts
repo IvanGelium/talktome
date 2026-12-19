@@ -1639,6 +1639,7 @@ class TabletopApplication {
     }
     if (this.state.session.hostPeerId !== this.state.localPeerId)
       this.gfx.renderStagingMask(this.state.session, this.camera, rect.width, rect.height)
+    this.gfx.renderStagingBorder(this.state.session, this.camera, rect.width, rect.height)
   }
 
   canGroupSelectedIntoStack(): boolean {

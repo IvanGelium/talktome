@@ -4,6 +4,8 @@ export const DEFAULT_STAGING_CONFIG: TabletopStagingConfig = {
   enabled: false,
   axis: 'x',
   cells: 4,
+  borderWidth: 2,
+  borderColor: '#d7a84a',
 }
 
 export interface StagingRect {
@@ -17,14 +19,18 @@ export function normalizeStagingConfig(
   config: Partial<TabletopStagingConfig> | null | undefined,
 ): TabletopStagingConfig {
   const cells = Number(config?.cells)
+  const borderWidth = Number(config?.borderWidth)
+  const borderColor = typeof config?.borderColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.borderColor)
+    ? config.borderColor
+    : DEFAULT_STAGING_CONFIG.borderColor
   return {
     enabled: config?.enabled === true,
-    axis: config?.axis === 'y'
-      ? 'y'
-      : 'x',
-    cells: Number.isFinite(cells)
-      ? Math.max(1, Math.round(cells))
-      : DEFAULT_STAGING_CONFIG.cells,
+    axis: config?.axis === 'y' ? 'y' : 'x',
+    cells: Number.isFinite(cells) ? Math.max(1, Math.round(cells)) : DEFAULT_STAGING_CONFIG.cells,
+    borderWidth: Number.isFinite(borderWidth)
+      ? Math.max(0, Math.round(borderWidth))
+      : DEFAULT_STAGING_CONFIG.borderWidth,
+    borderColor,
   }
 }
 

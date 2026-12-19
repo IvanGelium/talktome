@@ -9,10 +9,10 @@ describe('staging zone', () => {
 
   it('cuts x from the right and y from the bottom by grid cells', () => {
     const session = makeSession()
-    session.staging = { enabled: true, axis: 'x', cells: 4 }
+    session.staging = { enabled: true, axis: 'x', cells: 4, borderWidth: 2, borderColor: '#d7a84a' }
     expect(getStagingRect(session)).toEqual({ x: 36, y: 0, width: 4, height: 30 })
 
-    session.staging = { enabled: true, axis: 'y', cells: 3 }
+    session.staging = { enabled: true, axis: 'y', cells: 3, borderWidth: 2, borderColor: '#d7a84a' }
     session.grid.cellUnits = 2
     expect(getStagingRect(session)).toEqual({ x: 0, y: 24, width: 40, height: 6 })
     expect(isPointInStaging(session, { x: 20, y: 24 })).toBe(true)
@@ -21,7 +21,7 @@ describe('staging zone', () => {
 
   it('clamps the strip to the table size', () => {
     const session = makeSession()
-    session.staging = { enabled: true, axis: 'x', cells: 1000 }
+    session.staging = { enabled: true, axis: 'x', cells: 1000, borderWidth: 2, borderColor: '#d7a84a' }
     expect(getStagingRect(session)).toEqual({ x: 0, y: 0, width: 40, height: 30 })
   })
 })

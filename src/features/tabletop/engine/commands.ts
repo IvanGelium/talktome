@@ -869,7 +869,7 @@ export function applyCommandToSession(
         Object.assign(session.grid, grid)
       if (staging) {
         session.staging = {
-          ...(session.staging ?? { enabled: false, axis: 'x', cells: 4 }),
+          ...(session.staging ?? { enabled: false, axis: 'x', cells: 4, borderWidth: 2, borderColor: '#d7a84a' }),
           ...staging,
         }
       }

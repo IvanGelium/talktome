@@ -521,6 +521,12 @@ function setStagingCells(value: number) {
   })
 }
 
+function setStagingBorderColor(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  if (/^#[0-9a-f]{6}$/i.test(value))
+    updateStaging({ borderColor: value })
+}
+
 function updateGrid(patch: Partial<TabletopGrid>) {
   updateEnvironment({ grid: patch })
 }
@@ -1103,6 +1109,30 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                         :step="1"
                         @update:model-value="(value: number) => setStagingCells(value)"
                       />
+                    </div>
+                  </div>
+                  <div class="grid-2">
+                    <div class="field-group">
+                      <span class="field-label">
+                        {{ t('tabletop.staging_border_width') }} {{ TtApp.state.session.staging.borderWidth }} px
+                      </span>
+                      <UiSlider
+                        :model-value="TtApp.state.session.staging.borderWidth"
+                        theme="tabletop"
+                        :min="0"
+                        :max="12"
+                        :step="1"
+                        @update:model-value="(value: number) => updateStaging({ borderWidth: value })"
+                      />
+                    </div>
+                    <div class="color-row">
+                      <span class="field-label">{{ t('tabletop.staging_border_color') }}</span>
+                      <input
+                        :value="TtApp.state.session.staging.borderColor"
+                        type="color"
+                        class="color-picker"
+                        @input="setStagingBorderColor"
+                      >
                     </div>
                   </div>
                   <div class="empty-hint">

@@ -656,6 +656,8 @@
     "tabletop.stage_fields": "Поля сцены (",
     "tabletop.staging_axis_x": "Правый край (X)",
     "tabletop.staging_axis_y": "Нижний край (Y)",
+    "tabletop.staging_border_color": "Цвет рамки",
+    "tabletop.staging_border_width": "Толщина рамки",
     "tabletop.staging_cells": "Ширина, клеток",
     "tabletop.staging_cut_axis": "Отрезать с края",
     "tabletop.staging_zone": "Staging-зона мастера",

@@ -275,6 +275,8 @@ export interface TabletopStagingConfig {
   enabled: boolean
   axis: 'x' | 'y'
   cells: number
+  borderWidth: number
+  borderColor: string
 }
 
 export interface TabletopSession {
