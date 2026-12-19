@@ -1,6 +1,6 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
-import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, layerHasActiveOperations, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
+import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
@@ -153,7 +153,7 @@ export function validateTabletopCommand(
         return 'Нельзя приписать штрих другому игроку'
       if (stroke.undone)
         return 'Нельзя добавить уже отменённый штрих'
-      if (stroke.tool !== 'pencil' && stroke.tool !== 'eraser')
+      if (stroke.tool !== 'pencil' && stroke.tool !== 'eraser' && stroke.tool !== 'smudge')
         return 'Неизвестная кисть'
       if (stroke.brush !== undefined) {
         const brush = stroke.brush
@@ -235,6 +235,41 @@ export function validateTabletopCommand(
       return null
     }
 
+    case 'fill_drawing': {
+      const operation = cmd.operation
+      if (!operation || typeof operation !== 'object' || operation.kind !== 'fill' || typeof operation.id !== 'string' || !operation.id)
+        return 'Некорректная заливка'
+      if (!session.drawing.layers.some(layer => layer.id === getOperationLayerId(operation)))
+        return 'Слой для заливки не найден'
+      if (operation.authorPeerId && operation.authorPeerId !== actorPeerId)
+        return 'Нельзя приписать заливку другому игроку'
+      if (operation.undone)
+        return 'Нельзя добавить уже отменённую заливку'
+      if (!Number.isFinite(operation.x) || !Number.isFinite(operation.y)
+        || operation.x < 0 || operation.x > 1 || operation.y < 0 || operation.y > 1) {
+        return 'Некорректная точка заливки'
+      }
+      if (typeof operation.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(operation.color))
+        return 'Некорректный цвет заливки'
+      if (!Number.isFinite(operation.opacity) || operation.opacity < 0 || operation.opacity > 1)
+        return 'Некорректная прозрачность заливки'
+      if (!Number.isFinite(operation.tolerance) || operation.tolerance < 0 || operation.tolerance > 1)
+        return 'Некорректный допуск заливки'
+      if (operation.clip !== undefined) {
+        if (!Array.isArray(operation.clip) || operation.clip.length < 3 || operation.clip.length > MAX_DRAWING_LASSO_POINTS)
+          return 'Некорректная область заливки'
+        for (const point of operation.clip) {
+          if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)
+            || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) {
+            return 'Некорректная точка области заливки'
+          }
+        }
+      }
+      if (session.drawing.operations.some(item => item.id === operation.id))
+        return 'Заливка с таким id уже существует'
+      return null
+    }
+
     case 'undo_drawing_operation': {
       if (!session.drawing.operations.some(operation => operation.id === cmd.operationId))
         return 'Действие не найдено'
@@ -298,8 +333,6 @@ export function validateTabletopCommand(
         return 'Слой не найден'
       if (cmd.id === DRAWING_BASE_LAYER_ID)
         return 'Базовый слой удалить нельзя'
-      if (layerHasActiveOperations(session.drawing.operations, cmd.id))
-        return 'Слой не пуст'
       return null
     }
 

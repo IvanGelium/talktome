@@ -4,7 +4,6 @@ import {
   createDrawingDocument,
   DRAWING_BASE_LAYER_ID,
   getOperationLayerId,
-  layerHasActiveOperations,
   normalizeDrawingDocument,
 } from '@/features/drawing/model/drawing'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
@@ -93,7 +92,7 @@ describe('drawing layers', () => {
     })).toBeNull()
   })
 
-  it('protects the base layer and lets non-base layers be removed only when empty', () => {
+  it('protects the base layer and removes a non-base layer together with its content', () => {
     const session = guestSession()
     const top = layer('top')
     applyCommandToSession(session, { type: 'add_drawing_layer', layer: top, afterId: 'base' })
@@ -108,16 +107,14 @@ describe('drawing layers', () => {
         { x: 0.5, y: 0.5, p: 1, dt: 0 },
       ],
     })
-    expect(layerHasActiveOperations(session.drawing.operations, 'top')).toBe(true)
+    session.drawing.redoStacks.guest = ['stroke']
     expect(validateTabletopCommand(session, 'guest', { type: 'remove_drawing_layer', id: DRAWING_BASE_LAYER_ID }))
       .toContain('Базовый')
-    expect(validateTabletopCommand(session, 'guest', { type: 'remove_drawing_layer', id: 'top' }))
-      .toContain('не пуст')
-    session.drawing.operations[0]!.undone = true
     expect(validateTabletopCommand(session, 'guest', { type: 'remove_drawing_layer', id: 'top' })).toBeNull()
     applyCommandToSession(session, { type: 'remove_drawing_layer', id: 'top' })
     expect(session.drawing.layers.map(item => item.id)).toEqual(['base'])
     expect(session.drawing.operations).toEqual([])
+    expect(session.drawing.redoStacks.guest).toEqual([])
   })
 
   it('migrates old unlayered operations into the base layer and validates clip polygons', () => {

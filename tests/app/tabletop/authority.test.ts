@@ -93,6 +93,21 @@ describe('authoritative tabletop validation', () => {
         },
       },
     })).toContain('размер')
+
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'draw_stroke',
+      stroke: {
+        ...stroke,
+        id: 'stroke-5',
+        tool: 'smudge',
+        brush: {
+          color: '#ff0000',
+          size: 200,
+          hardness: 0.8,
+          opacity: 1,
+        },
+      },
+    })).toBeNull()
   })
 
   it('applies a pack interaction restriction only to outsiders', () => {

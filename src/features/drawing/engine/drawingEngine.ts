@@ -1,8 +1,9 @@
 import type { PixelRect } from '@/features/drawing/model/lassoRaster'
 import type { MyPaintWasmModule } from '@/features/drawing/wasm/libmypaint.mjs'
-import type { TabletopDrawingBrushSettings, TabletopDrawingDocument, TabletopDrawingMove, TabletopDrawingOperation, TabletopDrawingPoint, TabletopDrawingStroke, TabletopDrawingTool } from '@/features/tabletop/types/session'
+import type { TabletopDrawingBrushSettings, TabletopDrawingDocument, TabletopDrawingFill, TabletopDrawingMove, TabletopDrawingOperation, TabletopDrawingPoint, TabletopDrawingStroke, TabletopDrawingTool } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getOperationLayerId, hexToHsv } from '@/features/drawing/model/drawing'
+import { DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getOperationLayerId, hexToHsv, MAX_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
+import { renderFill } from '@/features/drawing/model/fill'
 import { rasterizeSelection } from '@/features/drawing/model/lasso'
 import { extractRgbaRegion, renderLassoTransform, unionPixelRects } from '@/features/drawing/model/lassoRaster'
 import createLibMyPaintModule from '@/features/drawing/wasm/libmypaint.mjs'
@@ -135,7 +136,7 @@ export class TabletopDrawingEngine {
       throw new Error('Не удалось создать кисть')
     module._ttmp_brush_from_defaults(brush)
 
-    const size = Math.min(80, Math.max(1, settings.size))
+    const size = Math.min(MAX_DRAWING_BRUSH_SIZE, Math.max(1, settings.size))
     this.setBrushSetting(brush, 'radius_logarithmic', Math.log(size / 2))
     this.setBrushSetting(brush, 'hardness', Math.min(1, Math.max(0, settings.hardness)))
     this.setBrushSetting(brush, 'opaque', Math.min(1, Math.max(0, settings.opacity)))
@@ -148,6 +149,12 @@ export class TabletopDrawingEngine {
     this.setBrushSetting(brush, 'dabs_per_actual_radius', 2.2)
     this.setBrushSetting(brush, 'smudge', 0)
     this.setBrushSetting(brush, 'colorize', 0)
+    if (tool === 'smudge') {
+      this.setBrushSetting(brush, 'smudge', 1)
+      this.setBrushSetting(brush, 'smudge_length', 0.85)
+      this.setBrushSetting(brush, 'smudge_radius_log', 0)
+      this.setBrushSetting(brush, 'smudge_transparency', 0)
+    }
     if (tool !== 'eraser') {
       const hsv = hexToHsv(settings.color)
       this.setBrushSetting(brush, 'color_h', hsv.h)
@@ -359,13 +366,32 @@ export class TabletopDrawingEngine {
     this.appliedIds.add(move.id)
   }
 
+  private applyFillInternal(fill: TabletopDrawingFill, surface: number): void {
+    const base = this.readSurfacePixels(surface)
+    const result = renderFill(base, {
+      x: fill.x,
+      y: fill.y,
+      color: fill.color,
+      opacity: fill.opacity,
+      tolerance: fill.tolerance,
+      clip: fill.clip,
+    })
+    if (!result.rect)
+      return
+    if (!this.writeSurfaceRect(surface, result.pixels, result.rect))
+      return
+    this.appliedIds.add(fill.id)
+  }
+
   private applyOperationInternal(operation: TabletopDrawingOperation): void {
     const layerId = getOperationLayerId(operation)
     const surface = this.ensureSurface(layerId)
     if (operation.kind === 'stroke')
       this.applyStrokeInternal(operation, surface)
-    else
+    else if (operation.kind === 'lasso_move')
       this.applyLassoMoveInternal(operation, surface)
+    else
+      this.applyFillInternal(operation, surface)
     this.appliedIds.add(operation.id)
   }
 

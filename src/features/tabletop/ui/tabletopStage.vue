@@ -42,6 +42,10 @@ const artInterfaceVisible = computed(() => TtApp.state.activeTool === 'paint')
 const artLayers = computed(() => [
   ...(TtApp.state.session?.drawing.layers ?? []),
 ].reverse())
+const artistUsesColor = computed(() => ['pencil', 'fill'].includes(TtApp.state.drawingTool))
+const artistUsesBrushSize = computed(() => ['pencil', 'eraser', 'smudge'].includes(TtApp.state.drawingTool))
+const artistUsesOpacity = computed(() => ['pencil', 'eraser', 'smudge', 'fill'].includes(TtApp.state.drawingTool))
+const artistUsesStabilization = computed(() => ['pencil', 'eraser', 'smudge'].includes(TtApp.state.drawingTool))
 const isHost = computed(() => {
   const session = TtApp.state.session
   return Boolean(session && session.hostPeerId === userStore.profile.value?.id)
@@ -132,7 +136,7 @@ function setDrawingLayerOpacity(id: string, event: Event) {
   const value = Number((event.target as HTMLInputElement).value)
   if (Number.isFinite(value)) {
     TtApp.updateDrawingLayer(id, {
-      opacity: Math.min(1, Math.max(0, value)),
+      opacity: Math.min(1, Math.max(0, value / 100)),
     })
   }
 }
@@ -141,6 +145,12 @@ function setBrushColor(event: Event) {
   const value = (event.target as HTMLInputElement).value
   if (/^#[0-9a-f]{6}$/i.test(value))
     TtApp.state.drawingBrush.color = value
+}
+
+function setFillTolerance(event: Event) {
+  const value = Number((event.target as HTMLInputElement).value)
+  if (Number.isFinite(value))
+    TtApp.state.drawingFillTolerance = Math.min(1, Math.max(0, value))
 }
 
 async function saveCurrentSession() {
@@ -464,6 +474,24 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           <button
             type="button"
             class="artist-tool"
+            :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'smudge' }"
+            title="Smudge — смешивает цвета под кистью"
+            @click="TtApp.setDrawingTool('smudge')"
+          >
+            Смаз
+          </button>
+          <button
+            type="button"
+            class="artist-tool"
+            :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'fill' }"
+            title="Заливка замкнутой области"
+            @click="TtApp.setDrawingTool('fill')"
+          >
+            Заливка
+          </button>
+          <button
+            type="button"
+            class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'lasso' }"
             @click="TtApp.setDrawingTool('lasso')"
           >
@@ -489,7 +517,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             <input
               type="color"
               :value="TtApp.state.drawingBrush.color"
-              :disabled="TtApp.state.drawingTool !== 'pencil'"
+              :disabled="!artistUsesColor"
               @input="setBrushColor"
             >
             <code>{{ TtApp.state.drawingBrush.color.toUpperCase() }}</code>
@@ -503,7 +531,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             :max="MAX_DRAWING_BRUSH_SIZE"
             step="1"
             :value="TtApp.state.drawingBrush.size"
-            :disabled="TtApp.state.drawingTool === 'lasso'"
+            :disabled="!artistUsesBrushSize"
             @input="setBrushNumber('size', $event)"
           >
         </label>
@@ -515,7 +543,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             max="1"
             step="0.05"
             :value="TtApp.state.drawingBrush.hardness"
-            :disabled="TtApp.state.drawingTool === 'lasso'"
+            :disabled="!artistUsesBrushSize"
             @input="setBrushNumber('hardness', $event)"
           >
         </label>
@@ -527,7 +555,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             max="1"
             step="0.05"
             :value="TtApp.state.drawingBrush.opacity"
-            :disabled="TtApp.state.drawingTool === 'lasso'"
+            :disabled="!artistUsesOpacity"
             @input="setBrushNumber('opacity', $event)"
           >
         </label>
@@ -539,11 +567,25 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             max="1"
             step="0.05"
             :value="TtApp.state.drawingBrush.stabilization ?? 0"
-            :disabled="TtApp.state.drawingTool === 'lasso'"
+            :disabled="!artistUsesStabilization"
             @input="setBrushNumber('stabilization', $event)"
           >
         </label>
 
+        <label v-if="TtApp.state.drawingTool === 'fill'" class="artist-field">
+          <span>Допуск заливки <b>{{ Math.round(TtApp.state.drawingFillTolerance * 100) }}%</b></span>
+          <input
+            type="range"
+            min="0"
+            max="0.5"
+            step="0.01"
+            :value="TtApp.state.drawingFillTolerance"
+            @input="setFillTolerance"
+          >
+        </label>
+        <div v-if="TtApp.state.drawingTool === 'smudge'" class="artist-hint">
+          Смаз смешивает цвета существующего рисунка. Непрозрачность управляет силой смешивания.
+        </div>
         <div v-if="TtApp.state.drawingTool === 'lasso'" class="artist-hint">
           Обведите область. Затем тяните внутри — перемещение, за угловые ручки — масштаб,
           за оранжевую ручку — поворот. После обводки выделение остаётся активной областью:
@@ -633,7 +675,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
               <button
                 type="button"
                 class="artist-layer__icon artist-layer__delete"
-                title="Удалить слой (только пустой; базовый удалить нельзя)"
+                title="Удалить слой (базовый удалить нельзя)"
                 :disabled="!TtApp.canRemoveDrawingLayer(layer.id)"
                 @click.stop="TtApp.removeDrawingLayer(layer.id)"
               >
@@ -655,7 +697,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           </div>
         </div>
         <div class="artist-note">
-          Слой с контентными штрихами удалить нельзя. Базовый слой остаётся всегда.
+          Базовый слой остаётся всегда. Остальные слои можно удалить вместе с содержимым.
         </div>
       </aside>
     </div>

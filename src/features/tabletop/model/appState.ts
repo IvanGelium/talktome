@@ -44,9 +44,10 @@ export interface TabletopAppState {
   localPeerId: string
   localNickname?: string
   activeTool: 'hand' | 'paint' | 'ruler'
-  drawingTool: 'pencil' | 'eraser' | 'lasso' | 'eyedropper'
+  drawingTool: 'pencil' | 'eraser' | 'smudge' | 'lasso' | 'fill' | 'eyedropper'
   drawingBrush: TabletopDrawingBrushSettings
   activeDrawingLayerId: string
+  drawingFillTolerance: number
   selectedIds: string[]
   contextMenu: ContextMenuState
   ghostMove: GhostMoveState

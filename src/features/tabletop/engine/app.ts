@@ -4,11 +4,11 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingLayer, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingFill, TabletopDrawingLayer, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { reactive, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
-import { createDrawingDocument, createDrawingLayer, createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, layerHasActiveOperations, MAX_DRAWING_LASSO_POINTS, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
+import { createDrawingDocument, createDrawingLayer, createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, MAX_DRAWING_LASSO_POINTS, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
 import { getLassoCenter, getLassoFramePoints, getTransformedLassoPoints, IDENTITY_LASSO_TRANSFORM, isIdentityLassoTransform, LASSO_ASPECT, normalizeLassoRotation, pointInPolygon, transformLassoPoint } from '@/features/drawing/model/lasso'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
@@ -56,6 +56,7 @@ class TabletopApplication {
     drawingTool: 'pencil',
     drawingBrush: { ...DEFAULT_DRAWING_BRUSH },
     activeDrawingLayerId: DRAWING_BASE_LAYER_ID,
+    drawingFillTolerance: 0.12,
     selectedIds: [],
     contextMenu: {
       visible: false,
@@ -115,7 +116,7 @@ class TabletopApplication {
   drawing = new TabletopDrawingEngine()
   private drawingStroke: { stroke: TabletopDrawingStroke, lastEventTime: number } | null = null
   private drawingStabilized: Vec2 | null = null
-  private drawingToolBeforeEyedropper: 'pencil' | 'eraser' | 'lasso' = 'pencil'
+  private drawingToolBeforeEyedropper: Exclude<TabletopAppState['drawingTool'], 'eyedropper'> = 'pencil'
   private lassoDraft: Vec2[] | null = null
   private lassoSelection: Vec2[] | null = null
   private lassoTransform: LassoTransform = { ...IDENTITY_LASSO_TRANSFORM }
@@ -301,6 +302,12 @@ class TabletopApplication {
       })
       return
     }
+    if (cmd.type === 'fill_drawing') {
+      void this.drawing.applyCommittedOperation(cmd.operation).catch((error) => {
+        console.error('[Drawing] Не удалось применить заливку:', error)
+      })
+      return
+    }
     if (cmd.type === 'add_drawing_layer' || cmd.type === 'remove_drawing_layer') {
       this.ensureActiveDrawingLayer()
       this.syncDrawingDocument()
@@ -407,13 +414,47 @@ class TabletopApplication {
     const session = this.state.session
     if (!session || id === DRAWING_BASE_LAYER_ID)
       return false
-    return !layerHasActiveOperations(session.drawing.operations, id)
+    return true
+  }
+
+  private fillDrawingAt(world: Vec2): void {
+    const session = this.state.session
+    const point = this.normalizeDrawingWorld(world)
+    if (!session || !point)
+      return
+    const clip = this.lassoSelection
+      ? getTransformedLassoPoints(this.lassoSelection, this.lassoTransform)
+      : undefined
+    const operation: TabletopDrawingFill = {
+      id: crypto.randomUUID(),
+      kind: 'fill',
+      layerId: this.state.activeDrawingLayerId,
+      authorPeerId: this.state.localPeerId,
+      x: point.x,
+      y: point.y,
+      color: this.state.drawingBrush.color,
+      opacity: this.state.drawingBrush.opacity,
+      tolerance: this.state.drawingFillTolerance,
+      clip,
+    }
+    void (async () => {
+      await this.drawing.applyCommittedOperation(operation)
+      const applied = await this.dispatch({ type: 'fill_drawing', operation })
+      if (!applied)
+        this.syncDrawingDocument()
+    })().catch((error) => {
+      console.error('[Drawing] Не удалось выполнить заливку:', error)
+    })
   }
 
   beginDrawingStroke(world: { x: number, y: number }, pressure: number, eventTime: number): void {
     const session = this.state.session
     if (!session)
       return
+    if (this.state.drawingTool === 'fill') {
+      this.fillDrawingAt(world)
+      return
+    }
     if (this.state.drawingTool === 'eyedropper') {
       const normalized = this.normalizeDrawingWorld(world)
       if (normalized) {

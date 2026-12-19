@@ -5,6 +5,7 @@ import type {
   PlacedField,
   PlacedStack,
   SpawnedPack,
+  TabletopDrawingFill,
   TabletopDrawingLayer,
   TabletopDrawingMove,
   TabletopDrawingStroke,
@@ -144,6 +145,10 @@ export type TabletopCommand
   | {
     type: 'move_drawing_selection'
     operation: TabletopDrawingMove
+  }
+  | {
+    type: 'fill_drawing'
+    operation: TabletopDrawingFill
   }
   | {
     type: 'undo_drawing_operation'
@@ -616,6 +621,13 @@ export function applyCommandToSession(
     }
 
     case 'move_drawing_selection': {
+      session.drawing.operations.push(cmd.operation)
+      if (cmd.operation.authorPeerId)
+        session.drawing.redoStacks[cmd.operation.authorPeerId] = []
+      break
+    }
+
+    case 'fill_drawing': {
       session.drawing.operations.push(cmd.operation)
       if (cmd.operation.authorPeerId)
         session.drawing.redoStacks[cmd.operation.authorPeerId] = []

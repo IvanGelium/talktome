@@ -19,6 +19,7 @@ function makeState(): TabletopAppState {
       opacity: 1,
     },
     activeDrawingLayerId: 'base',
+    drawingFillTolerance: 0.12,
     selectedIds: [],
     contextMenu: {
       visible: false,

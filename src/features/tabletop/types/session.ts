@@ -60,7 +60,7 @@ export interface TabletopLightingConfig {
   lights: TabletopLightSettings[]
 }
 
-export type TabletopDrawingTool = 'pencil' | 'eraser'
+export type TabletopDrawingTool = 'pencil' | 'eraser' | 'smudge'
 
 export interface TabletopDrawingPoint {
   x: number // нормализованная координата стола 0..1
@@ -109,7 +109,23 @@ export interface TabletopDrawingMove {
   scale?: number
 }
 
-export type TabletopDrawingOperation = TabletopDrawingStroke | TabletopDrawingMove
+export interface TabletopDrawingFill {
+  id: string
+  kind: 'fill'
+  layerId?: string
+  authorPeerId?: string
+  undone?: boolean
+  /** Точка-затравка в нормализованных координатах стола. */
+  x: number
+  y: number
+  color: string
+  opacity: number
+  /** Допуск сравнения цветов 0..1. */
+  tolerance: number
+  clip?: Vec2[]
+}
+
+export type TabletopDrawingOperation = TabletopDrawingStroke | TabletopDrawingMove | TabletopDrawingFill
 
 export interface TabletopDrawingLayer {
   id: string
