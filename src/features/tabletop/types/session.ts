@@ -183,6 +183,25 @@ export interface PlacedField {
   locked: boolean // защита от случайного сдвига во время игры
 }
 
+export type TabletopFrameContentType = 'text' | 'image'
+
+export interface TabletopFrame {
+  instanceId: string
+  entityType: 'frame'
+  name: string
+  worldPos: Vec2
+  /** Только целые клетки-юниты. */
+  size: Vec2
+  rotation: number
+  zIndex: number
+  color: string
+  contentType: TabletopFrameContentType
+  /** Исходный текст. Отображается только запечённая в imageAssetKey версия. */
+  text: string
+  /** Запечённая текстура текста или вставленная картинка. */
+  imageAssetKey?: string
+}
+
 export interface PlacedChip {
   packInstanceId: string
   instanceId: string
@@ -273,6 +292,7 @@ export interface TabletopSession {
 
   // Содержимое стола
   fields: PlacedField[]
+  frames: TabletopFrame[]
   chips: PlacedChip[]
   stacks: PlacedStack[]
   hands: Record<string, HandItem[]>

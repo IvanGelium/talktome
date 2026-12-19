@@ -314,7 +314,7 @@ function playMoveEntitiesSound(
 ) {
   const counts: Record<EntitySoundType, number> = { card: 0, chip: 0, field: 0 }
   for (const update of cmd.updates) {
-    if (update.kind === 'field') {
+    if (update.kind === 'field' || update.kind === 'frame') {
       counts.field += 1
       continue
     }

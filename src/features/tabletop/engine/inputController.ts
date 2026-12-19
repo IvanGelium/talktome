@@ -17,7 +17,7 @@ interface SelectionBox {
 
 interface RotatingTarget {
   id: string
-  kind: 'chip' | 'field' | 'stack'
+  kind: 'chip' | 'field' | 'frame' | 'stack'
   center: Vec2
   initialRotation: number
   currentRotation: number
@@ -298,7 +298,7 @@ export class TabletopInputController {
       const hit = hitTestTopEntity(this.host.state.session, world, { ignoreLockedFields: true })
 
       if (hit) {
-        const allowed = hit.kind === 'field'
+        const allowed = hit.kind === 'field' || hit.kind === 'frame'
           ? isGameMaster(this.host.state.session, this.host.state.localPeerId)
           : canInteractWithChip(this.host.state.session, this.host.state.localPeerId, hit.item)
 
@@ -352,7 +352,7 @@ export class TabletopInputController {
             this.host.state.selectedIds = [hit.id]
           }
 
-          const center = hit.kind === 'field'
+          const center = hit.kind === 'field' || hit.kind === 'frame'
             ? { x: hit.item.worldPos.x + hit.item.size.x * 0.5, y: hit.item.worldPos.y + hit.item.size.y * 0.5 }
             : { x: hit.item.worldPos.x, y: hit.item.worldPos.y }
 
@@ -500,6 +500,11 @@ export class TabletopInputController {
         if (f)
           f.rotation = snappedDeg
       }
+      else if (this.rotatingTarget.kind === 'frame') {
+        const f = this.host.state.session.frames.find(item => item.instanceId === this.rotatingTarget!.id)
+        if (f)
+          f.rotation = snappedDeg
+      }
       return
     }
 
@@ -590,6 +595,11 @@ export class TabletopInputController {
           if (f)
             f.rotation = initialRotation
         }
+        else if (kind === 'frame') {
+          const f = this.host.state.session.frames.find(item => item.instanceId === id)
+          if (f)
+            f.rotation = initialRotation
+        }
         this.host.dispatch({
           type: 'rotate_entities',
           updates: [
@@ -604,7 +614,7 @@ export class TabletopInputController {
       const hits = hitTestBox(this.host.state.session, this.selectionBox.start, this.selectionBox.end)
       const allowedIds = hits
         .filter((h) => {
-          if (h.kind === 'field')
+          if (h.kind === 'field' || h.kind === 'frame')
             return isGameMaster(this.host.state.session!, this.host.state.localPeerId)
           const item = h.kind === 'chip'
             ? this.host.state.session!.chips.find(c => c.instanceId === h.id)

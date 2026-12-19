@@ -26,7 +26,7 @@ export interface GamepackChipBackTemplate {
   visual: ChipSideConfig
 }
 
-export type EntityCategory = 'chip' | 'card' | 'field'
+export type EntityCategory = 'chip' | 'card' | 'field' | 'frame'
 
 export interface GamepackChipTemplate {
   id: string

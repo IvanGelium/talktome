@@ -51,6 +51,7 @@ export function createDefaultSession(
     playerSlots: createPlayerSlots(hostPeerId, hostNickname, hostAvatarId),
     teams: [],
     fields: [],
+    frames: [],
     chips: [],
     stacks: [],
     hands: {},

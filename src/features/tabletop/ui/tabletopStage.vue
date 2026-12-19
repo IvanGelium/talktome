@@ -27,6 +27,9 @@ const viewportRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const showSettings = ref(false)
 const showPackPicker = ref(false)
+const showEntityPicker = ref(false)
+const singleEntityChoice = ref('')
+const framePasteBusy = ref(false)
 const showLoadSessions = ref(false)
 const availablePacks = ref<TabletopGamepack[]>([])
 const savedSessions = ref<TabletopSession[]>([])
@@ -50,6 +53,33 @@ const isHost = computed(() => {
   const session = TtApp.state.session
   return Boolean(session && session.hostPeerId === userStore.profile.value?.id)
 })
+const selectedFrame = computed(() => {
+  const session = TtApp.state.session
+  if (!session || TtApp.state.selectedIds.length !== 1)
+    return null
+  return session.frames.find(frame => frame.instanceId === TtApp.state.selectedIds[0]) ?? null
+})
+const singleEntityOptions = computed(() => {
+  const options: Array<{ label: string, value: string }> = []
+  for (const pack of availablePacks.value) {
+    for (const template of pack.fieldTemplates ?? []) {
+      options.push({
+        label: `${pack.name} → поле «${template.name}»`,
+        value: `field|${pack.id}|${template.id}`,
+      })
+    }
+    for (const template of pack.chips ?? []) {
+      const kind = template.entityType === 'card'
+        ? 'карта'
+        : 'фишка'
+      options.push({
+        label: `${pack.name} → ${kind} «${template.name}»`,
+        value: `chip|${pack.id}|${template.id}`,
+      })
+    }
+  }
+  return options
+})
 const connectedPlayers = computed(() => {
   const profile = userStore.profile.value
   const list = profile
@@ -67,6 +97,7 @@ const connectedPlayers = computed(() => {
 })
 
 onMounted(async () => {
+  window.addEventListener('paste', handleFramePaste)
   TtApp.setViewportElement(viewportRef.value)
   await ensureDefaultGamepacks()
   if (canvasRef.value) {
@@ -75,6 +106,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('paste', handleFramePaste)
   TtApp.unmount()
 })
 
@@ -272,6 +304,117 @@ function isPlayerConnected(peerId: string | null): boolean {
 
 function getSelectedField() {
   return TtApp.state.session?.fields.find(f => f.instanceId === selectedFieldId.value) ?? null
+}
+
+function selectFrame(instanceId: string) {
+  selectedFieldId.value = null
+  TtApp.state.selectedIds = [instanceId]
+}
+
+function handleCreateFrame() {
+  if (!isHost.value)
+    return
+  TtApp.createFrame()
+  selectedFieldId.value = null
+}
+
+function setFrameColor(event: Event) {
+  const frame = selectedFrame.value
+  const value = (event.target as HTMLInputElement).value
+  if (frame && /^#[0-9a-f]{6}$/i.test(value))
+    TtApp.updateFrame(frame.instanceId, { color: value })
+}
+
+function setFrameSize(axis: 'x' | 'y', event: Event) {
+  const frame = selectedFrame.value
+  const input = event.target as HTMLInputElement
+  const value = Number(input.value)
+  if (!frame)
+    return
+  if (!Number.isInteger(value) || value < 1 || value > 200) {
+    input.value = String(frame.size[axis])
+    return
+  }
+  TtApp.updateFrame(frame.instanceId, {
+    size: { ...frame.size, [axis]: value },
+  })
+}
+
+function isTextEditingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  return Boolean(element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA'
+    || element.tagName === 'SELECT' || element.isContentEditable))
+}
+
+async function handleFramePaste(event: ClipboardEvent) {
+  if (event.defaultPrevented || framePasteBusy.value || !isHost.value)
+    return
+  if (TtApp.state.activeTool !== 'hand')
+    return
+  const frame = selectedFrame.value
+  if (!frame || isTextEditingTarget(event.target))
+    return
+  const data = event.clipboardData
+  if (!data)
+    return
+  const imageItem = Array.from(data.items ?? [])
+    .find(item => item.kind === 'file' && item.type.startsWith('image/'))
+  const file = imageItem?.getAsFile()
+    ?? Array.from(data.files ?? []).find(item => item.type.startsWith('image/'))
+    ?? null
+  const text = data.getData('text/plain') ?? ''
+  if (!file && !text.trim())
+    return
+  event.preventDefault()
+  framePasteBusy.value = true
+  try {
+    if (file) {
+      const applied = await TtApp.pasteFrameImage(frame.instanceId, file)
+      if (applied)
+        toast.show('Изображение вставлено во фрейм', 'success')
+      else
+        toast.show('Не удалось вставить изображение', 'error')
+    }
+    else {
+      const applied = await TtApp.pasteFrameText(frame.instanceId, text)
+      if (applied)
+        toast.show('Текст вставлен во фрейм', 'success')
+      else
+        toast.show('Не удалось вставить текст', 'error')
+    }
+  }
+  catch (error) {
+    console.error('[Tabletop] Не удалось вставить содержимое во фрейм:', error)
+    toast.show(error instanceof Error
+      ? error.message
+      : 'Не удалось вставить содержимое', 'error')
+  }
+  finally {
+    framePasteBusy.value = false
+  }
+}
+
+async function openEntityPicker() {
+  if (!isHost.value)
+    return
+  availablePacks.value = await tabletopDbService.getAllPacks()
+  showEntityPicker.value = !showEntityPicker.value
+  singleEntityChoice.value = ''
+}
+
+function handleSpawnSingleEntity() {
+  if (!isHost.value || !singleEntityChoice.value)
+    return
+  const [kind, packId, templateId] = singleEntityChoice.value.split('|')
+  const pack = availablePacks.value.find(item => item.id === packId)
+  if (!pack || !kind || !templateId)
+    return
+  if (kind === 'field')
+    TtApp.spawnSingleFieldFromPack(pack, templateId)
+  else
+    TtApp.spawnSingleChipFromPack(pack, templateId)
+  showEntityPicker.value = false
+  singleEntityChoice.value = ''
 }
 
 type EnvironmentPatch = Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'lighting'>> & {
@@ -1043,8 +1186,30 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 <!-- Секция игровых полей -->
                 <div class="section-header">
                   <span class="settings-title">Игровые поля</span>
-                  <UiButton theme="tabletop" @click="openPackPicker">
-                    + Пак
+                  <div class="section-actions">
+                    <UiButton theme="tabletop" @click="openEntityPicker">
+                      Показать сущность
+                    </UiButton>
+                    <UiButton theme="tabletop" @click="openPackPicker">
+                      + Пак
+                    </UiButton>
+                  </div>
+                </div>
+
+                <!-- Выбор одиночной сущности из сохранённых паков -->
+                <div v-if="showEntityPicker" class="pack-picker entity-picker-row">
+                  <UiSelect
+                    v-model="singleEntityChoice"
+                    theme="tabletop"
+                    :options="singleEntityOptions"
+                    placeholder="Выберите сущность"
+                  />
+                  <UiButton
+                    theme="tabletop"
+                    :disabled="!singleEntityChoice"
+                    @click="handleSpawnSingleEntity"
+                  >
+                    Вывести
                   </UiButton>
                 </div>
 
@@ -1154,6 +1319,85 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                         @change="setFieldNumber('zIndex', $event)"
                       >
                     </label>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <details class="drawer-accordion">
+              <summary class="drawer-accordion__summary">
+                <span class="drawer-accordion__label">Фреймы</span>
+                <span class="players-count">{{ TtApp.state.session.frames.length }} фр.</span>
+                <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+              </summary>
+              <div class="drawer-accordion__body">
+                <div class="section-header">
+                  <span class="settings-title">Текст и изображения на столе</span>
+                  <UiButton theme="tabletop" @click="handleCreateFrame">
+                    + Фрейм
+                  </UiButton>
+                </div>
+                <div class="empty-hint">
+                  Создайте фрейм, выберите его на столе и нажмите Ctrl/Cmd+V.
+                  Текст сразу запекается в изображение; заменить содержимое можно только новой вставкой.
+                </div>
+                <div v-if="TtApp.state.session.frames.length > 0" class="fields-list">
+                  <div
+                    v-for="frame in TtApp.state.session.frames"
+                    :key="frame.instanceId"
+                    class="list-item-row"
+                    :class="{ active: selectedFrame?.instanceId === frame.instanceId }"
+                    @click="selectFrame(frame.instanceId)"
+                  >
+                    <span class="item-name">
+                      {{ frame.name }} · {{ frame.size.x }}×{{ frame.size.y }}
+                      {{ frame.contentType === 'text' ? (frame.text ? '· текст' : '· пусто') : '· изображение' }}
+                    </span>
+                    <button class="delete-btn" @click.stop="TtApp.removeFrame(frame.instanceId)">
+                      ×
+                    </button>
+                  </div>
+                </div>
+                <div v-if="selectedFrame" class="selected-field-controls">
+                  <div class="color-row">
+                    <span class="field-label">Цвет фрейма</span>
+                    <input
+                      type="color"
+                      class="color-picker"
+                      :value="selectedFrame.color"
+                      @input="setFrameColor"
+                    >
+                  </div>
+                  <div class="grid-2">
+                    <label class="field-group">
+                      <span class="field-label">Ширина (юниты)</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="200"
+                        step="1"
+                        class="num-input"
+                        :value="selectedFrame.size.x"
+                        @change="setFrameSize('x', $event)"
+                      >
+                    </label>
+                    <label class="field-group">
+                      <span class="field-label">Высота (юниты)</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="200"
+                        step="1"
+                        class="num-input"
+                        :value="selectedFrame.size.y"
+                        @change="setFrameSize('y', $event)"
+                      >
+                    </label>
+                  </div>
+                  <div class="empty-hint">
+                    {{ selectedFrame.contentType === 'text'
+                      ? (selectedFrame.text ? 'Текст запечён. Замена — новой вставкой текста.' : 'Пусто. Вставьте изображение или текст через Ctrl/Cmd+V.')
+                      : 'Изображение вставлено. Замена — новой вставкой.' }}
                   </div>
                 </div>
               </div>
@@ -1856,6 +2100,18 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.entity-picker-row {
+  flex-direction: row;
+  align-items: center;
 }
 
 .settings-body {

@@ -1,0 +1,188 @@
+import type { PlacedChip, PlacedField, TabletopFrame } from '@/features/tabletop/types/session'
+import { describe, expect, it } from 'vitest'
+import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
+import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
+import { hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
+import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
+import { fitFrameToImage, frameTextTint, isFrameSize, wrapFrameTextLines } from '@/features/tabletop/model/frame'
+
+function makeFrame(id = 'frame-1', patch: Partial<TabletopFrame> = {}): TabletopFrame {
+  return {
+    instanceId: id,
+    entityType: 'frame',
+    name: 'Фрейм',
+    worldPos: { x: 0, y: 0 },
+    size: { x: 8, y: 11 },
+    rotation: 0,
+    zIndex: 0,
+    color: '#f2ead8',
+    contentType: 'text',
+    text: '',
+    ...patch,
+  }
+}
+
+function sessionWithGuest() {
+  const session = createDefaultSession('host')
+  session.playerSlots[1]!.peerId = 'guest'
+  return session
+}
+
+describe('frame model', () => {
+  it('fits images to integer sizes with a maximum side of 10 units', () => {
+    expect(fitFrameToImage(300, 150)).toEqual({ x: 10, y: 5 })
+    expect(fitFrameToImage(100, 300)).toEqual({ x: 3, y: 10 })
+    expect(fitFrameToImage(10000, 1)).toEqual({ x: 10, y: 1 })
+    expect(Object.values(fitFrameToImage(733, 971)).every(Number.isInteger)).toBe(true)
+    expect(isFrameSize({ x: 8, y: 11 })).toBe(true)
+    expect(isFrameSize({ x: 8.5, y: 11 })).toBe(false)
+  })
+
+  it('wraps text by words, preserves paragraphs, and breaks overly long words', () => {
+    expect(wrapFrameTextLines('one two three', value => value.length, 8)).toEqual(['one two', 'three'])
+    expect(wrapFrameTextLines('a\n\nb', value => value.length, 8)).toEqual(['a', '', 'b'])
+    expect(wrapFrameTextLines('abcdefghij', value => value.length, 4)).toEqual(['abcd', 'efgh', 'ij'])
+  })
+
+  it('chooses a contrasting text tint for frame colors', () => {
+    expect(frameTextTint('#f2ead8')[0]).toBeLessThan(0.5)
+    expect(frameTextTint('#24334d')[0]).toBeGreaterThan(0.5)
+  })
+})
+
+describe('frame commands', () => {
+  it('allows only the master to add, update, remove, move, and rotate frames', () => {
+    const session = sessionWithGuest()
+    const frame = makeFrame()
+    expect(validateTabletopCommand(session, 'host', { type: 'add_frame', frame })).toBeNull()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'add_frame',
+      frame: makeFrame('frame-2'),
+    }))
+      .toContain('только мастер')
+    applyCommandToSession(session, { type: 'add_frame', frame })
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'update_frame',
+      id: frame.instanceId,
+      patch: { color: '#000000' },
+    })).toContain('только мастер')
+    expect(validateTabletopCommand(session, 'host', {
+      type: 'update_frame',
+      id: frame.instanceId,
+      patch: {
+        size: { x: 8.5, y: 11 },
+      },
+    })).toContain('целым')
+    expect(validateTabletopCommand(session, 'host', {
+      type: 'update_frame',
+      id: frame.instanceId,
+      patch: {
+        size: { x: 10, y: 5 },
+        text: 'привет',
+      },
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'move_entities',
+      updates: [
+        {
+          id: frame.instanceId,
+          kind: 'frame',
+          x: 1,
+          y: 2,
+        },
+      ],
+    })).toContain('только мастер')
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'rotate_entities',
+      updates: [
+        { id: frame.instanceId, kind: 'frame', rotation: 45 },
+      ],
+    })).toContain('только мастер')
+    expect(validateTabletopCommand(session, 'guest', { type: 'remove_frame', instanceId: frame.instanceId }))
+      .toContain('только мастер')
+  })
+
+  it('applies frame lifecycle, inverse undo, and transform commands', () => {
+    const session = sessionWithGuest()
+    const frame = makeFrame('frame-a')
+    applyCommandToSession(session, { type: 'add_frame', frame })
+    expect(session.frames).toHaveLength(1)
+    expect(buildInverseCommand(session, {
+      type: 'add_frame',
+      frame: makeFrame('frame-b'),
+    }))
+      .toEqual({ type: 'remove_frame', instanceId: 'frame-b' })
+    expect(buildInverseCommand(session, { type: 'remove_frame', instanceId: 'frame-a' }))
+      .toMatchObject({
+        type: 'add_frame',
+        frame: { instanceId: 'frame-a' },
+      })
+
+    applyCommandToSession(session, {
+      type: 'update_frame',
+      id: 'frame-a',
+      patch: { text: 'hello', contentType: 'text' },
+    })
+    expect(session.frames[0]).toMatchObject({ text: 'hello', contentType: 'text' })
+    applyCommandToSession(session, {
+      type: 'move_entities',
+      updates: [
+        {
+          id: 'frame-a',
+          kind: 'frame',
+          x: 5,
+          y: 6,
+        },
+      ],
+    })
+    applyCommandToSession(session, {
+      type: 'rotate_entities',
+      updates: [
+        { id: 'frame-a', kind: 'frame', rotation: 45 },
+      ],
+    })
+    expect(session.frames[0]).toMatchObject({
+      worldPos: { x: 5, y: 6 },
+      rotation: 45,
+    })
+
+    applyCommandToSession(session, { type: 'remove_frame', instanceId: 'frame-a' })
+    expect(session.frames).toEqual([])
+  })
+
+  it('hit-tests frames above fields and below chips', () => {
+    const session = createDefaultSession('host')
+    const field: PlacedField = {
+      instanceId: 'field-1',
+      packInstanceId: '',
+      name: 'Поле',
+      fieldAssetKey: 'asset',
+      patternType: 'stretch',
+      worldPos: { x: 0, y: 0 },
+      size: { x: 12, y: 12 },
+      rotation: 0,
+      zIndex: 0,
+      locked: false,
+    }
+    const frame = makeFrame('frame-1', {
+      worldPos: { x: 0, y: 0 },
+      size: { x: 8, y: 11 },
+    })
+    const chip = {
+      instanceId: 'chip-1',
+      entityType: 'chip',
+      worldPos: { x: 4, y: 5 },
+      rotation: 0,
+      config: { aspectW: 2, aspectH: 2, scale: 1 },
+      zIndex: 0,
+    } as unknown as PlacedChip
+    session.fields.push(field)
+    session.frames.push(frame)
+    session.chips.push(chip)
+    expect(hitTestTopEntity(session, { x: 4, y: 5 }, { ignoreLockedFields: true })?.kind).toBe('chip')
+    session.chips = []
+    expect(hitTestTopEntity(session, { x: 4, y: 5 }, { ignoreLockedFields: true })?.kind).toBe('frame')
+    session.frames = []
+    expect(hitTestTopEntity(session, { x: 4, y: 5 }, { ignoreLockedFields: true })?.kind).toBe('field')
+  })
+})

@@ -1,10 +1,11 @@
-import type { PlacedChip, PlacedField, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopFrame, TabletopSession } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 
 export type HitTarget
   = | { kind: 'chip', id: string, item: PlacedChip }
     | { kind: 'stack', id: string, item: PlacedStack }
     | { kind: 'field', id: string, item: PlacedField }
+    | { kind: 'frame', id: string, item: TabletopFrame }
 
 /**
  * Проверка попадания точки мира в повернутый вокруг центра прямоугольник
@@ -61,7 +62,18 @@ export function hitTestTopEntity(
     }
   }
 
-  // 3. Проверяем игровые поля сверху вниз по zIndex
+  // 3. Фреймы находятся над полями, сеткой и рисованием, но под фишками/стопками.
+  const sortedFrames = [...session.frames].sort((a, b) => b.zIndex - a.zIndex)
+  for (const frame of sortedFrames) {
+    const center = {
+      x: frame.worldPos.x + frame.size.x * 0.5,
+      y: frame.worldPos.y + frame.size.y * 0.5,
+    }
+    if (isPointInRotatedRect(worldPoint, center, frame.size.x, frame.size.y, frame.rotation))
+      return { kind: 'frame', id: frame.instanceId, item: frame }
+  }
+
+  // 4. Проверяем игровые поля сверху вниз по zIndex
   const sortedFields = [...session.fields].sort((a, b) => b.zIndex - a.zIndex)
   for (const field of sortedFields) {
     if (options?.ignoreLockedFields && field.locked)
@@ -85,13 +97,13 @@ export function hitTestBox(
   session: TabletopSession,
   boxStart: Vec2,
   boxEnd: Vec2,
-): Array<{ kind: 'chip' | 'stack' | 'field', id: string }> {
+): Array<{ kind: 'chip' | 'stack' | 'field' | 'frame', id: string }> {
   const minX = Math.min(boxStart.x, boxEnd.x)
   const maxX = Math.max(boxStart.x, boxEnd.x)
   const minY = Math.min(boxStart.y, boxEnd.y)
   const maxY = Math.max(boxStart.y, boxEnd.y)
 
-  const hits: Array<{ kind: 'chip' | 'stack' | 'field', id: string }> = []
+  const hits: Array<{ kind: 'chip' | 'stack' | 'field' | 'frame', id: string }> = []
 
   for (const chip of session.chips) {
     if (
@@ -113,6 +125,13 @@ export function hitTestBox(
     ) {
       hits.push({ kind: 'stack', id: stack.instanceId })
     }
+  }
+
+  for (const frame of session.frames) {
+    const cx = frame.worldPos.x + frame.size.x * 0.5
+    const cy = frame.worldPos.y + frame.size.y * 0.5
+    if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY)
+      hits.push({ kind: 'frame', id: frame.instanceId })
   }
 
   for (const field of session.fields) {

@@ -2,6 +2,7 @@ import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
 import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
+import { FRAME_TEXT_MAX_LENGTH, isFrameSize } from '@/features/tabletop/model/frame'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
 function canInteractWithStack(session: TabletopSession, peerId: string, stackId: string): boolean {
@@ -32,6 +33,10 @@ export function validateTabletopCommand(
           if (!isHost || !session.fields.some(field => field.instanceId === update.id))
             return 'Перемещать поля может только мастер'
         }
+        else if (update.kind === 'frame') {
+          if (!isHost || !session.frames.some(frame => frame.instanceId === update.id))
+            return 'Перемещать фреймы может только мастер'
+        }
         else if (update.kind === 'chip') {
           const chip = session.chips.find(item => item.instanceId === update.id)
           if (!chip || !canInteractWithChip(session, actorPeerId, chip))
@@ -49,6 +54,10 @@ export function validateTabletopCommand(
         if (update.kind === 'field') {
           if (!isHost || !session.fields.some(field => field.instanceId === update.id))
             return 'Поворачивать поля может только мастер'
+        }
+        else if (update.kind === 'frame') {
+          if (!isHost || !session.frames.some(frame => frame.instanceId === update.id))
+            return 'Поворачивать фреймы может только мастер'
         }
         else if (update.kind === 'chip') {
           const chip = session.chips.find(item => item.instanceId === update.id)
@@ -75,6 +84,63 @@ export function validateTabletopCommand(
         return 'Нет доступа к этой фишке'
       if (!isHost && ('gmOnly' in cmd.patch || 'teamId' in cmd.patch))
         return 'Менять права и команду фишки может только мастер'
+      return null
+    }
+
+    case 'add_frame': {
+      if (!isHost)
+        return 'Создавать фреймы может только мастер'
+      const frame = cmd.frame
+      if (!frame || typeof frame !== 'object' || frame.entityType !== 'frame' || typeof frame.instanceId !== 'string' || !frame.instanceId)
+        return 'Некорректный фрейм'
+      if (session.frames.some(item => item.instanceId === frame.instanceId))
+        return 'Фрейм с таким id уже существует'
+      if (typeof frame.name !== 'string' || !frame.name || frame.name.length > 60)
+        return 'Некорректное имя фрейма'
+      if (!frame.worldPos || !Number.isFinite(frame.worldPos.x) || !Number.isFinite(frame.worldPos.y))
+        return 'Некорректная позиция фрейма'
+      if (!frame.size || !isFrameSize(frame.size))
+        return 'Размер фрейма должен быть целым числом юнитов'
+      if (!Number.isFinite(frame.rotation) || !Number.isFinite(frame.zIndex))
+        return 'Некорректный поворот фрейма'
+      if (typeof frame.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(frame.color))
+        return 'Некорректный цвет фрейма'
+      if (frame.contentType !== 'text' && frame.contentType !== 'image')
+        return 'Некорректный тип содержимого фрейма'
+      if (typeof frame.text !== 'string' || frame.text.length > FRAME_TEXT_MAX_LENGTH)
+        return 'Некорректный текст фрейма'
+      if (frame.imageAssetKey !== undefined && (typeof frame.imageAssetKey !== 'string' || frame.imageAssetKey.length > 200))
+        return 'Некорректный ассет фрейма'
+      return null
+    }
+
+    case 'update_frame': {
+      if (!isHost)
+        return 'Менять содержимое фрейма может только мастер'
+      const frame = session.frames.find(item => item.instanceId === cmd.id)
+      if (!frame)
+        return 'Фрейм не найден'
+      const patch = cmd.patch
+      if (!patch || typeof patch !== 'object')
+        return 'Некорректное изменение фрейма'
+      if (patch.color !== undefined && (typeof patch.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(patch.color)))
+        return 'Некорректный цвет фрейма'
+      if (patch.size !== undefined && !isFrameSize(patch.size))
+        return 'Размер фрейма должен быть целым числом юнитов'
+      if (patch.contentType !== undefined && patch.contentType !== 'text' && patch.contentType !== 'image')
+        return 'Некорректный тип содержимого фрейма'
+      if (patch.text !== undefined && (typeof patch.text !== 'string' || patch.text.length > FRAME_TEXT_MAX_LENGTH))
+        return 'Некорректный текст фрейма'
+      if (patch.imageAssetKey !== undefined && (typeof patch.imageAssetKey !== 'string' || patch.imageAssetKey.length > 200))
+        return 'Некорректный ассет фрейма'
+      return null
+    }
+
+    case 'remove_frame': {
+      if (!isHost)
+        return 'Удалять фреймы может только мастер'
+      if (!session.frames.some(item => item.instanceId === cmd.instanceId))
+        return 'Фрейм не найден'
       return null
     }
 

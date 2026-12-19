@@ -9,6 +9,7 @@ import type {
   TabletopDrawingLayer,
   TabletopDrawingMove,
   TabletopDrawingStroke,
+  TabletopFrame,
   TabletopGrid,
   TabletopSession,
   TabletopTeam,
@@ -20,12 +21,12 @@ import { normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 export type TabletopCommand
   = | {
     type: 'move_entities'
-    updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }>
+    updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }>
   }
 
   | {
     type: 'rotate_entities'
-    updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', rotation: number }>
+    updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', rotation: number }>
   }
   | {
     type: 'flip_chips'
@@ -57,6 +58,19 @@ export type TabletopCommand
   }
   | {
     type: 'remove_field'
+    instanceId: string
+  }
+  | {
+    type: 'add_frame'
+    frame: TabletopFrame
+  }
+  | {
+    type: 'update_frame'
+    id: string
+    patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'text' | 'imageAssetKey' | 'contentType'>>
+  }
+  | {
+    type: 'remove_frame'
     instanceId: string
   }
   | {
@@ -225,7 +239,7 @@ export interface ApplyCommandOptions {
 export function buildInverseCommand(session: TabletopSession, cmd: TabletopCommand): TabletopCommand | null {
   switch (cmd.type) {
     case 'move_entities': {
-      const prevUpdates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
+      const prevUpdates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
       for (const u of cmd.updates) {
         if (u.kind === 'chip') {
           const c = session.chips.find(item => item.instanceId === u.id)
@@ -257,6 +271,21 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
             })
           }
         }
+        else if (u.kind === 'frame') {
+          const f = session.frames.find(item => item.instanceId === u.id)
+          if (f) {
+            prevUpdates.push({
+              id: u.id,
+              kind: 'frame',
+              x: f.worldPos.x,
+              y: f.worldPos.y,
+              zIndex: f.zIndex,
+              ...(u.rotation !== undefined
+                ? { rotation: f.rotation }
+                : {}),
+            })
+          }
+        }
         else if (u.kind === 'stack') {
           const s = session.stacks.find(item => item.instanceId === u.id)
           if (s) {
@@ -279,7 +308,7 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
     }
 
     case 'rotate_entities': {
-      const prevUpdates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', rotation: number }> = []
+      const prevUpdates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', rotation: number }> = []
       for (const u of cmd.updates) {
         if (u.kind === 'chip') {
           const c = session.chips.find(item => item.instanceId === u.id)
@@ -290,6 +319,11 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
           const f = session.fields.find(item => item.instanceId === u.id)
           if (f)
             prevUpdates.push({ id: u.id, kind: 'field', rotation: f.rotation })
+        }
+        else if (u.kind === 'frame') {
+          const f = session.frames.find(item => item.instanceId === u.id)
+          if (f)
+            prevUpdates.push({ id: u.id, kind: 'frame', rotation: f.rotation })
         }
         else if (u.kind === 'stack') {
           const s = session.stacks.find(item => item.instanceId === u.id)
@@ -325,6 +359,20 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
         stackId: cmd.stack.instanceId,
         chips: restoredChips,
       }
+    }
+
+    case 'add_frame': {
+      return { type: 'remove_frame', instanceId: cmd.frame.instanceId }
+    }
+
+    case 'remove_frame': {
+      const frame = session.frames.find(item => item.instanceId === cmd.instanceId)
+      return frame
+        ? {
+            type: 'add_frame',
+            frame: JSON.parse(JSON.stringify(frame)) as TabletopFrame,
+          }
+        : null
     }
 
     case 'merge_into_stack': {
@@ -386,6 +434,17 @@ export function applyCommandToSession(
               f.rotation = u.rotation
           }
         }
+        else if (u.kind === 'frame') {
+          const f = session.frames.find(item => item.instanceId === u.id)
+          if (f) {
+            f.worldPos.x = u.x
+            f.worldPos.y = u.y
+            if (u.zIndex !== undefined)
+              f.zIndex = u.zIndex
+            if (u.rotation !== undefined)
+              f.rotation = u.rotation
+          }
+        }
         else if (u.kind === 'stack') {
           const s = session.stacks.find(item => item.instanceId === u.id)
           if (s) {
@@ -410,6 +469,11 @@ export function applyCommandToSession(
         }
         else if (u.kind === 'field') {
           const f = session.fields.find(item => item.instanceId === u.id)
+          if (f)
+            f.rotation = u.rotation
+        }
+        else if (u.kind === 'frame') {
+          const f = session.frames.find(item => item.instanceId === u.id)
           if (f)
             f.rotation = u.rotation
         }
@@ -481,6 +545,21 @@ export function applyCommandToSession(
     }
     case 'remove_field': {
       session.fields = session.fields.filter(f => f.instanceId !== cmd.instanceId)
+      break
+    }
+    case 'add_frame': {
+      if (!session.frames.some(frame => frame.instanceId === cmd.frame.instanceId))
+        session.frames.push(JSON.parse(JSON.stringify(cmd.frame)) as TabletopFrame)
+      break
+    }
+    case 'update_frame': {
+      const frame = session.frames.find(item => item.instanceId === cmd.id)
+      if (frame)
+        Object.assign(frame, cmd.patch)
+      break
+    }
+    case 'remove_frame': {
+      session.frames = session.frames.filter(frame => frame.instanceId !== cmd.instanceId)
       break
     }
     case 'take_to_hand': {

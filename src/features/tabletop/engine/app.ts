@@ -4,7 +4,7 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingFill, TabletopDrawingLayer, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingFill, TabletopDrawingLayer, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopFrame, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { reactive, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
@@ -21,6 +21,7 @@ import { TabletopInputController } from '@/features/tabletop/engine/inputControl
 import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
+import { fitFrameToImage, FRAME_DEFAULT_COLOR, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
 import { hasAnimatedLighting, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
@@ -36,10 +37,22 @@ import {
   planMergeSelectedWithChip,
   planSplitStack,
 } from '@/features/tabletop/model/stackActions'
-import { assetVersions } from '@/services/db/mediaDb'
+import { assetVersions, mediaDbService } from '@/services/db/mediaDb'
 import { GraphicsContext } from './renderer'
 
 const RENDER_DPR_CAP = 1.5
+const FRAME_IMAGE_MAX_TEXTURE_SIDE = 2048
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob)
+        resolve(blob)
+      else
+        reject(new Error('Не удалось запечь содержимое фрейма'))
+    }, 'image/png')
+  })
+}
 
 class TabletopApplication {
   gfx: GraphicsContext | null = null
@@ -230,6 +243,7 @@ class TabletopApplication {
       return
     this.state.selectedIds = [
       ...session.fields.filter(field => !field.locked).map(field => field.instanceId),
+      ...session.frames.map(frame => frame.instanceId),
       ...session.chips.map(chip => chip.instanceId),
       ...session.stacks.filter(stack => !stack.locked).map(stack => stack.instanceId),
     ]
@@ -992,6 +1006,8 @@ class TabletopApplication {
   applyAuthoritativeSnapshot(snapshot: TabletopSession): void {
     snapshot.lighting = normalizeLightingConfig(snapshot.lighting, snapshot.worldSize)
     snapshot.drawing = normalizeDrawingDocument(snapshot.drawing)
+    if (!Array.isArray(snapshot.frames))
+      snapshot.frames = []
     this.undoStack = []
     this.redoStack = []
     this.state.selectedIds = []
@@ -1819,6 +1835,207 @@ class TabletopApplication {
     })
   }
 
+  spawnSingleFieldFromPack(pack: TabletopGamepack, templateId: string): void {
+    const session = this.state.session
+    const template = pack.fieldTemplates.find(item => item.id === templateId)
+    if (!session || !template)
+      return
+    const size = {
+      x: Math.max(1, Math.round(template.defaultSize.x)),
+      y: Math.max(1, Math.round(template.defaultSize.y)),
+    }
+    const field: PlacedField = {
+      instanceId: crypto.randomUUID(),
+      packInstanceId: '',
+      name: template.name,
+      fieldAssetKey: template.fieldAssetKey,
+      patternType: template.patternType,
+      worldPos: {
+        x: Math.round((this.camera.x - size.x * 0.5) * 2) / 2,
+        y: Math.round((this.camera.y - size.y * 0.5) * 2) / 2,
+      },
+      size,
+      tileScale: template.tileScale
+        ? { ...template.tileScale }
+        : { x: 4, y: 4 },
+      rotation: 0,
+      zIndex: session.fields.reduce((max, item) => Math.max(max, item.zIndex), -1) + 1,
+      locked: false,
+    }
+    void this.dispatch({
+      type: 'spawn_pack_entities',
+      teams: [],
+      fields: [field],
+      chips: [],
+      stacks: [],
+    }).then((applied) => {
+      if (applied)
+        this.state.selectedIds = [field.instanceId]
+    })
+  }
+
+  spawnSingleChipFromPack(pack: TabletopGamepack, templateId: string): void {
+    const session = this.state.session
+    const template = pack.chips.find(item => item.id === templateId)
+    if (!session || !template)
+      return
+    const backTpl = template.flippable && template.backId
+      ? pack.chipBacks.find(item => item.id === template.backId)
+      : undefined
+    const chip: PlacedChip = {
+      instanceId: crypto.randomUUID(),
+      packInstanceId: '',
+      name: template.name,
+      entityType: template.entityType ?? 'chip',
+      kind: template.kind,
+      config: JSON.parse(JSON.stringify(template.config)),
+      backConfig: backTpl
+        ? JSON.parse(JSON.stringify(backTpl.visual))
+        : undefined,
+      flippable: template.flippable,
+      isFlipped: false,
+      worldPos: { x: this.camera.x, y: this.camera.y },
+      rotation: 0,
+      zIndex: session.chips.reduce((max, item) => Math.max(max, item.zIndex), -1) + 1,
+      gmOnly: false,
+      canTakeToHand: template.canTakeToHand,
+      teamId: null,
+    }
+    void this.dispatch({
+      type: 'spawn_pack_entities',
+      teams: [],
+      fields: [],
+      chips: [chip],
+      stacks: [],
+    }).then((applied) => {
+      if (applied)
+        this.state.selectedIds = [chip.instanceId]
+    })
+  }
+
+  createFrame(): void {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return
+    if (session.frames.length >= 200)
+      return
+    const size = { ...FRAME_TEXT_SIZE }
+    const x = Math.max(0, Math.min(session.worldSize.x - size.x, Math.round((this.camera.x - size.x * 0.5) * 2) / 2))
+    const y = Math.max(0, Math.min(session.worldSize.y - size.y, Math.round((this.camera.y - size.y * 0.5) * 2) / 2))
+    const frame: TabletopFrame = {
+      instanceId: crypto.randomUUID(),
+      entityType: 'frame',
+      name: `Фрейм ${session.frames.length + 1}`,
+      worldPos: { x, y },
+      size,
+      rotation: 0,
+      zIndex: session.frames.reduce((max, item) => Math.max(max, item.zIndex), -1) + 1,
+      color: FRAME_DEFAULT_COLOR,
+      contentType: 'text',
+      text: '',
+    }
+    this.state.contextMenu.visible = false
+    void this.dispatch({ type: 'add_frame', frame }).then((applied) => {
+      if (applied)
+        this.state.selectedIds = [frame.instanceId]
+    })
+  }
+
+  updateFrame(id: string, patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'text' | 'imageAssetKey' | 'contentType'>>): void {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return
+    void this.dispatch({ type: 'update_frame', id, patch })
+  }
+
+  removeFrame(instanceId: string): void {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return
+    void this.dispatch({ type: 'remove_frame', instanceId }).then((applied) => {
+      if (applied && this.state.selectedIds.includes(instanceId))
+        this.state.selectedIds = this.state.selectedIds.filter(id => id !== instanceId)
+    })
+  }
+
+  async pasteFrameText(frameId: string, value: string): Promise<boolean> {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return false
+    const frame = session.frames.find(item => item.instanceId === frameId)
+    if (!frame)
+      return false
+    const text = value.replace(/\r\n?/g, '\n')
+    if (!text.trim())
+      return false
+    if (text.length > FRAME_TEXT_MAX_LENGTH)
+      throw new Error(`Текст длиннее ${FRAME_TEXT_MAX_LENGTH} символов`)
+    const { canvas, size } = renderFrameTextCanvas(text)
+    const blob = await canvasToBlob(canvas)
+    if (!this.state.session?.frames.some(item => item.instanceId === frameId))
+      return false
+    const assetKey = `frame-text-${crypto.randomUUID()}`
+    await mediaDbService.saveAsset(assetKey, `Текст ${frame.name}`, 'app', blob)
+    const applied = await this.dispatch({
+      type: 'update_frame',
+      id: frameId,
+      patch: {
+        contentType: 'text',
+        text,
+        imageAssetKey: assetKey,
+        size,
+      },
+    })
+    return Boolean(applied)
+  }
+
+  async pasteFrameImage(frameId: string, file: Blob): Promise<boolean> {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return false
+    const frame = session.frames.find(item => item.instanceId === frameId)
+    if (!frame)
+      return false
+    if (!file.type.startsWith('image/'))
+      throw new Error('Буфер не содержит изображение')
+    const bitmap = await createImageBitmap(file)
+    try {
+      const size = fitFrameToImage(bitmap.width, bitmap.height)
+      let contentBlob = file
+      const maxSide = Math.max(bitmap.width, bitmap.height)
+      if (maxSide > FRAME_IMAGE_MAX_TEXTURE_SIDE) {
+        const ratio = FRAME_IMAGE_MAX_TEXTURE_SIDE / maxSide
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(bitmap.width * ratio))
+        canvas.height = Math.max(1, Math.round(bitmap.height * ratio))
+        const ctx = canvas.getContext('2d')
+        if (!ctx)
+          throw new Error('Canvas2D недоступен')
+        ctx.imageSmoothingQuality = 'high'
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+        contentBlob = await canvasToBlob(canvas)
+      }
+      if (!this.state.session?.frames.some(item => item.instanceId === frameId))
+        return false
+      const assetKey = `frame-image-${crypto.randomUUID()}`
+      await mediaDbService.saveAsset(assetKey, `Изображение ${frame.name}`, 'app', contentBlob)
+      const applied = await this.dispatch({
+        type: 'update_frame',
+        id: frameId,
+        patch: {
+          contentType: 'image',
+          text: '',
+          imageAssetKey: assetKey,
+          size,
+        },
+      })
+      return Boolean(applied)
+    }
+    finally {
+      bitmap.close()
+    }
+  }
+
   removeField(instanceId: string) {
     if (!this.state.session)
       return
@@ -1871,6 +2088,12 @@ class TabletopApplication {
         sumY += field.worldPos.y + field.size.y * 0.5
         count += 1
       }
+      const frame = session.frames.find(f => f.instanceId === id)
+      if (frame) {
+        sumX += frame.worldPos.x + frame.size.x * 0.5
+        sumY += frame.worldPos.y + frame.size.y * 0.5
+        count += 1
+      }
     }
 
     if (count === 0)
@@ -1901,6 +2124,7 @@ class TabletopApplication {
     let maxChipZ = session.chips.reduce((m, c) => Math.max(m, c.zIndex), -1)
     let maxStackZ = session.stacks.reduce((m, s) => Math.max(m, s.zIndex), -1)
     let maxFieldZ = session.fields.reduce((m, f) => Math.max(m, f.zIndex), -1)
+    let maxFrameZ = session.frames.reduce((m, f) => Math.max(m, f.zIndex), -1)
 
     // Сортируем выделенные сущности по их текущему zIndex (от нижних к верхним),
     // чтобы при назначении новых zIndex сохранить их относительный порядок друг относительно друга!
@@ -1916,7 +2140,11 @@ class TabletopApplication {
       .filter(f => this.state.selectedIds.includes(f.instanceId))
       .sort((a, b) => a.zIndex - b.zIndex)
 
-    const updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
+    const selectedFrames = session.frames
+      .filter(f => this.state.selectedIds.includes(f.instanceId))
+      .sort((a, b) => a.zIndex - b.zIndex)
+
+    const updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
 
     for (const c of selectedChips) {
       maxChipZ += 1
@@ -1959,6 +2187,17 @@ class TabletopApplication {
       })
     }
 
+    for (const f of selectedFrames) {
+      maxFrameZ += 1
+      updates.push({
+        id: f.instanceId,
+        kind: 'frame',
+        x: f.worldPos.x + dx,
+        y: f.worldPos.y + dy,
+        zIndex: maxFrameZ,
+      })
+    }
+
     if (updates.length > 0) {
       this.dispatch({ type: 'move_entities', updates })
     }
@@ -1994,7 +2233,7 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
-    const updates: Array<{ id: string, kind: 'field' | 'chip' | 'stack', rotation: number }> = []
+    const updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', rotation: number }> = []
 
     for (const id of this.state.selectedIds) {
       const stack = session.stacks.find(s => s.instanceId === id)
@@ -2007,6 +2246,9 @@ class TabletopApplication {
       const field = session.fields.find(f => f.instanceId === id)
       if (field)
         updates.push({ id, kind: 'field', rotation: (field.rotation + deltaDeg + 360) % 360 })
+      const frame = session.frames.find(f => f.instanceId === id)
+      if (frame)
+        updates.push({ id, kind: 'frame', rotation: (frame.rotation + deltaDeg + 360) % 360 })
     }
 
     if (updates.length > 0) {

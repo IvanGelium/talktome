@@ -339,7 +339,7 @@ export class TabletopAnimationDirector {
     this.removeEntriesFor(ids)
 
     const chipUpdates = cmd.updates.filter((update) => {
-      if (update.kind === 'field')
+      if (update.kind === 'field' || update.kind === 'frame')
         return false
       const entity = update.kind === 'chip'
         ? sessionBefore.chips.find(item => item.instanceId === update.id)
@@ -354,8 +354,10 @@ export class TabletopAnimationDirector {
     const chipLandings: number[] = []
 
     for (const update of cmd.updates) {
-      if (update.kind === 'field') {
-        const field = sessionBefore.fields.find(item => item.instanceId === update.id)
+      if (update.kind === 'field' || update.kind === 'frame') {
+        const field = update.kind === 'field'
+          ? sessionBefore.fields.find(item => item.instanceId === update.id)
+          : sessionBefore.frames.find(item => item.instanceId === update.id)
         if (!field)
           continue
         const entry: MoveEntry = {

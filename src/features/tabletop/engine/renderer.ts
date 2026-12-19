@@ -2,9 +2,10 @@ import type { TabletopAnimationFrame, TabletopVisualTransform } from '@/features
 import type { Camera2D } from '@/features/tabletop/engine/camera2d'
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopFrame, TabletopSession } from '@/features/tabletop/types/session'
 import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
+import { frameTextTint } from '@/features/tabletop/model/frame'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
 import { mediaDbService } from '@/services/db/mediaDb'
 
@@ -629,6 +630,16 @@ export class GraphicsContext {
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       }
       gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+    }
+
+    // 5b. Фреймы: над полями, сеткой и рисованием, но под фишками и стопками.
+    if (session.frames.length > 0) {
+      const sortedFrames = [...session.frames].sort((a, b) => a.zIndex - b.zIndex)
+      for (const frame of sortedFrames) {
+        if (animation?.hiddenIds.has(frame.instanceId))
+          continue
+        this.drawFrame(frame, transforms?.get(frame.instanceId), camera, cssWidth, cssHeight)
+      }
     }
 
     // 6. Стэки и фишки
@@ -1275,6 +1286,14 @@ export class GraphicsContext {
         gl.uniform1f(this.solidUniforms.u_rectRot, (field.rotation * Math.PI) / 180)
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       }
+      for (const frame of session.frames) {
+        if (!selection.selectedIds.has(frame.instanceId))
+          continue
+        gl.uniform2f(this.solidUniforms.u_rectPos, frame.worldPos.x, frame.worldPos.y)
+        gl.uniform2f(this.solidUniforms.u_rectSize, frame.size.x, frame.size.y)
+        gl.uniform1f(this.solidUniforms.u_rectRot, (frame.rotation * Math.PI) / 180)
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      }
     }
 
     if (selection.selectionBox) {
@@ -1419,6 +1438,60 @@ export class GraphicsContext {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
 
+  private drawFrame(frame: TabletopFrame, transform: TabletopVisualTransform | undefined, camera: Camera2D, cssWidth: number, cssHeight: number): void {
+    const { gl } = this
+    const scale = transform?.scale ?? 1
+    const x = transform?.x ?? frame.worldPos.x
+    const y = transform?.y ?? frame.worldPos.y
+    const width = frame.size.x * scale * (transform?.scaleX ?? 1)
+    const height = frame.size.y * scale * (transform?.scaleY ?? 1)
+    const rotation = ((transform?.rotation ?? frame.rotation) * Math.PI) / 180
+
+    gl.useProgram(this.solidProgram)
+    gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
+    gl.uniform2f(this.solidUniforms.u_rectPos, x, y)
+    gl.uniform2f(this.solidUniforms.u_rectSize, width, height)
+    gl.uniform1f(this.solidUniforms.u_rectRot, rotation)
+    gl.uniform1i(this.solidUniforms.u_shape, 0)
+    gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(frame.color))
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+
+    if (!frame.imageAssetKey)
+      return
+    const cached = this.getOrRequestTexture(frame.imageAssetKey)
+    if (!cached)
+      return
+
+    gl.useProgram(this.fieldProgram)
+    gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+    gl.uniform2f(this.fieldUniforms.u_rectPos, x, y)
+    gl.uniform2f(this.fieldUniforms.u_rectSize, width, height)
+    gl.uniform1f(this.fieldUniforms.u_rectRot, rotation)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, cached.texture)
+    gl.uniform1i(this.fieldUniforms.u_tex, 0)
+    gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
+    gl.uniform1i(this.fieldUniforms.u_patternType, 0)
+    gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
+    gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+    gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+    if (frame.contentType === 'text') {
+      gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+      gl.uniform4fv(this.fieldUniforms.u_tintColor, frameTextTint(frame.color))
+    }
+    else {
+      gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+    }
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+  }
+
   renderRulerOverlay(
     session: TabletopSession,
     camera: Camera2D,
@@ -1510,6 +1583,18 @@ export class GraphicsContext {
     gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
 
     const ghostTint: [number, number, number, number] = [0.18, 0.52, 0.33, 0.35]
+
+    for (const frame of session.frames) {
+      if (!ghost.activeIds.has(frame.instanceId))
+        continue
+      this.drawFrame({
+        ...frame,
+        worldPos: {
+          x: frame.worldPos.x + ghost.delta.x,
+          y: frame.worldPos.y + ghost.delta.y,
+        },
+      }, undefined, camera, cssWidth, cssHeight)
+    }
 
     for (const field of session.fields) {
       if (!ghost.activeIds.has(field.instanceId))

@@ -258,6 +258,7 @@ class PackEditorController {
       dicePresets: [],
       spawnedPacks: [],
       fields,
+      frames: [],
       chips,
       stacks: [],
       hands: {},
