@@ -1,10 +1,14 @@
 <script setup vapor lang="ts">
 import type { ScreenAnnotationPacket } from '@/types/call'
 import { onMounted, onUnmounted, ref } from 'vue'
-import { subscribeScreenAnnotation } from '@/features/call/screenAnnotations'
+import { broadcastLocalScreenAnnotation, subscribeScreenAnnotation } from '@/features/call/screenAnnotations'
 import { sendScreenAnnotation } from '@/services/rtc'
 
-const props = defineProps<{ sharerId: string | null }>()
+const props = defineProps<{
+  sharerId?: string | null
+  videoElement?: HTMLVideoElement | null
+  readonly?: boolean
+}>()
 
 const FADE_DURATION_MS = 6000
 const MIN_DIAMETER = 1
@@ -43,12 +47,34 @@ let outgoingStroke: AnnotationStroke | null = null
 let outgoingSentPoints = 0
 let outgoingTimer: number | null = null
 
+function contentRect(): { left: number, top: number, width: number, height: number } {
+  const video = props.videoElement
+  if (video && video.videoWidth > 0 && video.videoHeight > 0 && cssWidth > 0 && cssHeight > 0) {
+    const scale = Math.min(cssWidth / video.videoWidth, cssHeight / video.videoHeight)
+    const width = video.videoWidth * scale
+    const height = video.videoHeight * scale
+    return {
+      left: (cssWidth - width) * 0.5,
+      top: (cssHeight - height) * 0.5,
+      width,
+      height,
+    }
+  }
+  return {
+    left: 0,
+    top: 0,
+    width: cssWidth,
+    height: cssHeight,
+  }
+}
+
 function drawFrame(now: number): void {
   const context = ctx
   if (!context || cssWidth <= 0 || cssHeight <= 0)
     return
 
   context.clearRect(0, 0, cssWidth, cssHeight)
+  const content = contentRect()
   context.save()
   context.lineCap = 'round'
   context.lineJoin = 'round'
@@ -67,14 +93,14 @@ function drawFrame(now: number): void {
     if (points.length === 1) {
       const point = points[0]!
       context.beginPath()
-      context.arc(point.x * cssWidth, point.y * cssHeight, stroke.diameter * 0.5, 0, Math.PI * 2)
+      context.arc(content.left + point.x * content.width, content.top + point.y * content.height, stroke.diameter * 0.5, 0, Math.PI * 2)
       context.fill()
       continue
     }
     context.beginPath()
-    context.moveTo(points[0]!.x * cssWidth, points[0]!.y * cssHeight)
+    context.moveTo(content.left + points[0]!.x * content.width, content.top + points[0]!.y * content.height)
     for (let index = 1; index < points.length; index++)
-      context.lineTo(points[index]!.x * cssWidth, points[index]!.y * cssHeight)
+      context.lineTo(content.left + points[index]!.x * content.width, content.top + points[index]!.y * content.height)
     context.stroke()
   }
   context.restore()
@@ -111,14 +137,18 @@ function flushOutgoing(): void {
   if (points.length === 0)
     return
   outgoingSentPoints = stroke.points.length
-  sendScreenAnnotation({
-    kind: 'screen-annotation',
+  const content = contentRect()
+  const packet = {
+    kind: 'screen-annotation' as const,
     sharerId: props.sharerId,
     strokeId: stroke.id,
     points: points.map(point => ({ x: point.x, y: point.y })),
     diameter: stroke.diameter,
+    contentWidth: content.width,
     startedAt: stroke.startedAtEpoch,
-  })
+  }
+  sendScreenAnnotation(packet)
+  broadcastLocalScreenAnnotation(packet)
 }
 
 function queueOutgoing(stroke: AnnotationStroke): void {
@@ -138,18 +168,22 @@ function queueOutgoing(stroke: AnnotationStroke): void {
 }
 
 function receiveScreenAnnotation(packet: ScreenAnnotationPacket): void {
-  if (!props.sharerId || packet.sharerId !== props.sharerId)
+  if (props.sharerId && packet.sharerId !== props.sharerId)
     return
   let stroke = strokes.find(item => item.id === packet.strokeId)
   if (!stroke) {
     const age = Math.max(0, Date.now() - packet.startedAt)
+    const content = contentRect()
+    const scale = content.width > 0 && packet.contentWidth > 0
+      ? content.width / packet.contentWidth
+      : 1
     stroke = {
       id: packet.strokeId,
       pointerId: null,
       points: [],
       startedAt: performance.now() - age,
       startedAtEpoch: packet.startedAt,
-      diameter: packet.diameter,
+      diameter: Math.max(1, packet.diameter * scale),
     }
     strokes.push(stroke)
   }
@@ -182,13 +216,19 @@ function eventPoint(event: PointerEvent): StrokePoint | null {
   const rect = canvas.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0)
     return null
-  return {
-    x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-    y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
-  }
+  const content = contentRect()
+  if (content.width <= 0 || content.height <= 0)
+    return null
+  const x = (event.clientX - rect.left - content.left) / content.width
+  const y = (event.clientY - rect.top - content.top) / content.height
+  if (x < 0 || x > 1 || y < 0 || y > 1)
+    return null
+  return { x, y }
 }
 
 function onPointerDown(event: PointerEvent): void {
+  if (props.readonly)
+    return
   if (event.pointerType === 'mouse' && event.button !== 0)
     return
   if (activePointerId !== null)
@@ -219,7 +259,7 @@ function onPointerDown(event: PointerEvent): void {
 }
 
 function onPointerMove(event: PointerEvent): void {
-  if (event.pointerId !== activePointerId || !activeStroke)
+  if (props.readonly || event.pointerId !== activePointerId || !activeStroke)
     return
   const point = eventPoint(event)
   if (!point)
@@ -249,7 +289,7 @@ function finishStroke(event: PointerEvent): void {
 }
 
 function onWheel(event: WheelEvent): void {
-  if (event.deltaY === 0)
+  if (props.readonly || event.deltaY === 0)
     return
   event.preventDefault()
   const step = Math.max(1, Math.round(diameter.value * 0.18))
@@ -276,11 +316,13 @@ onMounted(() => {
   resizeCanvas()
   observer = new ResizeObserver(resizeCanvas)
   observer.observe(canvas)
-  sizeBadgeVisible.value = true
-  sizeBadgeTimer = window.setTimeout(() => {
-    sizeBadgeVisible.value = false
-    sizeBadgeTimer = null
-  }, 2500)
+  if (!props.readonly) {
+    sizeBadgeVisible.value = true
+    sizeBadgeTimer = window.setTimeout(() => {
+      sizeBadgeVisible.value = false
+      sizeBadgeTimer = null
+    }, 2500)
+  }
 })
 
 onUnmounted(() => {
@@ -305,7 +347,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="screen-annotation" title="Рисование по экрану. Колесо мыши меняет диаметр карандаша.">
+  <div class="screen-annotation" :class="{ 'screen-annotation--readonly': readonly }" title="Рисование по экрану. Колесо мыши меняет диаметр карандаша.">
     <canvas
       ref="canvasRef"
       class="screen-annotation__canvas"
@@ -338,6 +380,11 @@ onUnmounted(() => {
   cursor: crosshair;
   pointer-events: auto;
   touch-action: none;
+}
+
+.screen-annotation--readonly .screen-annotation__canvas {
+  cursor: default;
+  pointer-events: none;
 }
 
 .screen-annotation__badge {

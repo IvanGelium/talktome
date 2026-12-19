@@ -1,14 +1,15 @@
 <script setup vapor lang="ts">
 import type { CallParticipant } from '@/types/call'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { useCallStore } from '@/features/call/store'
+import { closeScreenAnnotationOverlay, openScreenAnnotationOverlay } from '@/features/call/tauriScreenOverlay'
 import AddVideoModal from '@/features/call/ui/AddVideoModal.vue'
-import ParticipantCard from '@/features/call/ui/ParticipantCard.vue'
 
+import ParticipantCard from '@/features/call/ui/ParticipantCard.vue'
 import ScreenAnnotationCanvas from '@/features/call/ui/ScreenAnnotationCanvas.vue'
 
 import SoundpadModal from '@/features/call/ui/SoundpadModal.vue'
@@ -136,6 +137,21 @@ function toggleFullscreen() {
 }
 
 watch(
+  () => callState.isSharingScreen,
+  (sharing) => {
+    if (sharing)
+      void openScreenAnnotationOverlay().catch(error => console.warn('[ScreenAnnotation] Ошибка оверлея:', error))
+    else
+      void closeScreenAnnotationOverlay()
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  void closeScreenAnnotationOverlay()
+})
+
+watch(
   [
     () => callState.activeScreenStream,
     videoElRef,
@@ -251,6 +267,7 @@ watch(
               <ScreenAnnotationCanvas
                 :key="callState.activeSharerId ?? 'screen'"
                 :sharer-id="callState.activeSharerId"
+                :video-element="videoElRef"
               />
             </div>
             <!-- :srcObject.prop="callState.activeScreenStream" -->

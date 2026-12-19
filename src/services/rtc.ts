@@ -426,6 +426,9 @@ export async function connectToRoom(params: {
                   strokeId: packet.strokeId,
                   points,
                   diameter: Math.min(64, Math.max(1, packet.diameter)),
+                  contentWidth: typeof packet.contentWidth === 'number' && Number.isFinite(packet.contentWidth) && packet.contentWidth > 0
+                    ? packet.contentWidth
+                    : 0,
                   startedAt: packet.startedAt,
                 })
               }

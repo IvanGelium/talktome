@@ -45,5 +45,7 @@ export interface ScreenAnnotationPacket {
   strokeId: string
   points: ScreenAnnotationPoint[]
   diameter: number
+  /** Ширина области видео в CSS-пикселях у автора штриха — для одинаковой толщины на разных экранах. */
+  contentWidth: number
   startedAt: number
 }
