@@ -278,6 +278,8 @@ export interface TabletopSession {
   revision: number
   dicePresets: DiceRollPreset[]
   diceHistory: DiceRollRecord []
+  /** Личная история скрытых бросков мастера; не попадает в снимки игроков. */
+  gmDiceHistory?: DiceRollRecord[]
 
   // Среда и мир
   worldSize: Vec2

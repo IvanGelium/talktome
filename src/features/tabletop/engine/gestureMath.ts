@@ -74,7 +74,7 @@ export function stackHoldCountByDistance(params: {
   if (distance < recommendedDistance && recommendedDistance > STACK_HOLD_DIRECTION_THRESHOLD_PX) {
     const progress = (distance - STACK_HOLD_DIRECTION_THRESHOLD_PX)
       / (recommendedDistance - STACK_HOLD_DIRECTION_THRESHOLD_PX)
-    return Math.max(1, Math.min(recommended, 1 + Math.floor(progress * (recommended - 1) + 1e-9)))
+    return Math.max(1, Math.min(recommended, 1 + Math.round(progress * (recommended - 1))))
   }
 
   if (distance < fullDistance && fullDistance > recommendedDistance) {

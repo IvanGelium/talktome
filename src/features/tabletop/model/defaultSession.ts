@@ -59,6 +59,7 @@ export function createDefaultSession(
     spawnedPacks: [],
     drawingAssetKey: null,
     diceHistory: [],
+    gmDiceHistory: [],
     dicePresets: [],
   }
 }

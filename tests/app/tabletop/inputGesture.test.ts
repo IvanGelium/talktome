@@ -34,6 +34,8 @@ describe('gesture math', () => {
     expect(at(40)).toBe(2)
     expect(at(50)).toBe(3)
     expect(at(60)).toBe(4)
+    expect(at(70)).toBe(5)
+    expect(at(75)).toBe(6)
     expect(at(80)).toBe(6)
     expect(at(90)).toBe(10)
     expect(at(180)).toBe(52)

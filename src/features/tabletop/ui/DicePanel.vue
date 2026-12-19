@@ -1,8 +1,9 @@
 <script setup vapor lang="ts">
 import type { DiceDieType, DiceGroup, DiceRollPreset } from '@/features/tabletop/types/dice'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiToggle from '@/components/ui/UiToggle.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
 import { t } from '@/i18n'
@@ -12,10 +13,29 @@ const pool = ref<DiceGroup[]>([])
 const modifier = ref(0)
 const presetNameInput = ref('')
 const showSavePreset = ref(false)
+const hiddenRolls = ref(false)
 
+const isGameMaster = computed(() => {
+  const session = TtApp.state.session
+  return Boolean(session && session.hostPeerId === TtApp.state.localPeerId)
+})
+const hiddenModeActive = computed(() => isGameMaster.value && hiddenRolls.value)
 const presets = computed(() => TtApp.state.session?.dicePresets ?? [])
-const history = computed(() => TtApp.state.session?.diceHistory ?? [])
+const history = computed(() => {
+  const session = TtApp.state.session
+  if (!session)
+    return []
+  return hiddenModeActive.value
+    ? (session.gmDiceHistory ?? [])
+    : session.diceHistory
+})
+const historyTitle = computed(() => t(hiddenModeActive.value ? 'tabletop.gm_roll_history' : 'tabletop.history_2'))
 const latestRoll = computed(() => history.value[0] ?? null)
+
+watch(isGameMaster, (value) => {
+  if (!value)
+    hiddenRolls.value = false
+})
 
 function formatDieLabel(die: DiceDieType): string {
   return `d${die}`
@@ -61,11 +81,11 @@ function handleRollPool() {
   if (pool.value.length === 0)
     return
   const formula = formatFormula(pool.value, modifier.value)
-  TtApp.rollDice(pool.value, modifier.value, formula)
+  TtApp.rollDice(pool.value, modifier.value, formula, hiddenModeActive.value)
 }
 
 function handleRollPreset(preset: DiceRollPreset) {
-  TtApp.rollDice(preset.groups, preset.modifier ?? 0, preset.name)
+  TtApp.rollDice(preset.groups, preset.modifier ?? 0, preset.name, hiddenModeActive.value)
 }
 
 function handleSaveAsPreset() {
@@ -95,6 +115,16 @@ function handleSaveAsPreset() {
 
     <!-- Основное окно модуля кубиков -->
     <div v-if="isOpen" class="dice-popover">
+      <!-- Скрытый режим мастера -->
+      <div v-if="isGameMaster" class="gm-roll-row">
+        <UiToggle
+          v-model="hiddenRolls"
+          theme="tabletop"
+          :label="t('tabletop.gm_rolls')"
+          :description="t('tabletop.gm_rolls_hint')"
+        />
+      </div>
+
       <!-- 1. Быстрые пресеты стола -->
       <div v-if="presets.length > 0" class="section">
         <span class="section-title">{{ t('tabletop.roll_presets') }}</span>
@@ -172,10 +202,10 @@ function handleSaveAsPreset() {
 
       <!-- 3. История бросков -->
       <div class="section history-section">
-        <span class="section-title">{{ t('tabletop.history_2') }}{{ history.length }})</span>
+        <span class="section-title">{{ historyTitle }}{{ history.length }})</span>
 
         <div v-if="history.length === 0" class="empty-hint">
-          {{ t('tabletop.no_rolls_yet') }}
+          {{ hiddenModeActive ? t('tabletop.no_gm_rolls_yet') : t('tabletop.no_rolls_yet') }}
         </div>
 
         <div v-else class="history-list">
@@ -249,6 +279,13 @@ function handleSaveAsPreset() {
   color: var(--tt-accent);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
+}
+
+.gm-roll-row {
+  padding: var(--space-xs) var(--space-sm);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 
 .dice-popover {

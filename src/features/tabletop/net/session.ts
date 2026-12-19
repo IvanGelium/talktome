@@ -608,6 +608,8 @@ function snapshotFor(conn: Connection, targetPeerId: string): TabletopSession | 
     return null
   const snapshot = JSON.parse(JSON.stringify(session)) as TabletopSession
   snapshot.hands = getHandsForPeerView(snapshot, targetPeerId)
+  // Личные броски мастера никогда не уходят другим игрокам, в том числе через снимок.
+  snapshot.gmDiceHistory = []
   return snapshot
 }
 

@@ -282,6 +282,7 @@ class PackEditorController {
       playerSlots: [],
       teams: [],
       diceHistory: [],
+      gmDiceHistory: [],
       dicePresets: [],
       spawnedPacks: [],
       fields,

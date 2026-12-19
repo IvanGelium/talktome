@@ -1242,15 +1242,37 @@ class TabletopApplication {
     this.startGhostMove(screenX, screenY)
   }
 
-  rollDice = (groups: DiceGroup[], modifier = 0, presetName?: string) => {
-    if (!this.state.session || groups.length === 0)
+  rollDice = (groups: DiceGroup[], modifier = 0, presetName?: string, hidden = false) => {
+    const session = this.state.session
+    if (!session || groups.length === 0)
       return
-    void this.dispatch({
+    if (!hidden) {
+      void this.dispatch({
+        type: 'request_dice_roll',
+        groups,
+        modifier,
+        presetName,
+      })
+      return
+    }
+    if (session.hostPeerId !== this.state.localPeerId)
+      return
+
+    // Скрытый бросок мастера не становится командой/ревизией и не рассылается:
+    // результат сразу попадает только в его локальную историю.
+    const resolved = resolveHostRandomRequest(session, this.state.localPeerId, {
       type: 'request_dice_roll',
       groups,
       modifier,
       presetName,
     })
+    if (typeof resolved === 'string' || resolved.type !== 'dice_roll')
+      return
+    const history = session.gmDiceHistory ?? (session.gmDiceHistory = [])
+    history.unshift(resolved.record)
+    if (history.length > 50)
+      history.length = 50
+    this.triggerTabletopEffects(resolved, session)
   }
 
   addDicePreset = (name: string, groups: DiceGroup[], modifier = 0) => {
