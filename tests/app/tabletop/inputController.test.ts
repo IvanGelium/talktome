@@ -139,6 +139,8 @@ function makeHost(overrides: Partial<TabletopInputHost> = {}): TabletopInputHost
     drawFromStackToGhost: vi.fn(),
     shuffleStackById: vi.fn(),
     splitStackInHalf: vi.fn(),
+    takeChipToHand: vi.fn(),
+    drawStackTopToHand: vi.fn(),
     mergeSelectedIntoStack: vi.fn(),
     startGhostMove: vi.fn(),
     flipHandItem: vi.fn(),
@@ -399,7 +401,7 @@ describe('tabletop input controller', () => {
     controller.unbind()
   })
 
-  it('shuffles a deck on Alt+click and splits it on Ctrl/Cmd+click', () => {
+  it('draws a card to hand on Alt+click over a deck and splits a deck on Ctrl/Cmd+click', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)
     vi.stubGlobal('HTMLElement', class {})
@@ -424,7 +426,7 @@ describe('tabletop input controller', () => {
       ...createPointerEvent(0, 50, 50),
       altKey: true,
     })
-    expect(host.shuffleStackById).toHaveBeenCalledWith('deck')
+    expect(host.drawStackTopToHand).toHaveBeenCalledWith('deck')
     expect(host.state.stackPopup.visible).toBe(false)
     canvas.dispatch('pointerdown', {
       ...createPointerEvent(0, 50, 50),
@@ -436,6 +438,36 @@ describe('tabletop input controller', () => {
       metaKey: true,
     })
     expect(host.splitStackInHalf).toHaveBeenCalledTimes(2)
+    controller.unbind()
+  })
+
+  it('takes a chip to hand open on Alt+click and closed on Ctrl/Cmd+click', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.session!.chips.push(makeChip('chip-1', {
+      worldPos: { x: 0, y: 0 },
+    }))
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      altKey: true,
+    })
+    expect(host.takeChipToHand).toHaveBeenCalledWith('chip-1', false)
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      ctrlKey: true,
+    })
+    expect(host.takeChipToHand).toHaveBeenCalledWith('chip-1', true)
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      metaKey: true,
+    })
+    expect(host.takeChipToHand).toHaveBeenCalledTimes(3)
     controller.unbind()
   })
 

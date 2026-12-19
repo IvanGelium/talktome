@@ -227,6 +227,15 @@ export function validateTabletopCommand(
         if (!canInteractWithStack(session, actorPeerId, id))
           return t('tabletop.no_access_to_portable_stacks')
       }
+      const actorSlot = getPlayerSlot(session, actorPeerId)
+      for (const entry of cmd.spawnedHandItems ?? []) {
+        if (!actorSlot || actorSlot.slotId !== entry.slotId)
+          return t('tabletop.you_can_only_change_your_own_hand')
+      }
+      for (const id of cmd.removedHandItemIds ?? []) {
+        if (!actorSlot || !session.hands[actorSlot.slotId]?.some(item => item.id === id))
+          return t('tabletop.there_is_no_such_card_in_hand')
+      }
       return null
     }
 

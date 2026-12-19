@@ -121,9 +121,12 @@ export type TabletopCommand
     isFlipped?: boolean
     spawnedChips?: PlacedChip[]
     spawnedStacks?: PlacedStack[]
+    /** Карты, добранные из стопки сразу в руку. */
+    spawnedHandItems?: Array<{ slotId: string, item: HandItem }>
     /** Для undo: убрать сущности, созданные прямым применением команды. */
     removedChipIds?: string[]
     removedStackIds?: string[]
+    removedHandItemIds?: string[]
   }
   | {
     type: 'assign_slot'
@@ -156,6 +159,12 @@ export type TabletopCommand
     stackId: string
     count: number
     from: 'top' | 'bottom' | 'random'
+  }
+  | {
+    type: 'request_draw_to_hand'
+    stackId: string
+    slotId: string
+    isFlipped?: boolean
   }
   | {
     type: 'request_merge_into_stack'
@@ -424,6 +433,11 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
         ...(cmd.spawnedStacks?.length
           ? {
               removedStackIds: cmd.spawnedStacks.map(s => s.instanceId),
+            }
+          : {}),
+        ...(cmd.spawnedHandItems?.length
+          ? {
+              removedHandItemIds: cmd.spawnedHandItems.map(entry => entry.item.id),
             }
           : {}),
       }
@@ -728,6 +742,11 @@ export function applyCommandToSession(
         const remove = new Set(cmd.removedStackIds)
         session.stacks = session.stacks.filter(stack => !remove.has(stack.instanceId))
       }
+      if (cmd.removedHandItemIds?.length) {
+        const remove = new Set(cmd.removedHandItemIds)
+        for (const hand of Object.values(session.hands))
+          hand.splice(0, hand.length, ...hand.filter(item => !remove.has(item.id)))
+      }
       const s = session.stacks.find(item => item.instanceId === cmd.stackId)
       if (s) {
         s.items = cmd.items
@@ -741,6 +760,13 @@ export function applyCommandToSession(
         session.chips.push(...cmd.spawnedChips)
       if (cmd.spawnedStacks?.length)
         session.stacks.push(...cmd.spawnedStacks)
+      if (cmd.spawnedHandItems?.length) {
+        for (const entry of cmd.spawnedHandItems) {
+          const showHand = !options?.omitOtherHands || options.localSlotId === entry.slotId
+          if (showHand)
+            (session.hands[entry.slotId] ?? (session.hands[entry.slotId] = [])).push(entry.item)
+        }
+      }
       break
     }
 

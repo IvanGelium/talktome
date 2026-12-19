@@ -4,6 +4,7 @@ import { executeDiceRoll } from '@/features/tabletop/engine/diceRoller'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 import {
   planDrawFromStack,
+  planDrawTopToHand,
   planMergeSelectedIntoStack,
   planShuffleStack,
 } from '@/features/tabletop/model/stackActions'
@@ -14,6 +15,7 @@ export function isHostRandomRequest(cmd: TabletopCommand): boolean {
   return cmd.type === 'request_dice_roll'
     || cmd.type === 'request_shuffle_stack'
     || cmd.type === 'request_draw_from_stack'
+    || cmd.type === 'request_draw_to_hand'
     || cmd.type === 'request_merge_into_stack'
 }
 
@@ -64,6 +66,14 @@ export function resolveHostRandomRequest(
 
     case 'request_shuffle_stack':
       return planShuffleStack(session, cmd.stackId) ?? t('tabletop.stack_not_found')
+
+    case 'request_draw_to_hand': {
+      const slot = getPlayerSlot(session, actorPeerId)
+      if (!slot || slot.slotId !== cmd.slotId)
+        return t('tabletop.you_can_only_take_chips_into_your_hand')
+      const command = planDrawTopToHand(session, cmd.stackId, cmd.slotId, cmd.isFlipped === true)
+      return command ?? t('tabletop.this_chip_cannot_be_taken_into_hand')
+    }
 
     case 'request_draw_from_stack': {
       if (!Number.isInteger(cmd.count) || cmd.count < 1)

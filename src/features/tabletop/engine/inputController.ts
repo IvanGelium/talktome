@@ -62,6 +62,8 @@ export interface TabletopInputHost {
   drawFromStackToGhost: (stackId: string, count: number, from: 'top' | 'bottom' | 'random', screenX?: number, screenY?: number) => void
   shuffleStackById: (stackId: string) => void
   splitStackInHalf: (stackId: string) => void
+  takeChipToHand: (chipId: string, isFlipped?: boolean) => void
+  drawStackTopToHand: (stackId: string) => void
   mergeSelectedIntoStack: (targetStackId: string, mode: 'top' | 'bottom' | 'random') => void
   startGhostMove: (screenX?: number, screenY?: number) => void
   flipHandItem: (itemId: string) => void
@@ -407,20 +409,29 @@ export class TabletopInputController {
       return false
     if (e.button !== 0 && e.button !== 2)
       return false
-    const shuffle = e.altKey
-    const split = e.ctrlKey || e.metaKey
-    if (!shuffle && !split)
+    const alt = e.altKey === true
+    const ctrl = e.ctrlKey === true || e.metaKey === true
+    if (!alt && !ctrl)
       return false
     const session = this.host.state.session
     if (!session)
       return false
     const hit = hitTestTopEntity(session, world, { ignoreLockedFields: true })
-    if (!hit || hit.kind !== 'stack' || !this.isHitAllowed(hit))
+    if (!hit || !this.isHitAllowed(hit))
       return false
-    if (shuffle)
-      this.host.shuffleStackById(hit.id)
-    else
-      this.host.splitStackInHalf(hit.id)
+
+    if (hit.kind === 'stack') {
+      if (alt)
+        this.host.drawStackTopToHand(hit.id)
+      else
+        this.host.splitStackInHalf(hit.id)
+    }
+    else if (hit.kind === 'chip') {
+      this.host.takeChipToHand(hit.id, ctrl && !alt)
+    }
+    else {
+      return false
+    }
     this.host.state.contextMenu.visible = false
     return true
   }

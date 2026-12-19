@@ -1214,6 +1214,44 @@ class TabletopApplication {
     })
   }
 
+  takeChipToHand = (chipId: string, isFlipped = false) => {
+    const session = this.state.session
+    const slotId = this.getLocalSlotId()
+    if (!session || !slotId)
+      return
+    if (!getCarriedChipIds(session, [chipId]).length)
+      return
+
+    this.cancelGhostMove()
+    this.state.selectedIds = []
+    this.state.hoveredHandItemId = null
+    void this.dispatch({
+      type: 'take_to_hand',
+      slotId,
+      chipIds: [chipId],
+      isFlipped,
+    })
+  }
+
+  drawStackTopToHand = (stackId: string) => {
+    const session = this.state.session
+    const slotId = this.getLocalSlotId()
+    if (!session || !slotId)
+      return
+    const stack = session.stacks.find(entry => entry.instanceId === stackId)
+    if (!stack || stack.items.length === 0 || !stack.items[stack.items.length - 1]!.canTakeToHand)
+      return
+
+    this.state.stackPopup.visible = false
+    this.state.selectedIds = []
+    this.state.hoveredHandItemId = null
+    void this.dispatch({
+      type: 'request_draw_to_hand',
+      stackId,
+      slotId,
+    })
+  }
+
   flipHandItem = (itemId: string) => {
     const session = this.state.session
     const slotId = this.getLocalSlotId()

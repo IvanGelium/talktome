@@ -1,5 +1,5 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
-import type { ChipStackItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import type { ChipStackItem, HandItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
 import { canGroupSelectedIntoStack } from '@/features/tabletop/model/selectors'
 import { t } from '@/i18n'
 
@@ -187,6 +187,50 @@ export function planDrawFromStack(
     stack,
     drawnItems,
     spawnedChips,
+  }
+}
+
+/**
+ * Добрать верхнюю карту колоды сразу в руку (без промежуточной карты на столе).
+ * Состояние колоды меняется той же командой, чтобы undo восстанавливал и руку, и стопку.
+ */
+export function planDrawTopToHand(
+  session: TabletopSession,
+  stackId: string,
+  slotId: string,
+  isFlipped = false,
+): TabletopCommand | null {
+  const stack = session.stacks.find(s => s.instanceId === stackId)
+  const top = stack?.items[stack.items.length - 1]
+  if (!stack || !top || !top.canTakeToHand)
+    return null
+
+  const handItem: HandItem = {
+    id: crypto.randomUUID(),
+    packInstanceId: stack.packInstanceId,
+    name: top.name,
+    entityType: top.entityType,
+    kind: stack.kind,
+    config: JSON.parse(JSON.stringify(top.config)),
+    backConfig: top.backConfig
+      ? JSON.parse(JSON.stringify(top.backConfig))
+      : undefined,
+    flippable: top.flippable,
+    canTakeToHand: top.canTakeToHand,
+    recommendedHandSize: top.recommendedHandSize,
+    isFlipped: isFlipped && top.flippable,
+    gmOnly: top.gmOnly,
+    teamId: top.teamId,
+    label: top.label,
+  }
+
+  return {
+    type: 'update_stack_items',
+    stackId,
+    items: stack.items.slice(0, -1),
+    spawnedHandItems: [
+      { slotId, item: handItem },
+    ],
   }
 }
 

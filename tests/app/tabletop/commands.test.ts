@@ -2,7 +2,7 @@ import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { ChipStackItem, HandItem } from '@/features/tabletop/types/session'
 import { describe, expect, it } from 'vitest'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
-import { planDrawFromStack, planMergeSelectedWithChip, planSplitStack } from '@/features/tabletop/model/stackActions'
+import { planDrawFromStack, planDrawTopToHand, planMergeSelectedWithChip, planSplitStack } from '@/features/tabletop/model/stackActions'
 import { makeChip, makeSession, makeStack } from './fixtures'
 
 describe('tabletop commands', () => {
@@ -315,5 +315,33 @@ describe('tabletop commands', () => {
     applyCommandToSession(targetSession, command, { omitOtherHands: true, localSlotId: 'target' })
     expect(targetSession.hands.target).toHaveLength(0)
     expect(targetSession.hands.thief).toBeUndefined()
+  })
+
+  it('draws one top card straight into hand and undoes both the hand item and stack change', () => {
+    const session = makeSession()
+    const items: ChipStackItem[] = ['a', 'b', 'c'].map(name => ({
+      name,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }))
+    session.stacks.push(makeStack('deck', { items }))
+    const command = planDrawTopToHand(session, 'deck', 'host')!
+    const inverse = buildInverseCommand(session, command)!
+    applyCommandToSession(session, command)
+    expect(session.stacks[0]?.items.map(item => item.name)).toEqual(['a', 'b'])
+    expect(session.hands.host).toHaveLength(1)
+    expect(session.hands.host?.[0]?.name).toBe('c')
+
+    applyCommandToSession(session, inverse)
+    expect(session.stacks[0]?.items.map(item => item.name)).toEqual(['a', 'b', 'c'])
+    expect(session.hands.host).toHaveLength(0)
+
+    applyCommandToSession(session, command)
+    expect(session.stacks[0]?.items).toHaveLength(2)
+    expect(session.hands.host).toHaveLength(1)
   })
 })
