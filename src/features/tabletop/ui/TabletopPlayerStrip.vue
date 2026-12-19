@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import type { HandItem, PlayerSlot, TabletopPeekPair } from '@/features/tabletop/types/session'
-import { computed, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
@@ -31,6 +31,7 @@ const filledSlots = computed(() => slots.value
   .filter((slot): slot is PlayerSlot => Boolean(slot && slot.peerId))
   .sort((a, b) => a.seatIndex - b.seatIndex))
 
+const peekPanel = ref<HTMLElement | null>(null)
 const mySlotId = computed(() => TtApp.state.session
   ? TtApp.getLocalSlotId()
   : null)
@@ -122,11 +123,33 @@ function pairView(pair: TabletopPeekPair) {
   }
 }
 
+function onOutsidePointerDown(e: PointerEvent) {
+  if (!TtApp.state.peek.targetSlotId)
+    return
+  const panel = peekPanel.value
+  if (panel?.contains(e.target as Node))
+    return
+  // Клик по фигуре игрока обрабатывает onPlayerClick: он либо переключит руку, либо закроет эту.
+  if (e.target instanceof Element && e.target.closest('[data-tabletop-player-slot]'))
+    return
+  stopTabletopPeek()
+}
+
+onMounted(() => document.addEventListener('pointerdown', onOutsidePointerDown, true))
+onUnmounted(() => document.removeEventListener('pointerdown', onOutsidePointerDown, true))
+
 function onPlayerClick(slot: PlayerSlot) {
-  if (!slot.peerId || slot.slotId === mySlotId.value)
+  if (!slot.peerId)
     return
-  if (TtApp.state.peek.targetSlotId === slot.slotId)
+  if (slot.slotId === mySlotId.value) {
+    if (TtApp.state.peek.targetSlotId)
+      stopTabletopPeek()
     return
+  }
+  if (TtApp.state.peek.targetSlotId === slot.slotId) {
+    stopTabletopPeek()
+    return
+  }
   stopTabletopPeek()
   requestTabletopPeek(slot.slotId, 'all')
 }
@@ -147,7 +170,7 @@ function onPeekItemClick(entry: PeekDisplayItem) {
 
 <template>
   <div class="player-dock" @pointerdown.stop>
-    <div v-if="targetSlot" class="peek-panel">
+    <div v-if="targetSlot" ref="peekPanel" class="peek-panel">
       <div class="peek-panel__header">
         <span>{{ t('tabletop.hand') }} · {{ targetSlot.nickname || t('call.player') }} · {{ peekItems.length }}</span>
         <button

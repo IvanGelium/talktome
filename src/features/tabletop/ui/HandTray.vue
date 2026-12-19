@@ -115,7 +115,6 @@ function onItemUnhover(itemId: string) {
 function playHandItem(originalIndex: number) {
   if (isCarrying.value)
     return
-  isHovered.value = false
   TtApp.state.hoveredHandItemId = null
   void TtApp.playHandItemToTable(originalIndex)
 }
