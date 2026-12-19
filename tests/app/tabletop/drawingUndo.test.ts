@@ -1,7 +1,7 @@
 import type { TabletopDrawingStroke } from '@/features/tabletop/types/session'
 import { describe, expect, it } from 'vitest'
 import {
-  canUndoDrawingStroke,
+  canUndoDrawingOperation,
   DRAWING_UNDO_DEPTH,
   DRAWING_UNDO_WINDOW,
   getDrawingUndoCandidate,
@@ -13,6 +13,7 @@ import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 function makeStroke(id: string, authorPeerId: string): TabletopDrawingStroke {
   return {
     id,
+    kind: 'stroke',
     authorPeerId,
     tool: 'pencil',
     seed: 1,
@@ -60,20 +61,20 @@ describe('per-author drawing undo', () => {
     const guest = session.playerSlots[1]!
     guest.peerId = 'guest'
     const stroke = makeStroke('a1', 'guest')
-    session.drawing.strokes.push(stroke)
+    session.drawing.operations.push(stroke)
 
     expect(validateTabletopCommand(session, 'guest', {
-      type: 'undo_draw_stroke',
-      strokeId: stroke.id,
+      type: 'undo_drawing_operation',
+      operationId: stroke.id,
     })).toBeNull()
     expect(validateTabletopCommand(session, 'host', {
-      type: 'undo_draw_stroke',
-      strokeId: stroke.id,
+      type: 'undo_drawing_operation',
+      operationId: stroke.id,
     })).toContain('нельзя отменить')
 
-    expect(canUndoDrawingStroke(session.drawing.strokes, 'guest', stroke.id)).toBe(true)
-    applyCommandToSession(session, { type: 'undo_draw_stroke', strokeId: stroke.id })
+    expect(canUndoDrawingOperation(session.drawing.operations, 'guest', stroke.id)).toBe(true)
+    applyCommandToSession(session, { type: 'undo_drawing_operation', operationId: stroke.id })
     expect(stroke.undone).toBe(true)
-    expect(canUndoDrawingStroke(session.drawing.strokes, 'guest', stroke.id)).toBe(false)
+    expect(canUndoDrawingOperation(session.drawing.operations, 'guest', stroke.id)).toBe(false)
   })
 })

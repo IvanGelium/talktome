@@ -3,10 +3,12 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
+import type { Vec2 } from '@/types/basic'
 import { reactive, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
-import { createDrawingStrokeSeed, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingUndoCandidate, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
+import { createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingUndoCandidate, MAX_DRAWING_LASSO_POINTS, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
+import { pointInPolygon } from '@/features/drawing/model/lasso'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
@@ -51,6 +53,7 @@ class TabletopApplication {
     localNickname: '',
     activeTool: 'hand',
     drawingTool: 'pencil',
+    drawingBrush: { ...DEFAULT_DRAWING_BRUSH },
     selectedIds: [],
     contextMenu: {
       visible: false,
@@ -109,6 +112,9 @@ class TabletopApplication {
   animations = new TabletopAnimationDirector()
   drawing = new TabletopDrawingEngine()
   private drawingStroke: { stroke: TabletopDrawingStroke, lastEventTime: number } | null = null
+  private lassoDraft: Vec2[] | null = null
+  private lassoSelection: Vec2[] | null = null
+  private lassoMove: { start: Vec2, offset: Vec2 } | null = null
   private undoStack: UndoEntry[] = []
 
   keybindings = reactive<KeybindingMap>({ ...DEFAULT_KEYBINDINGS })
@@ -165,6 +171,8 @@ class TabletopApplication {
   setActiveTool(tool: TabletopAppState['activeTool']) {
     this.state.activeTool = tool
     this.state.contextMenu.visible = false
+    if (tool !== 'paint')
+      this.clearLassoSelection()
   }
 
   selectAll = () => {
@@ -180,6 +188,10 @@ class TabletopApplication {
   }
 
   cancelAction = () => {
+    if (this.lassoDraft || this.lassoSelection || this.lassoMove) {
+      this.clearLassoSelection()
+      return
+    }
     if (this.state.ghostMove.active) {
       this.cancelGhostMove()
       return
@@ -237,30 +249,70 @@ class TabletopApplication {
   }
 
   private syncDrawingDocument(): void {
-    const strokes = this.state.session?.drawing.strokes ?? []
-    void this.drawing.setDocument(strokes).catch((error) => {
+    const operations = this.state.session?.drawing.operations ?? []
+    void this.drawing.setDocument(operations).catch((error) => {
       console.error('[Drawing] Не удалось загрузить слой рисования:', error)
     })
   }
 
   private applyDrawingCommand(cmd: TabletopCommand): void {
-    if (cmd.type === 'undo_draw_stroke') {
+    if (cmd.type === 'undo_drawing_operation') {
+      this.clearLassoSelection()
       this.syncDrawingDocument()
       return
     }
-    if (cmd.type !== 'draw_stroke')
+    if (cmd.type === 'draw_stroke') {
+      void this.drawing.applyCommittedOperation(cmd.stroke).catch((error) => {
+        console.error('[Drawing] Не удалось применить штрих:', error)
+      })
       return
-    void this.drawing.applyCommittedStroke(cmd.stroke).catch((error) => {
-      console.error('[Drawing] Не удалось применить штрих:', error)
-    })
+    }
+    if (cmd.type === 'move_drawing_selection') {
+      void this.drawing.applyCommittedOperation(cmd.operation).catch((error) => {
+        console.error('[Drawing] Не удалось применить перемещение:', error)
+      })
+    }
+  }
+
+  private normalizeDrawingWorld(world: Vec2): Vec2 | null {
+    const session = this.state.session
+    if (!session)
+      return null
+    return {
+      x: Math.min(1, Math.max(0, world.x / session.worldSize.x)),
+      y: Math.min(1, Math.max(0, world.y / session.worldSize.y)),
+    }
+  }
+
+  private clearLassoSelection(): void {
+    if (!this.lassoDraft && !this.lassoSelection && !this.lassoMove)
+      return
+    this.lassoDraft = null
+    this.lassoSelection = null
+    this.lassoMove = null
+    this.invalidateRender()
+  }
+
+  setDrawingTool(tool: TabletopAppState['drawingTool']): void {
+    if (this.state.drawingTool === tool)
+      return
+    this.state.drawingTool = tool
+    this.clearLassoSelection()
   }
 
   beginDrawingStroke(world: { x: number, y: number }, pressure: number, eventTime: number): void {
     const session = this.state.session
-    if (!session || this.drawingStroke)
+    if (!session)
+      return
+    if (this.state.drawingTool === 'lasso') {
+      this.beginLassoGesture(world)
+      return
+    }
+    if (this.drawingStroke)
       return
     if (world.x < 0 || world.y < 0 || world.x > session.worldSize.x || world.y > session.worldSize.y)
       return
+    this.clearLassoSelection()
 
     const point: TabletopDrawingPoint = {
       x: Math.min(1, Math.max(0, world.x / session.worldSize.x)),
@@ -268,20 +320,27 @@ class TabletopApplication {
       p: Math.min(1, Math.max(0, pressure)),
       dt: 0,
     }
+    const brush = { ...this.state.drawingBrush }
     const stroke: TabletopDrawingStroke = {
       id: crypto.randomUUID(),
+      kind: 'stroke',
       authorPeerId: this.state.localPeerId,
       tool: this.state.drawingTool,
       seed: createDrawingStrokeSeed(),
       points: [point],
+      brush,
     }
     this.drawingStroke = { stroke, lastEventTime: eventTime }
-    void this.drawing.beginLocalStroke(stroke.id, stroke.tool, stroke.seed, point).catch((error) => {
+    void this.drawing.beginLocalStroke(stroke.id, stroke.tool, stroke.seed, point, brush).catch((error) => {
       console.error('[Drawing] Не удалось начать штрих:', error)
     })
   }
 
   continueDrawingStroke(world: { x: number, y: number }, pressure: number, eventTime: number): void {
+    if (this.lassoDraft || this.lassoMove) {
+      this.continueLassoGesture(world)
+      return
+    }
     const session = this.state.session
     const active = this.drawingStroke
     if (!session || !active)
@@ -301,7 +360,58 @@ class TabletopApplication {
     })
   }
 
+  private beginLassoGesture(world: Vec2): void {
+    const point = this.normalizeDrawingWorld(world)
+    if (!point)
+      return
+    if (this.lassoSelection && pointInPolygon(point, this.lassoSelection)) {
+      this.lassoDraft = null
+      this.lassoMove = {
+        start: point,
+        offset: { x: 0, y: 0 },
+      }
+      this.invalidateRender()
+      return
+    }
+    this.lassoSelection = null
+    this.lassoMove = null
+    this.lassoDraft = [point]
+    this.invalidateRender()
+  }
+
+  private continueLassoGesture(world: Vec2): void {
+    const session = this.state.session
+    const point = this.normalizeDrawingWorld(world)
+    if (!session || !point)
+      return
+    if (this.lassoMove) {
+      this.lassoMove.offset = {
+        x: point.x - this.lassoMove.start.x,
+        y: point.y - this.lassoMove.start.y,
+      }
+      this.invalidateRender()
+      return
+    }
+    if (!this.lassoDraft)
+      return
+    const last = this.lassoDraft[this.lassoDraft.length - 1]!
+    const distance = Math.hypot(
+      (point.x - last.x) * session.worldSize.x,
+      (point.y - last.y) * session.worldSize.y,
+    )
+    if (distance < 0.12)
+      return
+    if (this.lassoDraft.length >= MAX_DRAWING_LASSO_POINTS)
+      return
+    this.lassoDraft.push(point)
+    this.invalidateRender()
+  }
+
   endDrawingStroke(): void {
+    if (this.lassoDraft || this.lassoMove) {
+      this.endLassoGesture()
+      return
+    }
     const active = this.drawingStroke
     if (!active)
       return
@@ -315,6 +425,55 @@ class TabletopApplication {
     })().catch((error) => {
       console.error('[Drawing] Не удалось завершить штрих:', error)
     })
+  }
+
+  private endLassoGesture(): void {
+    if (this.lassoMove) {
+      const move = this.lassoMove
+      this.lassoMove = null
+      const selection = this.lassoSelection
+      if (!selection) {
+        this.invalidateRender()
+        return
+      }
+      if (Math.hypot(move.offset.x, move.offset.y) < 0.0001) {
+        this.invalidateRender()
+        return
+      }
+      const operation: TabletopDrawingMove = {
+        id: crypto.randomUUID(),
+        kind: 'lasso_move',
+        authorPeerId: this.state.localPeerId,
+        points: selection.map(point => ({ ...point })),
+        dx: move.offset.x,
+        dy: move.offset.y,
+      }
+      this.lassoSelection = null
+      this.invalidateRender()
+      void (async () => {
+        await this.drawing.applyCommittedOperation(operation)
+        const applied = await this.dispatch({ type: 'move_drawing_selection', operation })
+        if (!applied)
+          this.syncDrawingDocument()
+      })().catch((error) => {
+        console.error('[Drawing] Не удалось переместить выделение:', error)
+      })
+      return
+    }
+    if (!this.lassoDraft)
+      return
+    let points = this.lassoDraft.map(point => ({ ...point }))
+    this.lassoDraft = null
+    if (points.length > 3) {
+      const first = points[0]!
+      const last = points[points.length - 1]!
+      if (Math.hypot(first.x - last.x, first.y - last.y) < 0.001)
+        points = points.slice(0, -1)
+    }
+    this.lassoSelection = points.length >= 3
+      ? points
+      : null
+    this.invalidateRender()
   }
 
   async dispatch(
@@ -379,6 +538,12 @@ class TabletopApplication {
         stroke: { ...action.stroke, authorPeerId: this.state.localPeerId },
       }
     }
+    else if (action.type === 'move_drawing_selection') {
+      action = {
+        ...action,
+        operation: { ...action.operation, authorPeerId: this.state.localPeerId },
+      }
+    }
 
     const actionInverse = options?.skipUndo
       ? null
@@ -428,6 +593,12 @@ class TabletopApplication {
         stroke: { ...action.stroke, authorPeerId: actorPeerId },
       }
     }
+    else if (action.type === 'move_drawing_selection') {
+      action = {
+        ...action,
+        operation: { ...action.operation, authorPeerId: actorPeerId },
+      }
+    }
 
     this.triggerTabletopEffects(action, session)
     applyCommandToSession(session, action)
@@ -462,6 +633,9 @@ class TabletopApplication {
     this.clearPeekView()
     this.state.session = snapshot
     this.drawingStroke = null
+    this.lassoDraft = null
+    this.lassoSelection = null
+    this.lassoMove = null
     this.syncDrawingDocument()
     this.camera.x = this.camera.targetX = snapshot.worldSize.x * 0.5
     this.camera.y = this.camera.targetY = snapshot.worldSize.y * 0.5
@@ -487,6 +661,9 @@ class TabletopApplication {
     this.clearPeekState()
     this.state.session = null
     this.drawingStroke = null
+    this.lassoDraft = null
+    this.lassoSelection = null
+    this.lassoMove = null
     this.syncDrawingDocument()
   }
 
@@ -505,10 +682,10 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
-    const candidate = getDrawingUndoCandidate(session.drawing.strokes, this.state.localPeerId)
+    const candidate = getDrawingUndoCandidate(session.drawing.operations, this.state.localPeerId)
     if (!candidate)
       return
-    void this.dispatch({ type: 'undo_draw_stroke', strokeId: candidate.id })
+    void this.dispatch({ type: 'undo_drawing_operation', operationId: candidate.id })
   }
 
   undo = () => {
@@ -633,6 +810,10 @@ class TabletopApplication {
     this.animations.clear()
     const session = createDefaultSession(hostPeerId, hostNickname, sessionId, hostAvatarId)
     this.state.session = session
+    this.drawingStroke = null
+    this.lassoDraft = null
+    this.lassoSelection = null
+    this.lassoMove = null
     this.syncDrawingDocument()
     this.camera.x = this.camera.targetX = session.worldSize.x * 0.5
     this.camera.y = this.camera.targetY = session.worldSize.y * 0.5
@@ -800,6 +981,23 @@ class TabletopApplication {
       selectedIds: new Set(this.state.selectedIds),
       selectionBox: this.input.selectionBox,
     })
+
+    const lassoPoints = this.lassoDraft
+      ?? (this.lassoSelection
+        ? this.lassoSelection.map(point => ({
+            x: point.x + (this.lassoMove?.offset.x ?? 0),
+            y: point.y + (this.lassoMove?.offset.y ?? 0),
+          }))
+        : null)
+    if (lassoPoints && lassoPoints.length > 1) {
+      this.gfx.renderDrawingLassoOverlay(
+        this.state.session,
+        this.camera,
+        rect.width,
+        rect.height,
+        lassoPoints,
+      )
+    }
 
     if (this.state.ruler.active && this.state.ruler.path) {
       this.gfx.renderRulerOverlay(

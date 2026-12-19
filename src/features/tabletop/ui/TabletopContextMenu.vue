@@ -303,7 +303,7 @@ function selectRulerShape(shape: RulerShape) {
         theme="tabletop"
         class="menu-btn"
         :class="{ active: TtApp.state.activeTool === 'hand' }"
-        @click="TtApp.state.activeTool = 'hand'; menu.visible = false"
+        @click="TtApp.setActiveTool('hand')"
       >
         Рука (Игра) — 1
       </UiButton>
@@ -311,7 +311,7 @@ function selectRulerShape(shape: RulerShape) {
         theme="tabletop"
         class="menu-btn"
         :class="{ active: TtApp.state.activeTool === 'paint' }"
-        @click="TtApp.state.activeTool = 'paint'; menu.visible = false"
+        @click="TtApp.setActiveTool('paint')"
       >
         Кисть (Рисование) — 2
       </UiButton>
@@ -319,7 +319,7 @@ function selectRulerShape(shape: RulerShape) {
         theme="tabletop"
         class="menu-btn"
         :class="{ active: TtApp.state.activeTool === 'ruler' }"
-        @click="TtApp.state.activeTool = 'ruler'; menu.visible = false"
+        @click="TtApp.setActiveTool('ruler')"
       >
         Линейка / Радиусы — 3
       </UiButton>
@@ -351,7 +351,7 @@ function selectRulerShape(shape: RulerShape) {
           theme="tabletop"
           class="menu-btn"
           :class="{ active: TtApp.state.drawingTool === 'pencil' }"
-          @click="TtApp.state.drawingTool = 'pencil'; menu.visible = false"
+          @click="TtApp.setDrawingTool('pencil'); menu.visible = false"
         >
           Карандаш
         </UiButton>
@@ -359,9 +359,17 @@ function selectRulerShape(shape: RulerShape) {
           theme="tabletop"
           class="menu-btn"
           :class="{ active: TtApp.state.drawingTool === 'eraser' }"
-          @click="TtApp.state.drawingTool = 'eraser'; menu.visible = false"
+          @click="TtApp.setDrawingTool('eraser'); menu.visible = false"
         >
           Ластик
+        </UiButton>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          :class="{ active: TtApp.state.drawingTool === 'lasso' }"
+          @click="TtApp.setDrawingTool('lasso'); menu.visible = false"
+        >
+          Лассо
         </UiButton>
       </template>
     </template>

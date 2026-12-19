@@ -12,6 +12,12 @@ function makeState(): TabletopAppState {
     localPeerId: 'host',
     activeTool: 'hand',
     drawingTool: 'pencil',
+    drawingBrush: {
+      color: '#1f2937',
+      size: 16,
+      hardness: 0.8,
+      opacity: 1,
+    },
     selectedIds: [],
     contextMenu: {
       visible: false,

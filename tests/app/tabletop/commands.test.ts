@@ -51,6 +51,7 @@ describe('tabletop commands', () => {
     const session = makeSession()
     const stroke = {
       id: 'stroke-1',
+      kind: 'stroke' as const,
       tool: 'eraser' as const,
       seed: 42,
       points: [
@@ -59,7 +60,7 @@ describe('tabletop commands', () => {
       ],
     }
     applyCommandToSession(session, { type: 'draw_stroke', stroke })
-    expect(session.drawing.strokes).toEqual([stroke])
+    expect(session.drawing.operations).toEqual([stroke])
     expect(buildInverseCommand(session, { type: 'draw_stroke', stroke })).toBeNull()
   })
 

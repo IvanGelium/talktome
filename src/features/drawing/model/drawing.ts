@@ -1,24 +1,42 @@
-import type { TabletopDrawingDocument, TabletopDrawingStroke } from '@/features/tabletop/types/session'
+import type { TabletopDrawingBrushSettings, TabletopDrawingDocument, TabletopDrawingOperation, TabletopDrawingStroke } from '@/features/tabletop/types/session'
 
 export const DRAWING_SURFACE_WIDTH = 1280
 export const DRAWING_SURFACE_HEIGHT = 960
 export const MAX_DRAWING_STROKE_POINTS = 4096
+export const MAX_DRAWING_LASSO_POINTS = 512
+export const MIN_DRAWING_BRUSH_SIZE = 1
+export const MAX_DRAWING_BRUSH_SIZE = 80
+export const DEFAULT_DRAWING_BRUSH: TabletopDrawingBrushSettings = {
+  color: '#1f2937',
+  size: 16,
+  hardness: 0.8,
+  opacity: 1,
+}
 
-/** Максимум последних собственных штрихов, которые вообще доступны для undo. */
+/** Максимум последних собственных действий, которые вообще доступны для undo. */
 export const DRAWING_UNDO_DEPTH = 30
-/** Сколько активных чужих штрихов может быть после штриха, чтобы undo оставался доступным. */
+/** Сколько активных чужих/любых штрихов может быть после действия, чтобы undo оставался доступным. */
 export const DRAWING_UNDO_WINDOW = 100
 
 export function createDrawingDocument(): TabletopDrawingDocument {
-  return { strokes: [] }
+  return { operations: [] }
 }
 
 export function normalizeDrawingDocument(
   document: TabletopDrawingDocument | undefined,
 ): TabletopDrawingDocument {
-  if (!document || !Array.isArray(document.strokes))
+  if (!document)
     return createDrawingDocument()
-  return document
+  if (Array.isArray(document.operations))
+    return document
+  // Совместимость с сессиями, сохранёнными до появления lasso-операций.
+  const legacy = document as unknown as { strokes?: Array<TabletopDrawingStroke & { kind?: 'stroke' }> }
+  if (Array.isArray(legacy.strokes)) {
+    return {
+      operations: legacy.strokes.map(stroke => ({ ...stroke, kind: 'stroke' as const })),
+    }
+  }
+  return createDrawingDocument()
 }
 
 export function createDrawingStrokeSeed(): number {
@@ -28,12 +46,12 @@ export function createDrawingStrokeSeed(): number {
 }
 
 export function getDrawingUndoCandidate(
-  strokes: readonly TabletopDrawingStroke[],
+  operations: readonly TabletopDrawingOperation[],
   peerId: string,
-): TabletopDrawingStroke | null {
-  const own = strokes.filter(stroke => stroke.authorPeerId === peerId)
+): TabletopDrawingOperation | null {
+  const own = operations.filter(operation => operation.authorPeerId === peerId)
   const recentOwn = own.slice(-DRAWING_UNDO_DEPTH)
-  let candidate: TabletopDrawingStroke | null = null
+  let candidate: TabletopDrawingOperation | null = null
   for (let i = recentOwn.length - 1; i >= 0; i--) {
     if (!recentOwn[i]!.undone) {
       candidate = recentOwn[i]!
@@ -43,23 +61,52 @@ export function getDrawingUndoCandidate(
   if (!candidate)
     return null
 
-  const candidateIndex = strokes.findIndex(stroke => stroke.id === candidate!.id)
+  const candidateIndex = operations.findIndex(operation => operation.id === candidate!.id)
   if (candidateIndex < 0)
     return null
-  let laterActiveStrokes = 0
-  for (let i = candidateIndex + 1; i < strokes.length; i++) {
-    if (!strokes[i]!.undone)
-      laterActiveStrokes++
+  let laterActiveOperations = 0
+  for (let i = candidateIndex + 1; i < operations.length; i++) {
+    if (!operations[i]!.undone)
+      laterActiveOperations++
   }
-  return laterActiveStrokes <= DRAWING_UNDO_WINDOW
+  return laterActiveOperations <= DRAWING_UNDO_WINDOW
     ? candidate
     : null
 }
 
-export function canUndoDrawingStroke(
-  strokes: readonly TabletopDrawingStroke[],
+export function canUndoDrawingOperation(
+  operations: readonly TabletopDrawingOperation[],
   peerId: string,
-  strokeId: string,
+  operationId: string,
 ): boolean {
-  return getDrawingUndoCandidate(strokes, peerId)?.id === strokeId
+  return getDrawingUndoCandidate(operations, peerId)?.id === operationId
+}
+
+export function hexToHsv(hex: string): { h: number, s: number, v: number } {
+  const value = /^#([0-9a-f]{6})$/i.exec(hex)?.[1] ?? '1f2937'
+  const r = Number.parseInt(value.slice(0, 2), 16) / 255
+  const g = Number.parseInt(value.slice(2, 4), 16) / 255
+  const b = Number.parseInt(value.slice(4, 6), 16) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const delta = max - min
+  let h = 0
+  if (delta > 0) {
+    if (max === r)
+      h = ((g - b) / delta) % 6
+    else if (max === g)
+      h = (b - r) / delta + 2
+    else
+      h = (r - g) / delta + 4
+    h *= 60
+    if (h < 0)
+      h += 360
+  }
+  return {
+    h: h / 360,
+    s: max === 0
+      ? 0
+      : delta / max,
+    v: max,
+  }
 }

@@ -5,6 +5,7 @@ import type {
   PlacedField,
   PlacedStack,
   SpawnedPack,
+  TabletopDrawingMove,
   TabletopDrawingStroke,
   TabletopGrid,
   TabletopSession,
@@ -139,8 +140,12 @@ export type TabletopCommand
     stroke: TabletopDrawingStroke
   }
   | {
-    type: 'undo_draw_stroke'
-    strokeId: string
+    type: 'move_drawing_selection'
+    operation: TabletopDrawingMove
+  }
+  | {
+    type: 'undo_drawing_operation'
+    operationId: string
   }
   | {
     type: 'merge_into_stack'
@@ -575,14 +580,19 @@ export function applyCommandToSession(
     }
 
     case 'draw_stroke': {
-      session.drawing.strokes.push(cmd.stroke)
+      session.drawing.operations.push(cmd.stroke)
       break
     }
 
-    case 'undo_draw_stroke': {
-      const stroke = session.drawing.strokes.find(item => item.id === cmd.strokeId)
-      if (stroke)
-        stroke.undone = true
+    case 'move_drawing_selection': {
+      session.drawing.operations.push(cmd.operation)
+      break
+    }
+
+    case 'undo_drawing_operation': {
+      const operation = session.drawing.operations.find(item => item.id === cmd.operationId)
+      if (operation)
+        operation.undone = true
       break
     }
 

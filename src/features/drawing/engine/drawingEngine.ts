@@ -1,6 +1,7 @@
 import type { MyPaintWasmModule } from '@/features/drawing/wasm/libmypaint.mjs'
-import type { TabletopDrawingPoint, TabletopDrawingStroke, TabletopDrawingTool } from '@/features/tabletop/types/session'
-import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
+import type { TabletopDrawingBrushSettings, TabletopDrawingMove, TabletopDrawingOperation, TabletopDrawingPoint, TabletopDrawingStroke, TabletopDrawingTool } from '@/features/tabletop/types/session'
+import { DEFAULT_DRAWING_BRUSH, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, hexToHsv } from '@/features/drawing/model/drawing'
+import { rasterizeSelection } from '@/features/drawing/model/lasso'
 import createLibMyPaintModule from '@/features/drawing/wasm/libmypaint.mjs'
 
 export interface DrawingLayerUpdate {
@@ -16,32 +17,50 @@ interface ActiveLocalStroke {
   brush: number
 }
 
-const PENCIL_SETTINGS: Array<[string, number]> = [
-  ['radius_logarithmic', 2.1],
-  ['hardness', 0.8],
-  ['opaque', 1],
-  ['opaque_multiply', 1],
-  ['color_h', 0],
-  ['color_s', 0],
-  ['color_v', 0.12],
-  ['eraser', 0],
-  ['anti_aliasing', 1],
-  ['dabs_per_actual_radius', 2.2],
-  ['smudge', 0],
-  ['colorize', 0],
-]
+const LEGACY_PENCIL_BRUSH: TabletopDrawingBrushSettings = {
+  color: '#1f1f1f',
+  size: Math.exp(2.1) * 2,
+  hardness: 0.8,
+  opacity: 1,
+}
 
-const ERASER_SETTINGS: Array<[string, number]> = [
-  ['radius_logarithmic', 2.6],
-  ['hardness', 0.75],
-  ['opaque', 1],
-  ['opaque_multiply', 1],
-  ['eraser', 1],
-  ['anti_aliasing', 1],
-  ['dabs_per_actual_radius', 2.2],
-  ['smudge', 0],
-  ['colorize', 0],
-]
+const LEGACY_ERASER_BRUSH: TabletopDrawingBrushSettings = {
+  color: '#000000',
+  size: Math.exp(2.6) * 2,
+  hardness: 0.75,
+  opacity: 1,
+}
+
+function getStrokeBrush(stroke: TabletopDrawingStroke): TabletopDrawingBrushSettings {
+  if (stroke.brush) {
+    return {
+      ...DEFAULT_DRAWING_BRUSH,
+      ...stroke.brush,
+    }
+  }
+  return stroke.tool === 'eraser'
+    ? LEGACY_ERASER_BRUSH
+    : LEGACY_PENCIL_BRUSH
+}
+
+function compositeStraightPixel(dest: Uint8Array, di: number, src: Uint8Array, si: number): void {
+  const sa = src[si + 3]!
+  if (sa === 0)
+    return
+  const da = dest[di + 3]!
+  if (sa === 255 || da === 0) {
+    dest[di] = src[si]!
+    dest[di + 1] = src[si + 1]!
+    dest[di + 2] = src[si + 2]!
+    dest[di + 3] = sa
+    return
+  }
+  const dstWeight = da * (255 - sa) / 255
+  const outA = sa + dstWeight
+  for (let c = 0; c < 3; c++)
+    dest[di + c] = Math.round((src[si + c]! * sa + dest[di + c]! * dstWeight) / outA)
+  dest[di + 3] = Math.round(outA)
+}
 
 /**
  * Local libmypaint surface + deterministic replay of committed strokes.
@@ -107,18 +126,32 @@ export class TabletopDrawingEngine {
     this.withCString(name, ptr => this.module!._ttmp_brush_set_setting(brush, ptr, value))
   }
 
-  private createBrush(tool: TabletopDrawingTool): number {
+  private createBrush(tool: TabletopDrawingTool, settings: TabletopDrawingBrushSettings = DEFAULT_DRAWING_BRUSH): number {
     const module = this.module!
     const brush = module._ttmp_brush_create()
     if (!brush)
       throw new Error('Не удалось создать кисть')
     module._ttmp_brush_from_defaults(brush)
 
-    const settings = tool === 'eraser'
-      ? ERASER_SETTINGS
-      : PENCIL_SETTINGS
-    for (const [name, value] of settings)
-      this.setBrushSetting(brush, name, value)
+    const size = Math.min(80, Math.max(1, settings.size))
+    this.setBrushSetting(brush, 'radius_logarithmic', Math.log(size / 2))
+    this.setBrushSetting(brush, 'hardness', Math.min(1, Math.max(0, settings.hardness)))
+    this.setBrushSetting(brush, 'opaque', Math.min(1, Math.max(0, settings.opacity)))
+    this.setBrushSetting(brush, 'opaque_multiply', 1)
+    this.setBrushSetting(brush, 'opaque_linearize', 2)
+    this.setBrushSetting(brush, 'eraser', tool === 'eraser'
+      ? 1
+      : 0)
+    this.setBrushSetting(brush, 'anti_aliasing', 1)
+    this.setBrushSetting(brush, 'dabs_per_actual_radius', 2.2)
+    this.setBrushSetting(brush, 'smudge', 0)
+    this.setBrushSetting(brush, 'colorize', 0)
+    if (tool !== 'eraser') {
+      const hsv = hexToHsv(settings.color)
+      this.setBrushSetting(brush, 'color_h', hsv.h)
+      this.setBrushSetting(brush, 'color_s', hsv.s)
+      this.setBrushSetting(brush, 'color_v', hsv.v)
+    }
 
     // from_defaults maps pressure to opaque_multiply; pen pressure therefore
     // affects stroke opacity automatically.  Mouse input uses pressure 1.
@@ -140,7 +173,7 @@ export class TabletopDrawingEngine {
 
   private beginBrushForStroke(stroke: TabletopDrawingStroke): number {
     const module = this.module!
-    const brush = this.createBrush(stroke.tool)
+    const brush = this.createBrush(stroke.tool, getStrokeBrush(stroke))
     module._ttmp_brush_new_stroke(brush)
     module._ttmp_brush_set_rng_seed(brush, stroke.seed)
     return brush
@@ -152,7 +185,88 @@ export class TabletopDrawingEngine {
     for (const point of stroke.points)
       this.applyPoint(brush, point)
     module._ttmp_brush_destroy(brush)
-    this.appliedIds.add(stroke.id)
+  }
+
+  private applyLassoMoveInternal(move: TabletopDrawingMove): void {
+    const module = this.module!
+    const width = DRAWING_SURFACE_WIDTH
+    const height = DRAWING_SURFACE_HEIGHT
+    const raster = rasterizeSelection(move.points, width, height)
+    if (!raster)
+      return
+
+    const { x: sx, y: sy, width: sw, height: sh } = raster.bounds
+    const dx = Math.round(move.dx * width)
+    const dy = Math.round(move.dy * height)
+    const ux0 = Math.max(0, Math.min(sx, sx + dx))
+    const uy0 = Math.max(0, Math.min(sy, sy + dy))
+    const ux1 = Math.min(width, Math.max(sx + sw, sx + sw + dx))
+    const uy1 = Math.min(height, Math.max(sy + sh, sy + sh + dy))
+    const uw = ux1 - ux0
+    const uh = uy1 - uy0
+    if (uw <= 0 || uh <= 0)
+      return
+
+    const bytes = uw * uh * 4
+    const ptr = module._ttmp_alloc(bytes)
+    if (!ptr)
+      throw new Error('Не удалось выделить буфер для перемещения лассо')
+    try {
+      if (!module._ttmp_surface_read_rgba8(this.surface, ux0, uy0, uw, uh, ptr))
+        return
+      const original = Uint8Array.from(module.HEAPU8.subarray(ptr, ptr + bytes))
+      const working = new Uint8Array(original)
+      const selected = new Uint8Array(sw * sh * 4)
+
+      for (let y = 0; y < sh; y++) {
+        for (let x = 0; x < sw; x++) {
+          if (!raster.mask[y * sw + x])
+            continue
+          const ui = ((sy + y - uy0) * uw + (sx + x - ux0)) * 4
+          const si = (y * sw + x) * 4
+          selected[si] = original[ui]!
+          selected[si + 1] = original[ui + 1]!
+          selected[si + 2] = original[ui + 2]!
+          selected[si + 3] = original[ui + 3]!
+          working[ui] = 0
+          working[ui + 1] = 0
+          working[ui + 2] = 0
+          working[ui + 3] = 0
+        }
+      }
+
+      for (let y = 0; y < sh; y++) {
+        for (let x = 0; x < sw; x++) {
+          if (!raster.mask[y * sw + x])
+            continue
+          const si = (y * sw + x) * 4
+          if (selected[si + 3] === 0)
+            continue
+          const destX = sx + x + dx
+          const destY = sy + y + dy
+          if (destX < ux0 || destY < uy0 || destX >= ux1 || destY >= uy1)
+            continue
+          const di = ((destY - uy0) * uw + (destX - ux0)) * 4
+          compositeStraightPixel(working, di, selected, si)
+        }
+      }
+
+      module.HEAPU8.set(working, ptr)
+      if (!module._ttmp_surface_write_rgba8(this.surface, ux0, uy0, uw, uh, ptr))
+        return
+      this.appliedIds.add(move.id)
+    }
+    finally {
+      module._ttmp_free(ptr)
+    }
+  }
+
+  private applyOperationInternal(operation: TabletopDrawingOperation): void {
+    if (operation.kind === 'stroke')
+      this.applyStrokeInternal(operation)
+    else
+      this.applyLassoMoveInternal(operation)
+    this.appliedIds.add(operation.id)
   }
 
   private emitUpdate(): void {
@@ -193,13 +307,10 @@ export class TabletopDrawingEngine {
     }
   }
 
-  /** Replace the local surface with the authoritative stroke log and replay it. */
-  setDocument(strokes: readonly TabletopDrawingStroke[]): Promise<void> {
+  /** Replace the local surface with the authoritative operation log and replay it. */
+  setDocument(operations: readonly TabletopDrawingOperation[]): Promise<void> {
     // Snapshot now: the reactive session may change while this task waits.
-    const copy = strokes.map(stroke => ({
-      ...stroke,
-      points: stroke.points.map(point => ({ ...point })),
-    }))
+    const copy = JSON.parse(JSON.stringify(operations)) as TabletopDrawingOperation[]
     return this.run(() => {
       const module = this.module!
       if (this.activeLocal) {
@@ -208,20 +319,20 @@ export class TabletopDrawingEngine {
       }
       this.appliedIds.clear()
       module._ttmp_surface_clear(this.surface)
-      for (const stroke of copy) {
-        if (!stroke.undone)
-          this.applyStrokeInternal(stroke)
+      for (const operation of copy) {
+        if (!operation.undone)
+          this.applyOperationInternal(operation)
       }
       this.emitUpdate()
     })
   }
 
-  /** Apply one stroke received from the authoritative session. */
-  applyCommittedStroke(stroke: TabletopDrawingStroke): Promise<void> {
+  /** Apply one operation received from the authoritative session. */
+  applyCommittedOperation(operation: TabletopDrawingOperation): Promise<void> {
     return this.run(() => {
-      if (this.appliedIds.has(stroke.id))
+      if (this.appliedIds.has(operation.id))
         return
-      this.applyStrokeInternal(stroke)
+      this.applyOperationInternal(operation)
       this.emitUpdate()
     })
   }
@@ -231,13 +342,14 @@ export class TabletopDrawingEngine {
     tool: TabletopDrawingTool,
     seed: number,
     point: TabletopDrawingPoint,
+    settings: TabletopDrawingBrushSettings = DEFAULT_DRAWING_BRUSH,
   ): Promise<void> {
     const copy = { ...point }
     return this.run(() => {
       const module = this.module!
       if (this.activeLocal)
         module._ttmp_brush_destroy(this.activeLocal.brush)
-      const brush = this.createBrush(tool)
+      const brush = this.createBrush(tool, settings)
       module._ttmp_brush_new_stroke(brush)
       module._ttmp_brush_set_rng_seed(brush, seed)
       this.activeLocal = { id, brush }

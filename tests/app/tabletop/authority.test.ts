@@ -46,6 +46,7 @@ describe('authoritative tabletop validation', () => {
     const { session } = sessionWithGuest()
     const stroke = {
       id: 'stroke-1',
+      kind: 'stroke' as const,
       tool: 'pencil' as const,
       seed: 7,
       points: [
@@ -53,7 +54,7 @@ describe('authoritative tabletop validation', () => {
       ],
     }
     expect(validateTabletopCommand(session, 'guest', { type: 'draw_stroke', stroke })).toBeNull()
-    session.drawing.strokes.push(stroke)
+    session.drawing.operations.push(stroke)
     expect(validateTabletopCommand(session, 'guest', { type: 'draw_stroke', stroke }))
       .toContain('уже существует')
     expect(validateTabletopCommand(session, 'guest', {
@@ -66,6 +67,32 @@ describe('authoritative tabletop validation', () => {
         ],
       },
     })).toContain('Некорректная точка')
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'draw_stroke',
+      stroke: {
+        ...stroke,
+        id: 'stroke-3',
+        brush: {
+          color: '#ff0000',
+          size: 16,
+          hardness: 0.8,
+          opacity: 1,
+        },
+      },
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'draw_stroke',
+      stroke: {
+        ...stroke,
+        id: 'stroke-4',
+        brush: {
+          color: '#ff0000',
+          size: 1000,
+          hardness: 0.8,
+          opacity: 1,
+        },
+      },
+    })).toContain('размер')
   })
 
   it('applies a pack interaction restriction only to outsiders', () => {

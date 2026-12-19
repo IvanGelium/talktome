@@ -1,6 +1,6 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
-import { canUndoDrawingStroke, MAX_DRAWING_STROKE_POINTS } from '@/features/drawing/model/drawing'
+import { canUndoDrawingOperation, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
@@ -153,13 +153,24 @@ export function validateTabletopCommand(
         return 'Нельзя добавить уже отменённый штрих'
       if (stroke.tool !== 'pencil' && stroke.tool !== 'eraser')
         return 'Неизвестная кисть'
+      if (stroke.brush !== undefined) {
+        const brush = stroke.brush
+        if (!brush || typeof brush !== 'object' || typeof brush.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(brush.color))
+          return 'Некорректный цвет кисти'
+        if (!Number.isFinite(brush.size) || brush.size < MIN_DRAWING_BRUSH_SIZE || brush.size > MAX_DRAWING_BRUSH_SIZE)
+          return 'Некорректный размер кисти'
+        if (!Number.isFinite(brush.hardness) || brush.hardness < 0 || brush.hardness > 1)
+          return 'Некорректная жёсткость кисти'
+        if (!Number.isFinite(brush.opacity) || brush.opacity < 0 || brush.opacity > 1)
+          return 'Некорректная прозрачность кисти'
+      }
       if (!Number.isInteger(stroke.seed) || stroke.seed < 0 || stroke.seed > 0xFFFFFFFF)
         return 'Некорректный seed штриха'
       if (!Array.isArray(stroke.points) || stroke.points.length === 0)
         return 'В штрихе нет точек'
       if (stroke.points.length > MAX_DRAWING_STROKE_POINTS)
         return 'Слишком длинный штрих'
-      if (session.drawing.strokes.some(item => item.id === stroke.id))
+      if (session.drawing.operations.some(item => item.id === stroke.id))
         return 'Штрих с таким id уже существует'
       for (const point of stroke.points) {
         if (
@@ -179,11 +190,38 @@ export function validateTabletopCommand(
       return null
     }
 
-    case 'undo_draw_stroke': {
-      if (!session.drawing.strokes.some(stroke => stroke.id === cmd.strokeId))
-        return 'Штрих не найден'
-      if (!canUndoDrawingStroke(session.drawing.strokes, actorPeerId, cmd.strokeId))
-        return 'Этот штрих уже нельзя отменить'
+    case 'move_drawing_selection': {
+      const operation = cmd.operation
+      if (!operation || typeof operation !== 'object' || operation.kind !== 'lasso_move' || typeof operation.id !== 'string' || !operation.id)
+        return 'Некорректное перемещение'
+      if (operation.authorPeerId && operation.authorPeerId !== actorPeerId)
+        return 'Нельзя приписать перемещение другому игроку'
+      if (operation.undone)
+        return 'Нельзя добавить уже отменённое перемещение'
+      if (!Array.isArray(operation.points) || operation.points.length < 3)
+        return 'Лассо должно быть замкнутым контуром'
+      if (operation.points.length > MAX_DRAWING_LASSO_POINTS)
+        return 'Слишком длинный контур лассо'
+      if (!Number.isFinite(operation.dx) || !Number.isFinite(operation.dy)
+        || Math.abs(operation.dx) > 1 || Math.abs(operation.dy) > 1) {
+        return 'Некорректное смещение выделения'
+      }
+      for (const point of operation.points) {
+        if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)
+          || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) {
+          return 'Некорректная точка лассо'
+        }
+      }
+      if (session.drawing.operations.some(item => item.id === operation.id))
+        return 'Перемещение с таким id уже существует'
+      return null
+    }
+
+    case 'undo_drawing_operation': {
+      if (!session.drawing.operations.some(operation => operation.id === cmd.operationId))
+        return 'Действие не найдено'
+      if (!canUndoDrawingOperation(session.drawing.operations, actorPeerId, cmd.operationId))
+        return 'Это действие уже нельзя отменить'
       return null
     }
 

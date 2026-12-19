@@ -10,6 +10,7 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
+import { MAX_DRAWING_BRUSH_SIZE, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
 import { LIGHT_FLICKER_OPTIONS } from '@/features/tabletop/model/lighting'
@@ -82,6 +83,23 @@ function formatSessionDate(timestamp: number): string {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+function setBrushNumber(field: 'size' | 'hardness' | 'opacity', event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = Number(input.value)
+  if (!Number.isFinite(value))
+    return
+  if (field === 'size')
+    TtApp.state.drawingBrush.size = Math.min(MAX_DRAWING_BRUSH_SIZE, Math.max(MIN_DRAWING_BRUSH_SIZE, value))
+  else
+    TtApp.state.drawingBrush[field] = Math.min(1, Math.max(0, value))
+}
+
+function setBrushColor(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  if (/^#[0-9a-f]{6}$/i.test(value))
+    TtApp.state.drawingBrush.color = value
 }
 
 async function saveCurrentSession() {
@@ -363,6 +381,89 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       >
         <AppIcon name="maximize" :size="19" />
       </button>
+    </div>
+
+    <div
+      v-if="TtApp.state.session && TtApp.state.activeTool === 'paint'"
+      class="drawing-toolbar"
+      @pointerdown.stop
+    >
+      <div class="drawing-toolbar__tools" role="group" aria-label="Инструменты рисования">
+        <button
+          type="button"
+          class="drawing-tool"
+          :class="{ 'drawing-tool--active': TtApp.state.drawingTool === 'pencil' }"
+          @click="TtApp.setDrawingTool('pencil')"
+        >
+          Карандаш
+        </button>
+        <button
+          type="button"
+          class="drawing-tool"
+          :class="{ 'drawing-tool--active': TtApp.state.drawingTool === 'eraser' }"
+          @click="TtApp.setDrawingTool('eraser')"
+        >
+          Ластик
+        </button>
+        <button
+          type="button"
+          class="drawing-tool"
+          :class="{ 'drawing-tool--active': TtApp.state.drawingTool === 'lasso' }"
+          @click="TtApp.setDrawingTool('lasso')"
+        >
+          Лассо
+        </button>
+      </div>
+
+      <label class="drawing-toolbar__field drawing-toolbar__color">
+        <span>Цвет</span>
+        <input
+          type="color"
+          :value="TtApp.state.drawingBrush.color"
+          :disabled="TtApp.state.drawingTool !== 'pencil'"
+          @input="setBrushColor"
+        >
+      </label>
+      <span class="drawing-toolbar__divider" />
+      <label class="drawing-toolbar__field">
+        <span>Размер</span>
+        <input
+          type="range"
+          :min="MIN_DRAWING_BRUSH_SIZE"
+          :max="MAX_DRAWING_BRUSH_SIZE"
+          step="1"
+          :value="TtApp.state.drawingBrush.size"
+          @input="setBrushNumber('size', $event)"
+        >
+        <span class="drawing-toolbar__value">{{ Math.round(TtApp.state.drawingBrush.size) }}</span>
+      </label>
+      <label class="drawing-toolbar__field">
+        <span>Жёсткость</span>
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          :value="TtApp.state.drawingBrush.hardness"
+          @input="setBrushNumber('hardness', $event)"
+        >
+        <span class="drawing-toolbar__value">{{ Math.round(TtApp.state.drawingBrush.hardness * 100) }}%</span>
+      </label>
+      <label class="drawing-toolbar__field">
+        <span>Непрозрачность</span>
+        <input
+          type="range"
+          min="0.05"
+          max="1"
+          step="0.05"
+          :value="TtApp.state.drawingBrush.opacity"
+          @input="setBrushNumber('opacity', $event)"
+        >
+        <span class="drawing-toolbar__value">{{ Math.round(TtApp.state.drawingBrush.opacity * 100) }}%</span>
+      </label>
+      <span v-if="TtApp.state.drawingTool === 'lasso'" class="drawing-toolbar__hint">
+        Обведите область, затем потяните за неё
+      </span>
     </div>
 
     <aside
@@ -971,6 +1072,94 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 .tabletop-canvas--paint,
 .tabletop-canvas--paint:active {
   cursor: crosshair;
+}
+
+.drawing-toolbar {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  z-index: 27;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: min(940px, calc(100% - 24px));
+  padding: 7px 10px;
+  transform: translateX(-50%);
+  background-color: color-mix(in srgb, var(--tt-surface) 92%, transparent);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+  box-shadow: var(--tt-shadow-md);
+  backdrop-filter: blur(8px);
+  font-size: var(--text-xs);
+}
+
+.drawing-toolbar__tools {
+  display: flex;
+  gap: 3px;
+}
+
+.drawing-tool {
+  padding: 4px 9px;
+  color: var(--tt-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--tt-radius-sm);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.drawing-tool:hover {
+  border-color: var(--tt-border);
+}
+
+.drawing-tool--active {
+  color: var(--tt-surface);
+  background: var(--tt-text);
+}
+
+.drawing-toolbar__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--tt-text);
+  white-space: nowrap;
+}
+
+.drawing-toolbar__field input[type='range'] {
+  width: 72px;
+  accent-color: var(--tt-accent, #5da7ff);
+}
+
+.drawing-toolbar__field input[type='color'] {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--tt-border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.drawing-toolbar__field input:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.drawing-toolbar__divider {
+  width: 1px;
+  height: 20px;
+  background: var(--tt-border);
+}
+
+.drawing-toolbar__value {
+  min-width: 30px;
+  color: var(--tt-text-muted, var(--tt-text));
+  font-variant-numeric: tabular-nums;
+}
+
+.drawing-toolbar__hint {
+  color: var(--tt-text-muted, var(--tt-text));
 }
 
 .tabletop-topbar {

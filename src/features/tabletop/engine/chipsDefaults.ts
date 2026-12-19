@@ -42,8 +42,10 @@ export function createDefaultChipTemplate(name = 'Новая фишка'): Gamep
   return {
     id: crypto.randomUUID(),
     name,
+    entityType: 'chip',
     kind: '',
     flippable: false,
+    canTakeToHand: true,
     config: {
       aspectW: 1,
       aspectH: 1,

@@ -46,7 +46,7 @@ export function createDefaultSession(
       snapChipsToGrid: false,
     },
     lighting: createDefaultLighting({ x: 40, y: 30 }),
-    drawing: { strokes: [] },
+    drawing: { operations: [] },
     playerSlots: createPlayerSlots(hostPeerId, hostNickname, hostAvatarId),
     teams: [],
     fields: [],

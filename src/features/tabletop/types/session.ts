@@ -69,17 +69,40 @@ export interface TabletopDrawingPoint {
   dt: number // секунды с предыдущей точки, первая точка — 0
 }
 
+export interface TabletopDrawingBrushSettings {
+  color: string
+  /** Диаметр кисти в пикселях поверхности рисования (1280×960). */
+  size: number
+  hardness: number
+  opacity: number
+}
+
 export interface TabletopDrawingStroke {
   id: string
+  kind: 'stroke'
   authorPeerId?: string
   undone?: boolean
   tool: TabletopDrawingTool
   seed: number
   points: TabletopDrawingPoint[]
+  brush?: TabletopDrawingBrushSettings
 }
 
+export interface TabletopDrawingMove {
+  id: string
+  kind: 'lasso_move'
+  authorPeerId?: string
+  undone?: boolean
+  /** Замкнутый контур лассо в нормализованных координатах стола. */
+  points: Vec2[]
+  dx: number
+  dy: number
+}
+
+export type TabletopDrawingOperation = TabletopDrawingStroke | TabletopDrawingMove
+
 export interface TabletopDrawingDocument {
-  strokes: TabletopDrawingStroke[]
+  operations: TabletopDrawingOperation[]
 }
 
 export const TABLETOP_MAX_PLAYERS = 10

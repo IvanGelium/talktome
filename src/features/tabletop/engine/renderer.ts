@@ -1278,6 +1278,45 @@ export class GraphicsContext {
     }
   }
 
+  renderDrawingLassoOverlay(
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+    points: readonly { x: number, y: number }[],
+  ) {
+    if (points.length < 2)
+      return
+    const { gl } = this
+    gl.useProgram(this.solidProgram)
+    gl.bindVertexArray(this.quadVao)
+    gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
+    gl.uniform1i(this.solidUniforms.u_shape, 0)
+    gl.uniform4fv(this.solidUniforms.u_color, [0.32, 0.68, 0.98, 0.95])
+    const thickness = Math.max(2 / Math.max(camera.zoom, 0.01), 0.03)
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i]!
+      const b = points[(i + 1) % points.length]!
+      const x1 = a.x * session.worldSize.x
+      const y1 = a.y * session.worldSize.y
+      const x2 = b.x * session.worldSize.x
+      const y2 = b.y * session.worldSize.y
+      const dx = x2 - x1
+      const dy = y2 - y1
+      const length = Math.hypot(dx, dy)
+      if (length < 1e-4)
+        continue
+      const width = length + thickness
+      gl.uniform2f(this.solidUniforms.u_rectPos, (x1 + x2) / 2 - width / 2, (y1 + y2) / 2 - thickness / 2)
+      gl.uniform2f(this.solidUniforms.u_rectSize, width, thickness)
+      gl.uniform1f(this.solidUniforms.u_rectRot, Math.atan2(dy, dx))
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+  }
+
   private drawField(field: PlacedField, transform?: TabletopVisualTransform) {
     const cached = this.getOrRequestTexture(field.fieldAssetKey)
     if (!cached)

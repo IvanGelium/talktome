@@ -58,7 +58,7 @@ export function spawnChipFromTemplate(
   pack: TabletopGamepack,
   template: GamepackChipTemplate,
   worldPos: Vec2,
-  options?: { teamId?: string | null, gmOnly?: boolean, isFlipped?: boolean, rotation?: number },
+  options?: { teamId?: string | null, gmOnly?: boolean, isFlipped?: boolean, rotation?: number, packInstanceId?: string },
 ): PlacedChip {
   const maxZ = session.chips.reduce((max, c) => Math.max(max, c.zIndex), -1)
   const backTemplate = template.flippable && template.backId
@@ -67,7 +67,9 @@ export function spawnChipFromTemplate(
 
   const chip: PlacedChip = {
     instanceId: crypto.randomUUID(),
+    packInstanceId: options?.packInstanceId ?? '',
     name: template.name,
+    entityType: template.entityType ?? 'chip',
     kind: template.kind,
     config: cloneJson(template.config),
     backConfig: backTemplate
@@ -121,6 +123,7 @@ export function spawnPackScene(
     maxFieldZ += 1
     session.fields.push({
       instanceId: crypto.randomUUID(),
+      packInstanceId: '',
       name: fTpl.name,
       fieldAssetKey: fTpl.fieldAssetKey,
       patternType: fTpl.patternType,

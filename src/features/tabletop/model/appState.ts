@@ -1,7 +1,7 @@
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { HitTarget } from '@/features/tabletop/engine/hitTest'
 import type { RulerState } from '@/features/tabletop/model/ruler'
-import type { HandItem, TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
+import type { HandItem, TabletopDrawingBrushSettings, TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 
 export interface ContextMenuState {
@@ -44,7 +44,8 @@ export interface TabletopAppState {
   localPeerId: string
   localNickname?: string
   activeTool: 'hand' | 'paint' | 'ruler'
-  drawingTool: 'pencil' | 'eraser'
+  drawingTool: 'pencil' | 'eraser' | 'lasso'
+  drawingBrush: TabletopDrawingBrushSettings
   selectedIds: string[]
   contextMenu: ContextMenuState
   ghostMove: GhostMoveState

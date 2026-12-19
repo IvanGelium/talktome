@@ -250,7 +250,7 @@ class PackEditorController {
         ...createDefaultLighting({ x: worldW, y: worldH }),
         enabled: false,
       },
-      drawing: { strokes: [] },
+      drawing: { operations: [] },
       playerSlots: [],
       teams: [],
       diceHistory: [],
