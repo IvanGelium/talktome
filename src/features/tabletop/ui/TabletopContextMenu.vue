@@ -9,7 +9,7 @@ import { TtApp } from '@/features/tabletop/engine/app'
 const menu = computed(() => TtApp.state.contextMenu)
 const ghost = computed(() => TtApp.state.ghostMove)
 const ruler = computed(() => TtApp.state.ruler)
-const menusVisible = computed(() => TtApp.state.activeTool === 'hand')
+const menusVisible = computed(() => TtApp.state.activeTool !== 'paint')
 
 // Единый бейдж дистанции для призрачного перемещения и линейки
 const activeDistanceBadge = computed(() => {

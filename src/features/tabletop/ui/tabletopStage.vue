@@ -459,6 +459,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'pencil' }"
+            title="Карандаш — B"
             @click="TtApp.setDrawingTool('pencil')"
           >
             Карандаш
@@ -467,6 +468,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'eraser' }"
+            title="Ластик — E"
             @click="TtApp.setDrawingTool('eraser')"
           >
             Ластик
@@ -475,7 +477,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'smudge' }"
-            title="Smudge — смешивает цвета под кистью"
+            title="Smudge — S; смешивает цвета под кистью"
             @click="TtApp.setDrawingTool('smudge')"
           >
             Смаз
@@ -484,7 +486,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'fill' }"
-            title="Заливка замкнутой области"
+            title="Заливка — G; замкнутая область"
             @click="TtApp.setDrawingTool('fill')"
           >
             Заливка
@@ -493,6 +495,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'lasso' }"
+            title="Лассо — L"
             @click="TtApp.setDrawingTool('lasso')"
           >
             Лассо
@@ -501,11 +504,15 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'eyedropper' }"
-            title="Взять цвет с рисунка"
+            title="Пипетка — I; взять цвет с рисунка"
             @click="TtApp.setDrawingTool('eyedropper')"
           >
             Пипетка
           </button>
+        </div>
+        <div class="artist-note">
+          B — карандаш, E — ластик, S — смаз, G — заливка, L — лассо, I — пипетка.
+          [ / ] — размер кисти, Ctrl/Cmd+N — новый слой.
         </div>
 
         <div class="artist-section-label">
@@ -625,7 +632,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             type="button"
             class="artist-plus"
             :disabled="TtApp.state.session.drawing.layers.length >= TtApp.state.session.drawing.maxLayers"
-            title="Новый слой (добавится выше активного)"
+            title="Новый слой — Ctrl/Cmd+N (добавится выше активного)"
             @click="TtApp.addDrawingLayer()"
           >
             +

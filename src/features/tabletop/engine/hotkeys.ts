@@ -11,6 +11,15 @@ export type TabletopActionId
     | 'select_all'
     | 'undo'
     | 'redo'
+    | 'tool_pencil'
+    | 'tool_eraser'
+    | 'tool_smudge'
+    | 'tool_lasso'
+    | 'tool_fill'
+    | 'tool_eyedropper'
+    | 'new_layer'
+    | 'brush_size_down'
+    | 'brush_size_up'
     | 'toggle_fullscreen'
     | 'cancel_action'
 
@@ -56,4 +65,29 @@ export function isTypingTarget(target: EventTarget | null): boolean {
     return false
   const tag = target.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}
+
+/** Горячие клавиши, активные только в художественном режиме. */
+export const ARTIST_KEYBINDINGS: KeybindingMap = {
+  'Digit1': 'tool_hand',
+  'Digit2': 'tool_paint',
+  'Digit3': 'tool_ruler',
+  'KeyB': 'tool_pencil',
+  'KeyE': 'tool_eraser',
+  'KeyS': 'tool_smudge',
+  'KeyG': 'tool_fill',
+  'KeyL': 'tool_lasso',
+  'KeyI': 'tool_eyedropper',
+  'BracketLeft': 'brush_size_down',
+  'BracketRight': 'brush_size_up',
+  'Ctrl+KeyN': 'new_layer',
+  'Meta+KeyN': 'new_layer',
+  'Ctrl+Alt+KeyN': 'new_layer',
+  'Meta+Alt+KeyN': 'new_layer',
+  'Ctrl+KeyZ': 'undo',
+  'Meta+KeyZ': 'undo',
+  'Ctrl+Shift+KeyZ': 'redo',
+  'Meta+Shift+KeyZ': 'redo',
+  'F11': 'toggle_fullscreen',
+  'Escape': 'cancel_action',
 }

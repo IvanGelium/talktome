@@ -8,7 +8,7 @@ import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingFill, Tableto
 import type { Vec2 } from '@/types/basic'
 import { reactive, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
-import { createDrawingDocument, createDrawingLayer, createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, MAX_DRAWING_LASSO_POINTS, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
+import { createDrawingDocument, createDrawingLayer, createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MIN_DRAWING_BRUSH_SIZE, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
 import { getLassoCenter, getLassoFramePoints, getTransformedLassoPoints, IDENTITY_LASSO_TRANSFORM, isIdentityLassoTransform, LASSO_ASPECT, normalizeLassoRotation, pointInPolygon, transformLassoPoint } from '@/features/drawing/model/lasso'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
@@ -16,7 +16,7 @@ import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
 import { isHostRandomRequest, resolveHostRandomRequest } from '@/features/tabletop/engine/hostIntents'
-import { DEFAULT_KEYBINDINGS } from '@/features/tabletop/engine/hotkeys'
+import { ARTIST_KEYBINDINGS, DEFAULT_KEYBINDINGS } from '@/features/tabletop/engine/hotkeys'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
 import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
@@ -146,6 +146,15 @@ class TabletopApplication {
     select_all: () => this.selectAll(),
     undo: () => this.undo(),
     redo: () => this.redo(),
+    tool_pencil: () => this.setDrawingTool('pencil'),
+    tool_eraser: () => this.setDrawingTool('eraser'),
+    tool_smudge: () => this.setDrawingTool('smudge'),
+    tool_lasso: () => this.setDrawingTool('lasso'),
+    tool_fill: () => this.setDrawingTool('fill'),
+    tool_eyedropper: () => this.setDrawingTool('eyedropper'),
+    new_layer: () => this.addDrawingLayer(),
+    brush_size_down: () => this.adjustBrushSize(-1),
+    brush_size_up: () => this.adjustBrushSize(1),
     toggle_fullscreen: () => this.toggleFullscreen(),
     cancel_action: () => this.cancelAction(),
   }
@@ -183,11 +192,36 @@ class TabletopApplication {
     this.actionHandlers[actionId]?.()
   }
 
+  private syncKeybindingsForTool(): void {
+    const next = this.state.activeTool === 'paint'
+      ? ARTIST_KEYBINDINGS
+      : DEFAULT_KEYBINDINGS
+    for (const key of Object.keys(this.keybindings))
+      delete this.keybindings[key]
+    Object.assign(this.keybindings, next)
+  }
+
   setActiveTool(tool: TabletopAppState['activeTool']) {
     this.state.activeTool = tool
     this.state.contextMenu.visible = false
     if (tool !== 'paint')
       this.clearLassoSelection()
+    this.syncKeybindingsForTool()
+  }
+
+  adjustBrushSize(direction: -1 | 1): void {
+    const current = this.state.drawingBrush.size
+    const step = current <= 10
+      ? 1
+      : current <= 40
+        ? 2
+        : current <= 100
+          ? 5
+          : 10
+    this.state.drawingBrush.size = Math.min(
+      MAX_DRAWING_BRUSH_SIZE,
+      Math.max(MIN_DRAWING_BRUSH_SIZE, current + direction * step),
+    )
   }
 
   selectAll = () => {
@@ -228,7 +262,7 @@ class TabletopApplication {
       this.state.selectedIds = []
       return
     }
-    this.state.activeTool = 'hand'
+    this.setActiveTool('hand')
   }
 
   getLocalSlotId(): string | null {
