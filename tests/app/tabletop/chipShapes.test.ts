@@ -6,7 +6,7 @@ import { getAllShapes, getShapeDef } from '@/features/tabletop/engine/shapesRegi
 describe('built-in chip shapes', () => {
   it('ships a large inline library with unique ids and usable geometry', () => {
     const shapes = getAllShapes()
-    expect(shapes.length).toBeGreaterThanOrEqual(105)
+    expect(shapes.length).toBeGreaterThanOrEqual(130)
     expect(new Set(shapes.map(shape => shape.id)).size).toBe(shapes.length)
     for (const shape of shapes) {
       expect(shape.name.length).toBeGreaterThan(0)

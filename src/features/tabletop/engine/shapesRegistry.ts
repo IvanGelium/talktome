@@ -581,6 +581,102 @@ const BUILTIN_SHAPES: BaseShapeDef[] = [
     innerSvg: '<g transform="rotate(180 100 100)"><polygon points="82,190 82,88 40,88 100,10 160,88 118,88 118,190" /></g>',
   },
 
+  // Города, постройки и обитатели для D&D-паков
+  {
+    id: 'house',
+    name: 'Дом',
+    innerSvg: '<path d="M100 22L188 94H168V178H118V124H82V178H32V94H12Z" />',
+  },
+  {
+    id: 'tower',
+    name: 'Башня',
+    innerSvg: '<path fill-rule="evenodd" d="M62 22H82V42H96V22H104V42H118V22H138V56H128V178H72V56H62ZM84 92H116V108H84ZM84 132H116V148H84Z" />',
+  },
+  {
+    id: 'castle',
+    name: 'Замок',
+    innerSvg: '<path fill-rule="evenodd" d="M18 64H38V40H58V64H72V88H88V64H112V88H128V64H142V40H162V64H182V180H18ZM82 180V128C82 118 90 110 100 104C110 110 118 118 118 128V180Z" />',
+  },
+  {
+    id: 'bridge',
+    name: 'Мост',
+    innerSvg: '<path d="M8 108H192V148H148V112C148 84 128 64 100 56C72 64 52 84 52 112V148H8Z" />',
+  },
+  {
+    id: 'gear',
+    name: 'Шестерёнка',
+    innerSvg: '<path fill-rule="evenodd" d="M100 8L123 38L160 24L150 64L190 84L162 110L188 144L148 148L136 186L100 164L64 186L52 148L12 144L38 110L10 84L50 64L40 24L77 38ZM100 68A32 32 0 1 0 100 132A32 32 0 1 0 100 68Z" />',
+  },
+  {
+    id: 'fist',
+    name: 'Кулак',
+    innerSvg: '<path d="M60 104C46 96 38 108 44 120L58 150C66 168 80 178 98 178H128C154 178 172 160 172 132V106C172 94 156 92 148 102C142 92 126 94 122 104C114 94 100 96 96 108C88 98 72 100 70 110V62C70 48 50 48 50 62V104Z" />',
+  },
+  {
+    id: 'dragon',
+    name: 'Дракон',
+    innerSvg: '<path fill-rule="evenodd" d="M22 110L58 98L78 68L108 52L138 54L126 74L158 86L184 68L178 112L150 132L160 168L118 152L92 176L88 138L50 148L64 120ZM112 82A8 8 0 1 0 112 98A8 8 0 1 0 112 82Z" />',
+  },
+  {
+    id: 'goblin',
+    name: 'Гоблин',
+    innerSvg: '<path fill-rule="evenodd" d="M24 78L52 96C58 60 78 34 100 34C122 34 142 60 148 96L176 78L162 120C156 150 130 176 100 176C70 176 44 150 38 120ZM74 88H86V104H74ZM114 88H126V104H114ZM84 132C92 142 108 142 116 132Z" />',
+  },
+  {
+    id: 'ghost',
+    name: 'Призрак',
+    innerSvg: '<path fill-rule="evenodd" d="M100 16C55 16 30 52 30 96V182L56 160L80 182L100 160L120 182L144 160L170 182V96C170 52 145 16 100 16ZM74 84A10 10 0 1 0 74 104A10 10 0 1 0 74 84ZM126 84A10 10 0 1 0 126 104A10 10 0 1 0 126 84Z" />',
+  },
+  {
+    id: 'slime',
+    name: 'Слизь',
+    innerSvg: '<path d="M100 22C74 22 25 98 25 132C25 164 58 184 100 184C142 184 175 164 175 132C175 98 126 22 100 22Z" /><circle cx="70" cy="112" r="10" /><circle cx="130" cy="112" r="10" /><path d="M82 140C90 152 110 152 118 140V154C110 164 90 164 82 152Z" />',
+  },
+  {
+    id: 'bat',
+    name: 'Летучая мышь',
+    innerSvg: '<path d="M100 88C88 64 70 40 22 28C32 58 42 80 72 98C56 106 48 122 38 142C62 138 82 126 100 112C118 126 138 138 162 142C152 122 144 106 128 98C158 80 168 58 178 28C130 40 112 64 100 88Z" />',
+  },
+  {
+    id: 'spider',
+    name: 'Паук',
+    innerSvg: '<circle cx="100" cy="116" r="36" /><circle cx="100" cy="68" r="24" /><rect x="30" y="104" width="70" height="12" rx="6" transform="rotate(-25 100 100)" /><rect x="30" y="104" width="70" height="12" rx="6" transform="rotate(25 100 100)" /><rect x="30" y="126" width="70" height="12" rx="6" transform="rotate(12 100 100)" /><rect x="30" y="140" width="70" height="12" rx="6" transform="rotate(42 100 100)" /><rect x="100" y="104" width="70" height="12" rx="6" transform="rotate(-25 100 100)" /><rect x="100" y="104" width="70" height="12" rx="6" transform="rotate(25 100 100)" /><rect x="100" y="126" width="70" height="12" rx="6" transform="rotate(168 100 100)" /><rect x="100" y="140" width="70" height="12" rx="6" transform="rotate(138 100 100)" />',
+  },
+  {
+    id: 'snake',
+    name: 'Змея',
+    innerSvg: '<path d="M38 168C70 148 58 118 82 104C104 91 120 116 146 102C167 91 172 67 156 50C144 37 123 41 116 57L138 62C145 57 148 68 141 73C122 85 107 62 84 74C60 86 68 116 48 132C31 146 22 157 24 176Z" />',
+  },
+  {
+    id: 'fish',
+    name: 'Рыба',
+    innerSvg: '<path fill-rule="evenodd" d="M22 100C48 60 92 42 130 52C150 57 164 70 177 86L190 68V132L177 114C164 130 150 143 130 148C92 158 48 140 22 100ZM126 84A8 8 0 1 0 126 100A8 8 0 1 0 126 84Z" />',
+  },
+  {
+    id: 'frog',
+    name: 'Лягушка',
+    innerSvg: '<circle cx="100" cy="116" r="62" /><circle cx="62" cy="68" r="28" /><circle cx="138" cy="68" r="28" /><circle cx="100" cy="120" r="24" /><path d="M78 150C88 162 112 162 122 150V166C112 178 88 178 78 166Z" />',
+  },
+  {
+    id: 'tree',
+    name: 'Дерево',
+    innerSvg: '<path d="M100 16L164 88H130L176 132H122V186H78V132H24L70 88H36Z" />',
+  },
+  {
+    id: 'mushroom',
+    name: 'Гриб',
+    innerSvg: '<path d="M100 28C58 28 24 62 24 100H176C176 62 142 28 100 28ZM82 100V162C82 174 90 184 100 184C110 184 118 174 118 162V100Z" />',
+  },
+  {
+    id: 'bird',
+    name: 'Птица',
+    innerSvg: '<path d="M22 136L68 100L60 62L94 88L138 48L132 94L180 78L144 112L154 152L112 130L80 174L90 134Z" />',
+  },
+  {
+    id: 'horse',
+    name: 'Лошадь',
+    innerSvg: '<path d="M60 172V98C50 86 40 67 46 43L66 24L80 43L112 47L154 66L144 94L124 86L118 116L158 133L168 174H134L124 137L102 128L80 149V172Z" />',
+  },
 ]
 
 const shapesMap = new Map<string, BaseShapeDef>()

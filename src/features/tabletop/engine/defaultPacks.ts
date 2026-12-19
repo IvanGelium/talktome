@@ -6,6 +6,7 @@ import type {
   TabletopGamepack,
 } from '@/features/tabletop/types/gamepack'
 import { createDefaultSideConfig } from '@/features/tabletop/engine/chipsDefaults'
+import { ensureContextGamepacks } from '@/features/tabletop/engine/contextPacks'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 
@@ -494,4 +495,5 @@ export async function ensureDefaultGamepacks(): Promise<void> {
     await mediaDbService.saveAsset(feltKey, 'Покерное сукно', 'app', feltBlob)
     await tabletopDbService.savePack(buildPokerPack(feltKey))
   }
+  await ensureContextGamepacks()
 }
