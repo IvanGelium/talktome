@@ -151,20 +151,26 @@ function onCarouselWheel(e: WheelEvent) {
       <!-- Сценарий 1: Игрок несет сущность над рукой -->
       <div v-if="isCarrying" class="drop-split">
         <template v-if="canAcceptDrop">
-          <button
-            type="button"
-            class="drop-choice drop-choice--open"
-            @pointerdown.stop="takeCarriedToHand(false)"
+          <div
+            role="button"
+            tabindex="0"
+            class="drop-half drop-half--open"
+            @click.stop="takeCarriedToHand(false)"
+            @keydown.enter.prevent="takeCarriedToHand(false)"
+            @keydown.space.prevent="takeCarriedToHand(false)"
           >
             {{ t('tabletop.take_to_hand_open') }}
-          </button>
-          <button
-            type="button"
-            class="drop-choice drop-choice--closed"
-            @pointerdown.stop="takeCarriedToHand(true)"
+          </div>
+          <div
+            role="button"
+            tabindex="0"
+            class="drop-half drop-half--closed"
+            @click.stop="takeCarriedToHand(true)"
+            @keydown.enter.prevent="takeCarriedToHand(true)"
+            @keydown.space.prevent="takeCarriedToHand(true)"
           >
             {{ t('tabletop.take_to_hand_closed') }}
-          </button>
+          </div>
         </template>
         <div v-else class="drop-banner">
           {{ t('tabletop.this_entity_cannot_be_put_in_the_hand') }}
@@ -330,31 +336,44 @@ function onCarouselWheel(e: WheelEvent) {
 
 .drop-split {
   display: flex;
-  gap: 6px;
   width: 100%;
+  min-height: 56px;
+  background-color: transparent;
+  border-radius: var(--tt-radius-sm);
+  overflow: hidden;
 }
 
-.drop-choice {
+.drop-half {
   flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-height: 56px;
   padding: var(--space-xs) var(--space-sm);
-  border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-sm);
-  background-color: var(--tt-surface);
+  border: 1px solid transparent;
+  background-color: transparent;
   color: var(--tt-text);
   font-size: var(--text-xs);
   font-weight: 600;
+  text-align: center;
   cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
-.drop-choice:hover {
+.drop-half + .drop-half {
+  border-left-color: var(--tt-border);
+}
+
+.drop-half:hover,
+.drop-half:focus-visible {
   border-color: var(--tt-accent);
-  background-color: var(--tt-accent-soft);
+  background-color: color-mix(in srgb, var(--tt-accent) 24%, transparent);
   color: var(--tt-accent);
-}
-
-.drop-choice--closed {
-  background-color: var(--tt-bg);
+  outline: none;
 }
 
 .hand-contents {

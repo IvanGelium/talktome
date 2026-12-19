@@ -102,6 +102,7 @@ export class TabletopInputController {
     canvas.addEventListener('pointermove', this.onPointerMove)
     canvas.addEventListener('pointerup', this.onPointerUp)
     canvas.addEventListener('pointercancel', this.onPointerCancel)
+    window.addEventListener('pointermove', this.onWindowPointerMove)
     window.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('keyup', this.onKeyUp)
     canvas.addEventListener('wheel', this.onWheel, { passive: false })
@@ -117,6 +118,7 @@ export class TabletopInputController {
     canvas.removeEventListener('pointermove', this.onPointerMove)
     canvas.removeEventListener('pointerup', this.onPointerUp)
     canvas.removeEventListener('pointercancel', this.onPointerCancel)
+    window.removeEventListener('pointermove', this.onWindowPointerMove)
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
     canvas.removeEventListener('wheel', this.onWheel)
@@ -788,25 +790,7 @@ export class TabletopInputController {
     }
 
     if (this.host.state.ghostMove.active && this.host.state.session) {
-      const rect = this.canvas.getBoundingClientRect()
-      const screenX = e.clientX - rect.left
-      const screenY = e.clientY - rect.top
-      const world = this.host.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
-
-      this.host.state.ghostMove.screenX = screenX
-      this.host.state.ghostMove.screenY = screenY
-      this.host.state.ghostMove.currentWorld = world
-
-      if (this.host.state.session.grid.enabled) {
-        this.host.state.ghostMove.path = computeGhostPath(
-          this.host.state.ghostMove.anchorWorld,
-          world,
-          this.host.state.session.grid,
-        )
-      }
-      else {
-        this.host.state.ghostMove.path = null
-      }
+      this.updateGhostPointerPosition(e.clientX, e.clientY)
       return
     }
 
@@ -868,6 +852,39 @@ export class TabletopInputController {
     else {
       this.updateHoverFromEvent(e)
     }
+  }
+
+  private updateGhostPointerPosition(clientX: number, clientY: number): void {
+    if (!this.canvas || !this.host.state.session)
+      return
+    if (!this.host.state.ghostMove.active || this.host.state.ghostMove.line?.active)
+      return
+    const rect = this.canvas.getBoundingClientRect()
+    const screenX = clientX - rect.left
+    const screenY = clientY - rect.top
+    const world = this.host.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
+
+    this.host.state.ghostMove.screenX = screenX
+    this.host.state.ghostMove.screenY = screenY
+    this.host.state.ghostMove.currentWorld = world
+
+    if (this.host.state.session.grid.enabled) {
+      this.host.state.ghostMove.path = computeGhostPath(
+        this.host.state.ghostMove.anchorWorld,
+        world,
+        this.host.state.session.grid,
+      )
+    }
+    else {
+      this.host.state.ghostMove.path = null
+    }
+  }
+
+  /** HandTray лежит поверх canvas и перехватывает pointermove — не даём призраку там замирать. */
+  private onWindowPointerMove = (e: PointerEvent) => {
+    if (!this.canvas || e.target === this.canvas)
+      return
+    this.updateGhostPointerPosition(e.clientX, e.clientY)
   }
 
   private onPointerUp = (e: PointerEvent) => {

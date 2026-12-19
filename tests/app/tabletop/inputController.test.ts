@@ -265,6 +265,31 @@ describe('tabletop input controller', () => {
     expect(host.state.selectedIds).toEqual([])
   })
 
+  it('tracks a carried card while the pointer is over the hand drop-zone overlay', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.ghostMove.active = true
+    host.state.ghostMove.anchorWorld = { x: 0, y: 0 }
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    // HandTray перекрывает canvas: pointermove приходит в window, а не в canvas.
+    windowTarget.dispatch('pointermove', {
+      ...createPointerEvent(0, 60, 20),
+      target: {},
+    })
+
+    expect(host.state.ghostMove.screenX).toBe(60)
+    expect(host.state.ghostMove.screenY).toBe(20)
+    expect(host.state.ghostMove.currentWorld).toEqual(
+      host.camera.screenToWorld(60, 20, 100, 100),
+    )
+    controller.unbind()
+  })
+
   it('zooms the camera with the wheel', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)
