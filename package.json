@@ -14,6 +14,8 @@
     "deploy": "bun run build && bunx gh-pages -d dist",
     "preview": "vite preview",
     "build-only": "vite build",
+    "build:drawing-wasm": "bash scripts/build-libmypaint-wasm.sh",
+    "test:drawing-wasm": "node scripts/test-libmypaint-wasm.mjs",
     "type-check": "vue-tsc --build",
     "test": "vitest run"
   },
