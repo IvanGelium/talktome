@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeLineLayout, resolveStackHoldDirection, screenEdgeDistanceInDirection, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, resolveStackHoldDirection, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
 
 const items = [
   {
@@ -23,26 +23,20 @@ const items = [
 ]
 
 describe('gesture math', () => {
-  it('uses recommendedHandSize at 30% and full stack at 90% of edge distance', () => {
-    const origin = { x: 250, y: 200 }
-    const near = { x: 280, y: 200 }
-    const edge = { x: 500, y: 200 }
-    const edgeDistance = screenEdgeDistanceInDirection(origin, near, 500, 400)
-    expect(edgeDistance).toBeCloseTo(250)
+  it('uses recommendedHandSize at 30% and full stack at 90% of half the screen height', () => {
     const at = (distance: number) => stackHoldCountByDistance({
       distance,
-      edgeDistance,
+      height: 400,
       maxCount: 52,
       recommendedHandSize: 6,
     })
     expect(at(20)).toBe(1)
-    expect(at(40)).toBe(2)
-    expect(at(50)).toBe(3)
-    expect(at(75)).toBe(6)
-    expect(at(100)).toBe(13)
-    expect(at(225)).toBe(52)
+    expect(at(40)).toBe(3)
+    expect(at(50)).toBe(4)
+    expect(at(60)).toBe(6)
+    expect(at(100)).toBe(21)
+    expect(at(180)).toBe(52)
     expect(at(250)).toBe(52)
-    expect(screenEdgeDistanceInDirection(origin, edge, 500, 400)).toBeCloseTo(250)
   })
 
   it('maps pointer direction to four radial hold-window sectors', () => {

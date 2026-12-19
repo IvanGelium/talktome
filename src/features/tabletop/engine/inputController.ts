@@ -5,7 +5,7 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { PlacedChip, PlacedStack } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, screenEdgeDistanceInDirection, STACK_HOLD_FULL_FRACTION, STACK_HOLD_RECOMMENDED_FRACTION, STACK_HOLD_START_MS, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_FULL_FRACTION, STACK_HOLD_RECOMMENDED_FRACTION, STACK_HOLD_START_MS, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
 import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
@@ -198,13 +198,9 @@ export class TabletopInputController {
     popup.maxCount = act.maxCount
     popup.direction = 'top'
     popup.recommendedHandSize = act.recommendedHandSize
-    const rect = this.canvas?.getBoundingClientRect()
-    const origin = { x: act.originScreenX, y: act.originScreenY }
-    const edgeDistance = rect
-      ? screenEdgeDistanceInDirection(origin, { x: origin.x, y: origin.y - 1 }, rect.width, rect.height)
-      : 0
-    popup.recommendedRadius = edgeDistance * STACK_HOLD_RECOMMENDED_FRACTION
-    popup.fullRadius = edgeDistance * STACK_HOLD_FULL_FRACTION
+    const height = this.canvas?.getBoundingClientRect().height ?? 0
+    popup.recommendedRadius = height * 0.5 * STACK_HOLD_RECOMMENDED_FRACTION
+    popup.fullRadius = height * 0.5 * STACK_HOLD_FULL_FRACTION
   }
 
   private updateStackHoldPointer(e: PointerEvent): void {
@@ -219,22 +215,13 @@ export class TabletopInputController {
     const origin = { x: act.originScreenX, y: act.originScreenY }
     const current = { x: sx, y: sy }
     const distance = Math.hypot(current.x - origin.x, current.y - origin.y)
-    let edgeDistance = screenEdgeDistanceInDirection(origin, current, rect.width, rect.height)
-    if (edgeDistance <= 0) {
-      edgeDistance = screenEdgeDistanceInDirection(
-        origin,
-        { x: origin.x, y: origin.y - 1 },
-        rect.width,
-        rect.height,
-      )
-    }
     const popup = this.host.state.stackPopup
-    popup.recommendedRadius = edgeDistance * STACK_HOLD_RECOMMENDED_FRACTION
-    popup.fullRadius = edgeDistance * STACK_HOLD_FULL_FRACTION
+    popup.recommendedRadius = rect.height * 0.5 * STACK_HOLD_RECOMMENDED_FRACTION
+    popup.fullRadius = rect.height * 0.5 * STACK_HOLD_FULL_FRACTION
     if (act.type === 'draw') {
       popup.count = stackHoldCountByDistance({
         distance,
-        edgeDistance,
+        height: rect.height,
         maxCount: act.maxCount,
         recommendedHandSize: act.recommendedHandSize,
       })

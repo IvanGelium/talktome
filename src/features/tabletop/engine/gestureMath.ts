@@ -48,54 +48,28 @@ export function readInputModifiers(e: Pick<MouseEvent, 'shiftKey' | 'altKey' | '
   }
 }
 
-/** Расстояние от точки старта до края экрана в направлении курсора. */
-export function screenEdgeDistanceInDirection(
-  origin: Vec2,
-  current: Vec2,
-  width: number,
-  height: number,
-): number {
-  const dx = current.x - origin.x
-  const dy = current.y - origin.y
-  const distance = Math.hypot(dx, dy)
-  if (distance < 1e-6)
-    return 0
-  let t = Number.POSITIVE_INFINITY
-  if (dx > 0)
-    t = Math.min(t, (width - origin.x) / dx)
-  else if (dx < 0)
-    t = Math.min(t, (0 - origin.x) / dx)
-  if (dy > 0)
-    t = Math.min(t, (height - origin.y) / dy)
-  else if (dy < 0)
-    t = Math.min(t, (0 - origin.y) / dy)
-  if (!Number.isFinite(t) || t <= 0)
-    return 0
-  return t * distance
-}
-
 export const STACK_HOLD_FULL_FRACTION = 0.9
 export const STACK_HOLD_RECOMMENDED_FRACTION = 0.3
 
 /**
- * До 30% расстояния до края число карт линейно растёт от 1 до recommendedHandSize,
- * затем до 90% — быстрее до полной стопки. За 90% всегда вся стопка.
+ * Пороги считаются от половины высоты экрана и не зависят от ширины или направления.
+ * До 30% — линейно до recommendedHandSize, к 90% — полная стопка.
  */
 export function stackHoldCountByDistance(params: {
   distance: number
-  edgeDistance: number
+  height: number
   maxCount: number
   recommendedHandSize?: number
 }): number {
-  const { distance, edgeDistance, maxCount } = params
+  const { distance, height, maxCount } = params
   if (maxCount <= 1)
     return 1
   if (distance < STACK_HOLD_DIRECTION_THRESHOLD_PX)
     return 1
 
   const recommended = Math.max(1, Math.min(maxCount, Math.round(params.recommendedHandSize ?? 6)))
-  const recommendedDistance = edgeDistance * STACK_HOLD_RECOMMENDED_FRACTION
-  const fullDistance = edgeDistance * STACK_HOLD_FULL_FRACTION
+  const recommendedDistance = height * 0.5 * STACK_HOLD_RECOMMENDED_FRACTION
+  const fullDistance = height * 0.5 * STACK_HOLD_FULL_FRACTION
 
   if (distance < recommendedDistance && recommendedDistance > STACK_HOLD_DIRECTION_THRESHOLD_PX) {
     const progress = (distance - STACK_HOLD_DIRECTION_THRESHOLD_PX)

@@ -1557,7 +1557,7 @@ class TabletopApplication {
       : []
     this.state.stackPopup.visible = false
     this.state.selectedIds = spawnedChips.map(chip => chip.instanceId)
-    this.startGhostMove(screenX, screenY)
+    this.startGhostMove(screenX, screenY, { alignCenterToPointer: true })
   }
 
   // Подмешивание текущих выделенных сущностей в целевую стопку
@@ -2096,7 +2096,7 @@ class TabletopApplication {
     await this.dispatch({ type: 'remove_pack_instance', packInstanceId })
   }
 
-  startGhostMove = (screenX?: number, screenY?: number) => {
+  startGhostMove = (screenX?: number, screenY?: number, options?: { alignCenterToPointer?: boolean }) => {
     const session = this.state.session
     if (!session || this.state.selectedIds.length === 0)
       return
@@ -2155,7 +2155,11 @@ class TabletopApplication {
     this.state.ghostMove = {
       active: true,
       anchorWorld: anchor,
-      dragStartWorld: { ...startWorld },
+      // Для свежевзятых из колоды карт центрируем группу под курсором;
+      // для обычного перетаскивания сохраняем точку захвата без скачка.
+      dragStartWorld: options?.alignCenterToPointer
+        ? { ...anchor }
+        : { ...startWorld },
       currentWorld: { ...startWorld },
       screenX: startScreenX,
       screenY: startScreenY,
