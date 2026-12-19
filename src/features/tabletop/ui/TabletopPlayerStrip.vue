@@ -1,12 +1,12 @@
 <script setup vapor lang="ts">
 import type { HandItem, PlayerSlot, TabletopPeekPair } from '@/features/tabletop/types/session'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
-import { playTabletopAttentionSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import {
+  notifyTabletopPeekReveal,
   requestTabletopAsset,
   requestTabletopPeek,
   stopTabletopPeek,
@@ -30,8 +30,6 @@ const slots = computed(() => {
 const filledSlots = computed(() => slots.value
   .filter((slot): slot is PlayerSlot => Boolean(slot && slot.peerId))
   .sort((a, b) => a.seatIndex - b.seatIndex))
-
-const menuSlotId = ref<string | null>(null)
 
 const mySlotId = computed(() => TtApp.state.session
   ? TtApp.getLocalSlotId()
@@ -94,16 +92,6 @@ const peekItems = computed<PeekDisplayItem[]>(() => (TtApp.state.peek.hand ?? []
   }
 }))
 
-const visiblePeekItems = computed(() => {
-  if (TtApp.state.peek.mode === 'random') {
-    const index = TtApp.state.peek.randomIndex
-    return index === null
-      ? []
-      : peekItems.value.filter(entry => entry.index === index)
-  }
-  return peekItems.value
-})
-
 watch(
   () => TtApp.state.session?.playerSlots.map(slot => slot.avatarId || '').join('|') ?? '',
   async () => {
@@ -137,9 +125,10 @@ function pairView(pair: TabletopPeekPair) {
 function onPlayerClick(slot: PlayerSlot) {
   if (!slot.peerId || slot.slotId === mySlotId.value)
     return
-  menuSlotId.value = menuSlotId.value === slot.slotId
-    ? null
-    : slot.slotId
+  if (TtApp.state.peek.targetSlotId === slot.slotId)
+    return
+  stopTabletopPeek()
+  requestTabletopPeek(slot.slotId, 'all')
 }
 
 function onPeekItemClick(entry: PeekDisplayItem) {
@@ -149,35 +138,18 @@ function onPeekItemClick(entry: PeekDisplayItem) {
   if (!entry.isOpen) {
     if (!TtApp.state.peek.revealedItemIds.includes(entry.item.id))
       TtApp.state.peek.revealedItemIds.push(entry.item.id)
-    playTabletopAttentionSound()
+    notifyTabletopPeekReveal(targetSlotId)
     return
   }
   void TtApp.stealHandItem(targetSlotId, entry.item.id)
 }
-
-function showPlayerCards(slot: PlayerSlot) {
-  menuSlotId.value = null
-  requestTabletopPeek(slot.slotId, 'all')
-}
-
-function showRandomCard(slot: PlayerSlot) {
-  menuSlotId.value = null
-  requestTabletopPeek(slot.slotId, 'random')
-}
-
-function closePlayerMenu() {
-  menuSlotId.value = null
-}
-
-onMounted(() => window.addEventListener('pointerdown', closePlayerMenu))
-onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
 </script>
 
 <template>
   <div class="player-dock" @pointerdown.stop>
     <div v-if="targetSlot" class="peek-panel">
       <div class="peek-panel__header">
-        <span>{{ TtApp.state.peek.mode === 'random' ? t('tabletop.random_card') : t('tabletop.hand') }} · {{ targetSlot.nickname || t('call.player') }}</span>
+        <span>{{ t('tabletop.hand') }} · {{ targetSlot.nickname || t('call.player') }} · {{ peekItems.length }}</span>
         <button
           type="button"
           class="peek-panel__close"
@@ -191,12 +163,12 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
       <div v-if="TtApp.state.peek.loading" class="peek-panel__empty">
         {{ t('tabletop.hand_loading') }}
       </div>
-      <div v-else-if="visiblePeekItems.length === 0" class="peek-panel__empty">
+      <div v-else-if="peekItems.length === 0" class="peek-panel__empty">
         {{ t('tabletop.the_hand_is_empty') }}
       </div>
       <div v-else class="peek-panel__hand">
         <button
-          v-for="entry in visiblePeekItems"
+          v-for="entry in peekItems"
           :key="entry.item.id"
           type="button"
           class="peek-panel__item"
@@ -240,22 +212,6 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
             {{ slot.nickname || t('call.player') }}
           </span>
         </button>
-        <div
-          v-if="menuSlotId === slot.slotId"
-          class="player-menu"
-          role="menu"
-          @pointerdown.stop
-        >
-          <div class="player-menu__title">
-            {{ slot.nickname || t('call.player') }}
-          </div>
-          <button type="button" class="player-menu__action" role="menuitem" @click="showPlayerCards(slot)">
-            {{ t('tabletop.show_cards') }}
-          </button>
-          <button type="button" class="player-menu__action" role="menuitem" @click="showRandomCard(slot)">
-            {{ t('tabletop.show_random_card') }}
-          </button>
-        </div>
       </div>
     </div>
   </div>
@@ -300,60 +256,6 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
   justify-content: center;
   min-width: 0;
   min-height: 58px;
-}
-
-.player-menu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 176px;
-  padding: 4px;
-  background-color: var(--tt-surface);
-  border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-md);
-  box-shadow: var(--tt-shadow-sm);
-  pointer-events: auto;
-  transform: translateX(-50%);
-}
-
-.player-slot:first-child .player-menu {
-  left: 0;
-  transform: none;
-}
-
-.player-slot:last-child .player-menu {
-  right: 0;
-  left: auto;
-  transform: none;
-}
-
-.player-menu__title {
-  padding: 4px 8px;
-  overflow: hidden;
-  color: var(--tt-text-muted);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.player-menu__action {
-  padding: 6px 8px;
-  color: var(--tt-text);
-  font: inherit;
-  font-size: var(--text-xs);
-  text-align: left;
-  background: transparent;
-  border: 0;
-  border-radius: var(--tt-radius-sm);
-  cursor: pointer;
-}
-
-.player-menu__action:hover {
-  background-color: var(--tt-surface-hover);
 }
 
 .player-figure {

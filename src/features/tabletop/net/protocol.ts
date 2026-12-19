@@ -69,6 +69,13 @@ export interface TabletopPeekEnd {
   sessionId: string
 }
 
+export interface TabletopPeekReveal {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'peek_reveal'
+  sessionId: string
+  targetSlotId: string
+}
+
 export interface TabletopPeekResult {
   v: typeof TABLETOP_PROTOCOL_VERSION
   kind: 'peek_result'
@@ -113,6 +120,7 @@ export type TabletopNetMessage
     | TabletopSessionReset
     | TabletopPeekRequest
     | TabletopPeekEnd
+    | TabletopPeekReveal
     | TabletopPeekResult
     | TabletopPeekStateMessage
     | TabletopAssetRequest

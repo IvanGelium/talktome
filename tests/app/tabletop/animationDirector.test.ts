@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { playTabletopEntityLandingSound } from '@/features/tabletop/audio/tabletopSounds'
+import { playTabletopEntityLandingSound, playTabletopTakeToHandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
 import { makeSession, makeStack } from './fixtures'
 
@@ -37,6 +37,37 @@ describe('stack movement animation', () => {
 
     // Через 160 мс chip-анимация уже закончилась (у card-броска было бы 190 мс).
     expect(director.getFrame(1165).transforms.has('deck')).toBe(false)
+    now.mockRestore()
+  })
+
+  it('flies a stolen hand item from the victim avatar to the thief avatar', () => {
+    const director = new TabletopAnimationDirector()
+    const session = makeSession()
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    const item = {
+      id: 'stolen-card',
+      name: 'Ace',
+      entityType: 'card' as const,
+      config: { aspectW: 2, aspectH: 3, scale: 1 } as never,
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }
+    const applied = director.enqueueCommand({
+      type: 'steal_from_hand',
+      fromSlotId: 'victim',
+      toSlotId: 'thief',
+      item,
+    }, session, {
+      playerTarget: slotId => slotId === 'victim'
+        ? { x: 0, y: 0 }
+        : { x: 10, y: 4 },
+    })
+    expect(applied).toBe(true)
+    expect(director.getFrame(1110).ghosts[0]?.transform).toMatchObject({ x: 2.5, y: 1 })
+    expect(playTabletopTakeToHandSound).toHaveBeenCalled()
+    expect(director.getFrame(1221).ghosts).toHaveLength(0)
     now.mockRestore()
   })
 })

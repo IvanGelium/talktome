@@ -7,6 +7,7 @@ import type {
   TabletopPeekEnd,
   TabletopPeekRequest,
   TabletopPeekResult,
+  TabletopPeekReveal,
   TabletopPeekStateMessage,
   TabletopReject,
   TabletopSessionReset,
@@ -273,7 +274,8 @@ export function requestTabletopPeek(targetSlotId: string, mode: 'all' | 'random'
     return
 
   if (conn.isHost) {
-    hostPeeks.set(actorSlot.slotId, targetSlotId)
+    if (hostPeeks.delete(actorSlot.slotId))
+      broadcastPeekState()
     const hand = JSON.parse(JSON.stringify(session.hands[targetSlotId] ?? [])) as HandItem[]
     TtApp.state.peek.targetSlotId = targetSlotId
     TtApp.state.peek.hand = hand
@@ -284,7 +286,6 @@ export function requestTabletopPeek(targetSlotId: string, mode: 'all' | 'random'
       ? pickRandomCardIndex(hand)
       : null
     conn.latestPeekRequestId = null
-    broadcastPeekState()
     return
   }
 
@@ -303,6 +304,29 @@ export function requestTabletopPeek(targetSlotId: string, mode: 'all' | 'random'
     requestId,
     targetSlotId,
   } satisfies TabletopPeekRequest)
+}
+
+/** Открытие скрытой карты — это и есть подглядывание: именно здесь включаем сигнал. */
+export function notifyTabletopPeekReveal(targetSlotId: string): void {
+  const conn = connection
+  const session = TtApp.state.session
+  if (!conn || !session)
+    return
+  const actorSlot = getPlayerSlot(session, conn.localPeerId)
+  const targetSlot = getPlayerSlotById(session, targetSlotId)
+  if (!actorSlot || !targetSlot?.peerId || actorSlot.slotId === targetSlotId)
+    return
+  if (conn.isHost) {
+    hostPeeks.set(actorSlot.slotId, targetSlotId)
+    broadcastPeekState()
+    return
+  }
+  sendTabletopPacket({
+    v: TABLETOP_PROTOCOL_VERSION,
+    kind: 'peek_reveal',
+    sessionId: conn.sessionId,
+    targetSlotId,
+  } satisfies TabletopPeekReveal)
 }
 
 export function stopTabletopPeek(): void {
@@ -359,7 +383,8 @@ function handlePeekRequest(conn: Connection, peerId: string, message: TabletopPe
     return
   }
 
-  hostPeeks.set(actorSlot!.slotId, targetSlot!.slotId)
+  if (hostPeeks.delete(actorSlot!.slotId))
+    broadcastPeekState()
   sendTabletopPacket({
     v: TABLETOP_PROTOCOL_VERSION,
     kind: 'peek_result',
@@ -368,6 +393,17 @@ function handlePeekRequest(conn: Connection, peerId: string, message: TabletopPe
     targetSlotId: targetSlot!.slotId,
     hand: JSON.parse(JSON.stringify(session.hands[targetSlot!.slotId] ?? [])),
   } satisfies TabletopPeekResult, peerId)
+}
+
+function handlePeekReveal(conn: Connection, peerId: string, message: TabletopPeekReveal): void {
+  const session = TtApp.state.session
+  if (!session)
+    return
+  const actorSlot = getPlayerSlot(session, peerId)
+  const targetSlot = getPlayerSlotById(session, message.targetSlotId)
+  if (!actorSlot || !targetSlot?.peerId || actorSlot.slotId === targetSlot.slotId)
+    return
+  hostPeeks.set(actorSlot.slotId, targetSlot.slotId)
   broadcastPeekState()
 }
 
@@ -825,6 +861,9 @@ export function handleTabletopNetMessage(peerId: string, message: TabletopNetMes
     }
     else if (message.kind === 'peek_end') {
       handlePeekEnd(conn, peerId)
+    }
+    else if (message.kind === 'peek_reveal') {
+      handlePeekReveal(conn, peerId, message)
     }
     return
   }

@@ -13,6 +13,7 @@ import { useCallStore } from '@/features/call/store'
 import { DRAWING_MAX_LAYERS_LIMIT, MAX_DRAWING_BRUSH_SIZE, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
+import { isTypingTarget } from '@/features/tabletop/engine/hotkeys'
 import { LIGHT_FLICKER_OPTIONS } from '@/features/tabletop/model/lighting'
 import { notifyTabletopSessionReloaded } from '@/features/tabletop/net/session'
 import ChipBattleInspector from '@/features/tabletop/ui/ChipBattleInspector.vue'
@@ -97,8 +98,18 @@ const connectedPlayers = computed(() => {
   return list
 })
 
+function handleMasterPanelKey(e: KeyboardEvent) {
+  if (e.code !== 'Tab' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)
+    return
+  if (!isHost.value || !TtApp.state.session || !gameInterfaceVisible.value || isTypingTarget(e.target))
+    return
+  e.preventDefault()
+  toggleSettings()
+}
+
 onMounted(async () => {
   window.addEventListener('paste', handleFramePaste)
+  window.addEventListener('keydown', handleMasterPanelKey)
   TtApp.setViewportElement(viewportRef.value)
   await ensureDefaultGamepacks()
   if (canvasRef.value) {
@@ -108,6 +119,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('paste', handleFramePaste)
+  window.removeEventListener('keydown', handleMasterPanelKey)
   TtApp.unmount()
 })
 
@@ -563,6 +575,8 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
         type="button"
         class="master-label-button"
         :aria-expanded="showSettings"
+        aria-keyshortcuts="Tab"
+        :title="t('tabletop.toggle_master_panel')"
         @click="toggleSettings"
       >
         {{ t('call.gm') }}

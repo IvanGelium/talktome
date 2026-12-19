@@ -1,6 +1,6 @@
 import type { EntitySoundType } from '@/features/tabletop/audio/tabletopSounds'
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
-import type { ChipStackItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import type { ChipStackItem, HandItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
 import {
   playTabletopEntityLandingSound,
   playTabletopTakeToHandSound,
@@ -228,6 +228,30 @@ function chipGhostFromStackItem(stack: PlacedStack, item: ChipStackItem, index: 
   }
 }
 
+function chipGhostFromHandItem(item: HandItem): PlacedChip {
+  return {
+    instanceId: `steal-ghost-${item.id}`,
+    packInstanceId: item.packInstanceId ?? '',
+    name: item.name,
+    entityType: item.entityType,
+    kind: item.kind,
+    config: JSON.parse(JSON.stringify(item.config)),
+    backConfig: item.backConfig
+      ? JSON.parse(JSON.stringify(item.backConfig))
+      : undefined,
+    flippable: item.flippable,
+    canTakeToHand: item.canTakeToHand,
+    recommendedHandSize: item.recommendedHandSize,
+    isFlipped: item.isFlipped === true && item.flippable,
+    gmOnly: item.gmOnly,
+    worldPos: { x: 0, y: 0 },
+    rotation: 0,
+    zIndex: 0,
+    teamId: item.teamId,
+    label: item.label,
+  }
+}
+
 export class TabletopAnimationDirector {
   private entries: AnimationEntry[] = []
   private hidden: HiddenEntry[] = []
@@ -251,6 +275,8 @@ export class TabletopAnimationDirector {
     if (cmd.type === 'merge_into_stack') {
       return this.enqueueMergeMove(cmd, sessionBefore)
     }
+    if (cmd.type === 'steal_from_hand')
+      return this.enqueueStealFromHand(cmd, context)
     if (cmd.type === 'take_to_hand') {
       if (cmd.slotId === context?.localSlotId)
         return false
@@ -862,6 +888,36 @@ export class TabletopAnimationDirector {
     const maxEnd = now + spreadMs + durationFor(type)
     this.hideUntil(spawnedStack.instanceId, maxEnd)
     this.scheduleSequentialLandings(landings, type, 'down', now)
+    return true
+  }
+
+  private enqueueStealFromHand(
+    cmd: Extract<TabletopCommand, { type: 'steal_from_hand' }>,
+    context: TabletopAnimationContext | undefined,
+  ): boolean {
+    const source = context?.playerTarget?.(cmd.fromSlotId)
+    const target = context?.playerTarget?.(cmd.toSlotId)
+    if (!source || !target)
+      return false
+
+    const now = performance.now()
+    this.entries.push({
+      kind: 'ghost',
+      ghost: {
+        kind: 'chip',
+        entity: chipGhostFromHandItem(cmd.item),
+      },
+      startTime: now,
+      duration: HAND_FLY_DURATION,
+      startX: source.x,
+      startY: source.y,
+      endX: target.x,
+      endY: target.y,
+      startRotation: 0,
+      endRotation: 0,
+      ease: 'hand',
+    })
+    playTabletopTakeToHandSound(HAND_FLY_DURATION / 1000)
     return true
   }
 
