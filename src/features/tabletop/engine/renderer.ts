@@ -1,5 +1,6 @@
 import type { TabletopAnimationFrame, TabletopVisualTransform } from '@/features/tabletop/engine/animationDirector'
 import type { Camera2D } from '@/features/tabletop/engine/camera2d'
+import type { LinePlacement } from '@/features/tabletop/engine/gestureMath'
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopFrame, TabletopSession } from '@/features/tabletop/types/session'
@@ -386,11 +387,13 @@ export interface GhostRenderState {
   activeIds: Set<string>
   delta: { x: number, y: number }
   path: GhostPathPreview | null
+  placements?: LinePlacement[] | null
 }
 
 export interface SelectionRenderState {
   selectedIds: Set<string>
   selectionBox: { start: { x: number, y: number }, end: { x: number, y: number } } | null
+  hoveredId?: string | null
 }
 
 function hexToRgba(hex: string, alpha = 1): [number, number, number, number] {
@@ -1269,6 +1272,23 @@ export class GraphicsContext {
       }
     }
 
+    // 1b. Мягкая подсветка цели под курсором — показывает, на что подействует хоткей.
+    if (selection.hoveredId && !selection.selectedIds.has(selection.hoveredId)) {
+      gl.useProgram(this.fieldProgram)
+      gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+
+      const hoverHighlight: [number, number, number, number] = [0.95, 0.78, 0.35, 0.45]
+      const hoveredStack = session.stacks.find(stack => stack.instanceId === selection.hoveredId)
+      if (hoveredStack)
+        this.drawStackTint(hoveredStack, hoverHighlight)
+      const hoveredChip = session.chips.find(chip => chip.instanceId === selection.hoveredId)
+      if (hoveredChip)
+        this.drawChipTint(hoveredChip, hoverHighlight)
+    }
+
     // 2. Подсветка выделенных полей (с их углом поворота!) и рамки выделения (угол = 0)
     gl.useProgram(this.solidProgram)
     gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
@@ -1293,6 +1313,24 @@ export class GraphicsContext {
         gl.uniform2f(this.solidUniforms.u_rectPos, frame.worldPos.x, frame.worldPos.y)
         gl.uniform2f(this.solidUniforms.u_rectSize, frame.size.x, frame.size.y)
         gl.uniform1f(this.solidUniforms.u_rectRot, (frame.rotation * Math.PI) / 180)
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      }
+    }
+
+    if (selection.hoveredId && !selection.selectedIds.has(selection.hoveredId)) {
+      gl.uniform4fv(this.solidUniforms.u_color, [0.95, 0.78, 0.35, 0.22])
+      const hoveredField = session.fields.find(field => field.instanceId === selection.hoveredId)
+      if (hoveredField) {
+        gl.uniform2f(this.solidUniforms.u_rectPos, hoveredField.worldPos.x, hoveredField.worldPos.y)
+        gl.uniform2f(this.solidUniforms.u_rectSize, hoveredField.size.x, hoveredField.size.y)
+        gl.uniform1f(this.solidUniforms.u_rectRot, (hoveredField.rotation * Math.PI) / 180)
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      }
+      const hoveredFrame = session.frames.find(frame => frame.instanceId === selection.hoveredId)
+      if (hoveredFrame) {
+        gl.uniform2f(this.solidUniforms.u_rectPos, hoveredFrame.worldPos.x, hoveredFrame.worldPos.y)
+        gl.uniform2f(this.solidUniforms.u_rectSize, hoveredFrame.size.x, hoveredFrame.size.y)
+        gl.uniform1f(this.solidUniforms.u_rectRot, (hoveredFrame.rotation * Math.PI) / 180)
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       }
     }
@@ -1584,6 +1622,7 @@ export class GraphicsContext {
     gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
 
     const ghostTint: [number, number, number, number] = [0.18, 0.52, 0.33, 0.35]
+    const placements = new Map((ghost.placements ?? []).map(placement => [placement.id, placement]))
 
     for (const frame of session.frames) {
       if (!ghost.activeIds.has(frame.instanceId))
@@ -1613,29 +1652,41 @@ export class GraphicsContext {
     for (const stack of session.stacks) {
       if (!ghost.activeIds.has(stack.instanceId) || stack.items.length === 0)
         continue
+      const placement = placements.get(stack.instanceId)
       const ghostStack: PlacedStack = {
         ...stack,
-        worldPos: {
-          x: stack.worldPos.x + ghost.delta.x,
-          y: stack.worldPos.y + ghost.delta.y,
-        },
+        worldPos: placement
+          ? { x: placement.x, y: placement.y }
+          : {
+              x: stack.worldPos.x + ghost.delta.x,
+              y: stack.worldPos.y + ghost.delta.y,
+            },
+        rotation: placement?.rotation ?? stack.rotation,
       }
       this.drawStack(ghostStack)
-      this.drawStackTint(stack, ghostTint, ghost.delta)
+      this.drawStackTint(ghostStack, ghostTint, placement
+        ? { x: 0, y: 0 }
+        : ghost.delta)
     }
 
     for (const chip of session.chips) {
       if (!ghost.activeIds.has(chip.instanceId))
         continue
+      const placement = placements.get(chip.instanceId)
       const ghostChip: PlacedChip = {
         ...chip,
-        worldPos: {
-          x: chip.worldPos.x + ghost.delta.x,
-          y: chip.worldPos.y + ghost.delta.y,
-        },
+        worldPos: placement
+          ? { x: placement.x, y: placement.y }
+          : {
+              x: chip.worldPos.x + ghost.delta.x,
+              y: chip.worldPos.y + ghost.delta.y,
+            },
+        rotation: placement?.rotation ?? chip.rotation,
       }
       this.drawChip(ghostChip)
-      this.drawChipTint(chip, ghostTint, ghost.delta)
+      this.drawChipTint(ghostChip, ghostTint, placement
+        ? { x: 0, y: 0 }
+        : ghost.delta)
     }
   }
 

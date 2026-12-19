@@ -1,5 +1,6 @@
 import type { LassoTransform } from '@/features/drawing/model/lasso'
 import type { TabletopCommand, TabletopNetworkAdapter, UndoEntry } from '@/features/tabletop/engine/commands'
+import type { InputModifiers, LineLayout } from '@/features/tabletop/engine/gestureMath'
 import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine/hotkeys'
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
@@ -15,6 +16,7 @@ import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationD
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
+import { getLineLayoutItems } from '@/features/tabletop/engine/gestureMath'
 import { isHostRandomRequest, resolveHostRandomRequest } from '@/features/tabletop/engine/hostIntents'
 import { ARTIST_KEYBINDINGS, DEFAULT_KEYBINDINGS } from '@/features/tabletop/engine/hotkeys'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
@@ -72,6 +74,7 @@ class TabletopApplication {
     activeDrawingLayerId: DRAWING_BASE_LAYER_ID,
     drawingFillTolerance: 0.12,
     selectedIds: [],
+    hoveredId: null,
     contextMenu: {
       visible: false,
       screenX: 0,
@@ -87,6 +90,7 @@ class TabletopApplication {
       screenX: 0,
       screenY: 0,
       path: null,
+      line: null,
     },
     stackPopup: {
       visible: false,
@@ -96,6 +100,7 @@ class TabletopApplication {
       screenY: 0,
       count: 1,
       maxCount: 1,
+      direction: 'top',
     },
     ruler: {
       active: false,
@@ -149,14 +154,16 @@ class TabletopApplication {
 
   keybindings = reactive<KeybindingMap>({ ...DEFAULT_KEYBINDINGS })
   private viewportEl: HTMLElement | null = null
-  private actionHandlers: Record<TabletopActionId, () => void> = {
+  private actionHandlers: Record<TabletopActionId, (modifiers?: InputModifiers) => void> = {
     tool_hand: () => this.setActiveTool('hand'),
     tool_paint: () => this.setActiveTool('paint'),
     tool_ruler: () => this.setActiveTool('ruler'),
     flip_selected: () => this.flipSelected(),
     move_selected: () => this.startGhostMove(),
-    rotate_cw: () => this.rotateSelected(45),
-    rotate_ccw: () => this.rotateSelected(-45),
+    rotate_cw: modifiers => this.rotateSelected(modifiers?.shift ? 1 : 45),
+    rotate_ccw: modifiers => this.rotateSelected(modifiers?.shift
+      ? -1
+      : -45),
     take_to_hand: () => this.takeCarriedChipsToHand(),
     group_stack: () => this.groupSelectedIntoStack(),
     select_all: () => this.selectAll(),
@@ -204,8 +211,15 @@ class TabletopApplication {
     this.network = adapter
   }
 
-  handleKeyboardAction(actionId: TabletopActionId) {
-    this.actionHandlers[actionId]?.()
+  handleKeyboardAction(actionId: TabletopActionId, modifiers?: InputModifiers) {
+    this.actionHandlers[actionId]?.(modifiers)
+  }
+
+  getLineLayoutSelection() {
+    const session = this.state.session
+    if (!session)
+      return null
+    return getLineLayoutItems(session, this.state.selectedIds)
   }
 
   private syncKeybindingsForTool(): void {
@@ -1014,9 +1028,11 @@ class TabletopApplication {
     this.undoStack = []
     this.redoStack = []
     this.state.selectedIds = []
+    this.state.hoveredId = null
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
+    this.state.ghostMove.line = null
     this.animations.clear()
     this.clearPeekView()
     this.state.session = snapshot
@@ -1046,9 +1062,11 @@ class TabletopApplication {
     this.undoStack = []
     this.redoStack = []
     this.state.selectedIds = []
+    this.state.hoveredId = null
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
+    this.state.ghostMove.line = null
     this.animations.clear()
     this.clearPeekState()
     this.state.session = null
@@ -1429,6 +1447,7 @@ class TabletopApplication {
     this.gfx.renderSelectionOverlay(this.state.session, this.camera, rect.width, rect.height, {
       selectedIds: new Set(this.state.selectedIds),
       selectionBox: this.input.selectionBox,
+      hoveredId: this.state.hoveredId,
     })
 
     const lassoPoints = this.lassoDraft
@@ -1480,7 +1499,8 @@ class TabletopApplication {
             x: gm.currentWorld.x - gm.anchorWorld.x,
             y: gm.currentWorld.y - gm.anchorWorld.y,
           },
-          path: gm.path,
+          path: gm.line?.active ? null : gm.path,
+          placements: gm.line?.active ? gm.line.placements : null,
         },
       )
     }
@@ -2113,6 +2133,7 @@ class TabletopApplication {
       screenX: screenX ?? this.state.contextMenu.screenX,
       screenY: screenY ?? this.state.contextMenu.screenY,
       path: null,
+      line: null,
     }
   }
 
@@ -2212,10 +2233,66 @@ class TabletopApplication {
     }
   }
 
+  commitGhostLineLayout = (layout: LineLayout) => {
+    const session = this.state.session
+    const gm = this.state.ghostMove
+    if (!session || !gm.active || !gm.line || layout.placements.length === 0)
+      return
+
+    const placementById = new Map(layout.placements.map(placement => [placement.id, placement]))
+    const selectedChips = session.chips
+      .filter(chip => placementById.has(chip.instanceId))
+      .sort((a, b) => a.zIndex - b.zIndex)
+    const selectedStacks = session.stacks
+      .filter(stack => placementById.has(stack.instanceId))
+      .sort((a, b) => a.zIndex - b.zIndex)
+
+    let maxChipZ = session.chips.reduce((max, chip) => Math.max(max, chip.zIndex), -1)
+    let maxStackZ = session.stacks.reduce((max, stack) => Math.max(max, stack.zIndex), -1)
+    const updates: Array<{ id: string, kind: 'chip' | 'stack', x: number, y: number, zIndex: number, rotation: number }> = []
+
+    for (const chip of selectedChips) {
+      const placement = placementById.get(chip.instanceId)!
+      maxChipZ += 1
+      updates.push({
+        id: chip.instanceId,
+        kind: 'chip',
+        x: placement.x,
+        y: placement.y,
+        zIndex: maxChipZ,
+        rotation: placement.rotation,
+      })
+    }
+    for (const stack of selectedStacks) {
+      const placement = placementById.get(stack.instanceId)!
+      maxStackZ += 1
+      updates.push({
+        id: stack.instanceId,
+        kind: 'stack',
+        x: placement.x,
+        y: placement.y,
+        zIndex: maxStackZ,
+        rotation: placement.rotation,
+      })
+    }
+
+    if (updates.length > 0) {
+      void this.dispatch({
+        type: 'move_entities',
+        updates,
+        lineOrder: layout.placements.map(placement => placement.id),
+      })
+    }
+    this.cancelGhostMove()
+    if (this.state.selectedIds.length === 1)
+      this.state.selectedIds = []
+  }
+
   cancelGhostMove = () => {
     this.state.isHoveringHandZone = false
     this.state.ghostMove.active = false
     this.state.ghostMove.path = null
+    this.state.ghostMove.line = null
     if (this.state.selectedIds.length === 1)
       this.state.selectedIds = []
   }
@@ -2229,7 +2306,13 @@ class TabletopApplication {
       .map(c => ({ id: c.instanceId, isFlipped: !c.isFlipped }))
 
     if (updates.length > 0) {
-      this.dispatch({ type: 'flip_chips', updates })
+      void this.dispatch({ type: 'flip_chips', updates })
+    }
+
+    for (const stackId of this.state.selectedIds) {
+      const command = planFlipStack(session, stackId)
+      if (command)
+        void this.dispatch(command)
     }
     this.state.contextMenu.visible = false
   }

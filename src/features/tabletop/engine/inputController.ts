@@ -1,9 +1,11 @@
 import type { Camera2D } from '@/features/tabletop/engine/camera2d'
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
+import type { InputModifiers, LineLayout } from '@/features/tabletop/engine/gestureMath'
 import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine/hotkeys'
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { PlacedChip, PlacedStack } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
+import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_START_MS, stackHoldCount } from '@/features/tabletop/engine/gestureMath'
 import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
@@ -30,14 +32,20 @@ interface StackHoldAction {
   maxCount: number
   screenX: number
   screenY: number
+  originScreenX: number
+  originScreenY: number
+  startedAt: number | null
+  pointerId: number
 }
+
+type HoldKind = 'item' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
 
 export interface TabletopInputHost {
   state: TabletopAppState
   camera: Camera2D
   keybindings: KeybindingMap
   dispatch: (command: TabletopCommand) => void
-  handleKeyboardAction: (actionId: TabletopActionId) => void
+  handleKeyboardAction: (actionId: TabletopActionId, modifiers?: InputModifiers) => void
   invalidateRender: () => void
   beginDrawingStroke: (world: { x: number, y: number }, pressure: number, eventTime: number) => void
   continueDrawingStroke: (world: { x: number, y: number }, pressure: number, eventTime: number) => void
@@ -47,18 +55,30 @@ export interface TabletopInputHost {
   takeCarriedChipsToHand: () => void
   cancelGhostMove: () => void
   commitGhostMove: () => void
+  commitGhostLineLayout: (layout: LineLayout) => void
   mergeSelectedWithChip: (target: PlacedChip) => void
   drawFromStackToGhost: (stackId: string, count: number, from: 'top' | 'bottom' | 'random', screenX?: number, screenY?: number) => void
   mergeSelectedIntoStack: (targetStackId: string, mode: 'top' | 'bottom' | 'random') => void
   startGhostMove: (screenX?: number, screenY?: number) => void
 }
 
+const HOVER_HOTKEY_ACTIONS = new Set<TabletopActionId>([
+  'flip_selected',
+  'rotate_cw',
+  'rotate_ccw',
+  'move_selected',
+  'take_to_hand',
+])
+
 export class TabletopInputController {
   selectionBox: SelectionBox | null = null
 
   private isSpacePressed = false
   private holdTimer: number | null = null
+  private holdKind: HoldKind | null = null
+  private holdTicker: number | null = null
   private rotatingTarget: RotatingTarget | null = null
+  private lineOriginWorld: { x: number, y: number } | null = null
   private isPanning = false
   private lastPointer = { x: 0, y: 0 }
   private stackHoldAction: StackHoldAction | null = null
@@ -96,6 +116,246 @@ export class TabletopInputController {
     this.canvas = null
   }
 
+  private setHoveredId(id: string | null): void {
+    if (this.host.state.hoveredId === id)
+      return
+    this.host.state.hoveredId = id
+    this.host.invalidateRender()
+  }
+
+  private isHitAllowed(hit: NonNullable<ReturnType<typeof hitTestTopEntity>>): boolean {
+    if (hit.kind === 'field' || hit.kind === 'frame')
+      return isGameMaster(this.host.state.session!, this.host.state.localPeerId)
+    return canInteractWithChip(this.host.state.session!, this.host.state.localPeerId, hit.item)
+  }
+
+  private updateHoverFromEvent(e: PointerEvent): void {
+    if (!this.canvas || !this.host.state.session || this.host.state.activeTool !== 'hand') {
+      this.setHoveredId(null)
+      return
+    }
+    const rect = this.canvas.getBoundingClientRect()
+    const world = this.host.camera.screenToWorld(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      rect.width,
+      rect.height,
+    )
+    const hit = hitTestTopEntity(this.host.state.session, world, { ignoreLockedFields: true })
+    this.setHoveredId(hit && this.isHitAllowed(hit)
+      ? hit.id
+      : null)
+  }
+
+  private onPointerLeave = () => {
+    this.setHoveredId(null)
+  }
+
+  private onWindowBlur = () => {
+    this.cancelActivePointerGesture()
+  }
+
+  private applyHoverTargetForAction(actionId: TabletopActionId): void {
+    if (!HOVER_HOTKEY_ACTIONS.has(actionId))
+      return
+    const hoveredId = this.host.state.hoveredId
+    const session = this.host.state.session
+    if (!hoveredId || !session)
+      return
+    const exists = session.chips.some(item => item.instanceId === hoveredId)
+      || session.stacks.some(item => item.instanceId === hoveredId)
+      || session.fields.some(item => item.instanceId === hoveredId)
+      || session.frames.some(item => item.instanceId === hoveredId)
+    if (!exists) {
+      this.setHoveredId(null)
+      return
+    }
+    if (this.host.state.selectedIds.includes(hoveredId))
+      return
+    this.host.state.selectedIds = [hoveredId]
+    this.host.invalidateRender()
+  }
+
+  private stopStackHoldTicker(): void {
+    if (this.holdTicker !== null) {
+      window.clearInterval(this.holdTicker)
+      this.holdTicker = null
+    }
+  }
+
+  private hideStackHold(): void {
+    this.stopStackHoldTicker()
+    this.host.state.stackPopup.visible = false
+  }
+
+  private beginStackHold(): void {
+    const act = this.stackHoldAction
+    if (!act)
+      return
+    act.startedAt = performance.now()
+    const popup = this.host.state.stackPopup
+    popup.visible = true
+    popup.mode = act.type === 'draw'
+      ? 'draw'
+      : 'merge'
+    popup.targetStackId = act.stackId
+    popup.screenX = act.screenX
+    popup.screenY = act.screenY
+    popup.count = 1
+    popup.maxCount = act.maxCount
+    popup.direction = 'top'
+    this.stopStackHoldTicker()
+    this.holdTicker = window.setInterval(() => this.tickStackHold(), 40)
+  }
+
+  private tickStackHold(): void {
+    const act = this.stackHoldAction
+    if (!act || act.startedAt === null)
+      return
+    if (act.type === 'draw')
+      this.host.state.stackPopup.count = stackHoldCount(performance.now() - act.startedAt, act.maxCount)
+  }
+
+  private updateStackHoldPointer(e: PointerEvent): void {
+    if (!this.canvas)
+      return
+    const act = this.stackHoldAction
+    if (!act || act.startedAt === null)
+      return
+    const rect = this.canvas.getBoundingClientRect()
+    const sx = e.clientX - rect.left
+    const sy = e.clientY - rect.top
+    act.screenX = sx
+    act.screenY = sy
+    const popup = this.host.state.stackPopup
+    popup.screenX = sx
+    popup.screenY = sy
+    popup.direction = resolveStackHoldDirection(this.pointerDownScreen, { x: sx, y: sy })
+    this.tickStackHold()
+  }
+
+  private clearHoldTimer(): void {
+    if (this.holdTimer !== null) {
+      window.clearTimeout(this.holdTimer)
+      this.holdTimer = null
+    }
+    this.holdKind = null
+  }
+
+  private cancelActivePointerGesture(): void {
+    this.clearHoldTimer()
+    this.stopStackHoldTicker()
+    this.stackHoldAction = null
+    this.hideStackHold()
+    if (this.rotatingTarget && this.host.state.session) {
+      const { id, kind, initialRotation } = this.rotatingTarget
+      if (kind === 'chip') {
+        const c = this.host.state.session.chips.find(item => item.instanceId === id)
+        if (c)
+          c.rotation = initialRotation
+      }
+      else if (kind === 'field') {
+        const f = this.host.state.session.fields.find(item => item.instanceId === id)
+        if (f)
+          f.rotation = initialRotation
+      }
+      else if (kind === 'frame') {
+        const f = this.host.state.session.frames.find(item => item.instanceId === id)
+        if (f)
+          f.rotation = initialRotation
+      }
+    }
+    this.rotatingTarget = null
+    this.selectionBox = null
+    this.isPanning = false
+    this.lineOriginWorld = null
+    if (this.paintPointerId !== null) {
+      this.paintPointerId = null
+      this.host.endDrawingStroke()
+    }
+    if (this.host.state.ghostMove.line) {
+      this.host.state.ghostMove.line = null
+      this.host.invalidateRender()
+    }
+    this.host.invalidateRender()
+  }
+
+  private armStackHold(type: 'draw' | 'merge', stackId: string, maxCount: number, e: PointerEvent, screenX: number, screenY: number): void {
+    this.holdKind = type === 'draw'
+      ? 'stackDraw'
+      : 'ghostMerge'
+    this.stackHoldAction = {
+      type,
+      stackId,
+      maxCount,
+      screenX,
+      screenY,
+      originScreenX: screenX,
+      originScreenY: screenY,
+      startedAt: null,
+      pointerId: e.pointerId,
+    }
+    this.holdTimer = window.setTimeout(() => {
+      this.holdTimer = null
+      this.beginStackHold()
+    }, STACK_HOLD_START_MS)
+    this.canvas?.setPointerCapture(e.pointerId)
+  }
+
+  private enterLinePreview(): void {
+    const session = this.host.state.session
+    if (!session || !this.host.state.ghostMove.active)
+      return
+    const items = getLineLayoutItems(session, this.host.state.selectedIds)
+    if (!items)
+      return
+    const origin = this.lineOriginWorld ?? this.host.state.ghostMove.currentWorld
+    const layout = computeLineLayout({
+      origin,
+      pointer: this.host.state.ghostMove.currentWorld,
+      items,
+    })
+    if (!layout)
+      return
+    this.host.state.ghostMove.path = null
+    this.host.state.ghostMove.line = {
+      active: true,
+      originWorld: layout.origin,
+      pointerWorld: layout.pointer,
+      angleDeg: layout.angleDeg,
+      step: layout.step,
+      placements: layout.placements,
+    }
+    this.lineOriginWorld = null
+    this.host.invalidateRender()
+  }
+
+  private updateLinePreview(world: { x: number, y: number }): void {
+    const session = this.host.state.session
+    const line = this.host.state.ghostMove.line
+    if (!session || !line?.active)
+      return
+    const items = getLineLayoutItems(session, this.host.state.selectedIds)
+    if (!items)
+      return
+    const layout = computeLineLayout({
+      origin: line.originWorld,
+      pointer: world,
+      items,
+    })
+    if (!layout)
+      return
+    this.host.state.ghostMove.line = {
+      active: true,
+      originWorld: layout.origin,
+      pointerWorld: layout.pointer,
+      angleDeg: layout.angleDeg,
+      step: layout.step,
+      placements: layout.placements,
+    }
+    this.host.invalidateRender()
+  }
+
   private onContextMenu = (e: MouseEvent) => {
     e.preventDefault()
   }
@@ -111,12 +371,23 @@ export class TabletopInputController {
     }
 
     const combo = serializeKeyEvent(e)
-    const actionId = this.host.keybindings[combo]
+    let actionId = this.host.keybindings[combo]
+    if (!actionId && e.shiftKey) {
+      const parts = combo.split('+')
+      const shiftIndex = parts.indexOf('Shift')
+      if (shiftIndex >= 0) {
+        parts.splice(shiftIndex, 1)
+        actionId = this.host.keybindings[parts.join('+')]
+      }
+    }
     if (!actionId)
       return
 
     e.preventDefault()
-    this.host.handleKeyboardAction(actionId)
+    this.applyHoverTargetForAction(actionId)
+    if (actionId === 'cancel_action')
+      this.cancelActivePointerGesture()
+    this.host.handleKeyboardAction(actionId, readInputModifiers(e))
   }
 
   private onKeyUp = (e: KeyboardEvent) => {
@@ -134,6 +405,7 @@ export class TabletopInputController {
     if (this.host.state.stackPopup.visible) {
       this.host.state.stackPopup.visible = false
     }
+    this.setHoveredId(null)
 
     const rect = this.canvas.getBoundingClientRect()
     const screenX = e.clientX - rect.left
@@ -175,36 +447,11 @@ export class TabletopInputController {
         })
 
         this.pointerDownScreen = { x: screenX, y: screenY }
-        if (this.holdTimer !== null) {
-          clearTimeout(this.holdTimer)
-          this.holdTimer = null
-        }
+        this.clearHoldTimer()
 
         // Вариант А: бросили несомое на существующую стопку с тем же kind -> подмешиваем (merge)
         if (hit && hit.kind === 'stack' && !carryingIds.has(hit.id) && this.host.canMergeSelectedIntoStack(hit.item)) {
-          this.stackHoldAction = {
-            type: 'merge',
-            stackId: hit.id,
-            maxCount: 1,
-            screenX,
-            screenY,
-          }
-          this.holdTimer = window.setTimeout(() => {
-            this.holdTimer = null
-            if (!this.stackHoldAction)
-              return
-            const act = this.stackHoldAction
-            this.stackHoldAction = null
-            this.host.state.stackPopup = {
-              visible: true,
-              mode: 'merge',
-              targetStackId: act.stackId,
-              screenX: act.screenX,
-              screenY: act.screenY,
-              count: 1,
-              maxCount: 1,
-            }
-          }, 250)
+          this.armStackHold('merge', hit.id, 1, e, screenX, screenY)
           return
         }
 
@@ -214,7 +461,20 @@ export class TabletopInputController {
           return
         }
 
-        // Вариант В: клик в пустое место -> ставим призраков на стол
+        // Вариант В: для нескольких карт/фишек зажатие на месте включает предпросмотр линии.
+        if (getLineLayoutItems(this.host.state.session, this.host.state.selectedIds)) {
+          this.lineOriginWorld = { ...this.host.state.ghostMove.currentWorld }
+          this.holdKind = 'line'
+          this.holdTimer = window.setTimeout(() => {
+            this.holdTimer = null
+            this.holdKind = null
+            this.enterLinePreview()
+          }, STACK_HOLD_START_MS)
+          this.canvas.setPointerCapture(e.pointerId)
+          return
+        }
+
+        // Вариант Г: клик в пустое место -> ставим призраков на стол
         this.host.commitGhostMove()
       }
       return
@@ -317,33 +577,10 @@ export class TabletopInputController {
             return
           }
 
-          // Клик по одиночной стопке -> режим вытягивания карт (короткий = 1 шт., удержание = попап с колесиком)
+          // Зажатие одиночной стопки включает HUD добора; короткое нажатие — как раньше, 1 карта сверху.
           if (hit.kind === 'stack' && this.host.state.selectedIds.length <= 1) {
             this.host.state.selectedIds = []
-            this.stackHoldAction = {
-              type: 'draw',
-              stackId: hit.id,
-              maxCount: hit.item.items.length,
-              screenX,
-              screenY,
-            }
-
-            this.holdTimer = window.setTimeout(() => {
-              this.holdTimer = null
-              if (!this.stackHoldAction)
-                return
-              const act = this.stackHoldAction
-              this.stackHoldAction = null
-              this.host.state.stackPopup = {
-                visible: true,
-                mode: 'draw',
-                targetStackId: act.stackId,
-                screenX: act.screenX,
-                screenY: act.screenY,
-                count: 1,
-                maxCount: act.maxCount,
-              }
-            }, 250)
+            this.armStackHold('draw', hit.id, hit.item.items.length, e, screenX, screenY)
             return
           }
 
@@ -356,8 +593,10 @@ export class TabletopInputController {
             ? { x: hit.item.worldPos.x + hit.item.size.x * 0.5, y: hit.item.worldPos.y + hit.item.size.y * 0.5 }
             : { x: hit.item.worldPos.x, y: hit.item.worldPos.y }
 
+          this.holdKind = 'item'
           this.holdTimer = window.setTimeout(() => {
             this.holdTimer = null
+            this.holdKind = null
             this.rotatingTarget = {
               editingChipId: '',
               id: hit.id,
@@ -366,7 +605,7 @@ export class TabletopInputController {
               initialRotation: hit.item.rotation,
               currentRotation: hit.item.rotation,
             }
-          }, 250)
+          }, STACK_HOLD_START_MS)
           return
         }
       }
@@ -402,7 +641,25 @@ export class TabletopInputController {
       return
     }
 
-    if (this.holdTimer !== null && this.canvas) {
+    if (this.stackHoldAction && this.stackHoldAction.startedAt !== null) {
+      this.updateStackHoldPointer(e)
+      return
+    }
+
+    if (this.host.state.ghostMove.line?.active && this.canvas && this.host.state.session) {
+      const rect = this.canvas.getBoundingClientRect()
+      const screenX = e.clientX - rect.left
+      const screenY = e.clientY - rect.top
+      const world = this.host.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
+      this.host.state.ghostMove.screenX = screenX
+      this.host.state.ghostMove.screenY = screenY
+      this.host.state.ghostMove.currentWorld = world
+      this.host.state.ghostMove.path = null
+      this.updateLinePreview(world)
+      return
+    }
+
+    if (this.holdTimer !== null && this.holdKind !== 'line' && this.canvas) {
       const rect = this.canvas.getBoundingClientRect()
       const sx = e.clientX - rect.left
       const sy = e.clientY - rect.top
@@ -411,6 +668,7 @@ export class TabletopInputController {
       if (dist > 6) {
         clearTimeout(this.holdTimer)
         this.holdTimer = null
+        this.holdKind = null
 
         if (this.stackHoldAction) {
           const act = this.stackHoldAction
@@ -526,6 +784,9 @@ export class TabletopInputController {
       )
       this.host.invalidateRender()
     }
+    else {
+      this.updateHoverFromEvent(e)
+    }
   }
 
   private onPointerUp = (e: PointerEvent) => {
@@ -533,23 +794,63 @@ export class TabletopInputController {
       this.paintPointerId = null
       this.host.endDrawingStroke()
       this.canvas?.releasePointerCapture(e.pointerId)
+      this.updateHoverFromEvent(e)
+      return
+    }
+
+    if (this.host.state.ghostMove.line?.active && this.canvas) {
+      const rect = this.canvas.getBoundingClientRect()
+      const world = this.host.camera.screenToWorld(
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        rect.width,
+        rect.height,
+      )
+      this.updateLinePreview(world)
+      const line = this.host.state.ghostMove.line
+      if (line) {
+        this.host.commitGhostLineLayout({
+          origin: line.originWorld,
+          pointer: line.pointerWorld,
+          angleDeg: line.angleDeg,
+          step: line.step,
+          placements: line.placements,
+        })
+      }
+      this.clearHoldTimer()
+      this.lineOriginWorld = null
+      this.canvas.releasePointerCapture(e.pointerId)
       return
     }
 
     if (this.stackHoldAction) {
-      if (this.holdTimer !== null) {
-        clearTimeout(this.holdTimer)
-        this.holdTimer = null
-      }
       const act = this.stackHoldAction
-      this.stackHoldAction = null
-      this.canvas?.releasePointerCapture(e.pointerId)
+      if (this.holdTimer !== null) {
+        this.clearHoldTimer()
+        this.stackHoldAction = null
+        this.canvas?.releasePointerCapture(e.pointerId)
+        if (act.type === 'draw') {
+          this.host.drawFromStackToGhost(act.stackId, 1, 'top', act.screenX, act.screenY)
+        }
+        else {
+          this.host.mergeSelectedIntoStack(act.stackId, 'top')
+        }
+        return
+      }
 
+      const direction = this.host.state.stackPopup.direction
+      const count = this.host.state.stackPopup.count
+      this.stackHoldAction = null
+      this.holdKind = null
+      this.hideStackHold()
+      this.canvas?.releasePointerCapture(e.pointerId)
+      if (direction === 'cancel')
+        return
       if (act.type === 'draw') {
-        this.host.drawFromStackToGhost(act.stackId, 1, 'top', act.screenX, act.screenY)
+        this.host.drawFromStackToGhost(act.stackId, count, direction, act.screenX, act.screenY)
       }
       else {
-        this.host.mergeSelectedIntoStack(act.stackId, 'top')
+        this.host.mergeSelectedIntoStack(act.stackId, direction)
       }
       return
     }
@@ -566,9 +867,16 @@ export class TabletopInputController {
       this.canvas?.releasePointerCapture(e.pointerId)
     }
 
+    if (this.holdTimer !== null && this.holdKind === 'line') {
+      this.clearHoldTimer()
+      this.lineOriginWorld = null
+      this.canvas?.releasePointerCapture(e.pointerId)
+      this.host.commitGhostMove()
+      return
+    }
+
     if (this.holdTimer !== null) {
-      clearTimeout(this.holdTimer)
-      this.holdTimer = null
+      this.clearHoldTimer()
       this.canvas?.releasePointerCapture(e.pointerId)
       if (this.canvas) {
         const rect = this.canvas.getBoundingClientRect()
@@ -648,10 +956,8 @@ export class TabletopInputController {
   }
 
   private onPointerCancel = (e: PointerEvent) => {
-    if (this.paintPointerId !== e.pointerId)
-      return
-    this.paintPointerId = null
-    this.host.endDrawingStroke()
+    this.cancelActivePointerGesture()
+    this.canvas?.releasePointerCapture(e.pointerId)
   }
 
   private onWheel = (e: WheelEvent) => {
@@ -659,15 +965,6 @@ export class TabletopInputController {
     if (!this.canvas)
       return
 
-    if (this.host.state.stackPopup.visible) {
-      e.preventDefault()
-      const delta = e.deltaY < 0
-        ? 1
-        : -1
-      const next = this.host.state.stackPopup.count + delta
-      this.host.state.stackPopup.count = Math.max(1, Math.min(this.host.state.stackPopup.maxCount, next))
-      return
-    }
     const rect = this.canvas.getBoundingClientRect()
     const zoomFactor = e.deltaY < 0
       ? 1.15

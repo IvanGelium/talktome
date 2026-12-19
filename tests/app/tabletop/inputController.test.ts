@@ -1,10 +1,12 @@
 import type { KeybindingMap } from '@/features/tabletop/engine/hotkeys'
 import type { TabletopInputHost } from '@/features/tabletop/engine/inputController'
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
+import type { ChipStackItem } from '@/features/tabletop/types/session'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
+import { makeChip, makeStack } from './fixtures'
 
 function makeState(): TabletopAppState {
   return {
@@ -21,6 +23,7 @@ function makeState(): TabletopAppState {
     activeDrawingLayerId: 'base',
     drawingFillTolerance: 0.12,
     selectedIds: [],
+    hoveredId: null,
     contextMenu: {
       visible: false,
       screenX: 0,
@@ -36,6 +39,7 @@ function makeState(): TabletopAppState {
       screenX: 0,
       screenY: 0,
       path: null,
+      line: null,
     },
     stackPopup: {
       visible: false,
@@ -45,6 +49,7 @@ function makeState(): TabletopAppState {
       screenY: 0,
       count: 1,
       maxCount: 1,
+      direction: 'top',
     },
     isHoveringHandZone: false,
     editingChipId: null,
@@ -84,6 +89,10 @@ function createEventTarget() {
       for (const listener of this.listeners.get(type) ?? [])
         listener(event)
     },
+    setTimeout: (handler: (...args: any[]) => void, timeout?: number) => globalThis.setTimeout(handler, timeout),
+    clearTimeout: (id: number | ReturnType<typeof setTimeout>) => globalThis.clearTimeout(id as never),
+    setInterval: (handler: (...args: any[]) => void, timeout?: number) => globalThis.setInterval(handler, timeout),
+    clearInterval: (id: number | ReturnType<typeof setInterval>) => globalThis.clearInterval(id as never),
   }
 }
 
@@ -117,6 +126,7 @@ function makeHost(overrides: Partial<TabletopInputHost> = {}): TabletopInputHost
     takeCarriedChipsToHand: vi.fn(),
     cancelGhostMove: vi.fn(),
     commitGhostMove: vi.fn(),
+    commitGhostLineLayout: vi.fn(),
     mergeSelectedWithChip: vi.fn(),
     drawFromStackToGhost: vi.fn(),
     mergeSelectedIntoStack: vi.fn(),
@@ -152,6 +162,7 @@ function createPointerEvent(button: number, clientX: number, clientY: number) {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -169,7 +180,7 @@ describe('tabletop input controller', () => {
     controller.bind(canvas as unknown as HTMLCanvasElement)
     windowTarget.dispatch('keydown', createKeyboardEvent('KeyF'))
 
-    expect(host.handleKeyboardAction).toHaveBeenCalledWith('flip_selected')
+    expect(host.handleKeyboardAction).toHaveBeenCalledWith('flip_selected', expect.objectContaining({ shift: false }))
 
     controller.unbind()
     windowTarget.dispatch('keydown', createKeyboardEvent('KeyF'))
@@ -266,5 +277,130 @@ describe('tabletop input controller', () => {
     expect(host.endDrawingStroke).toHaveBeenCalledTimes(1)
     expect(canvas.setPointerCapture).toHaveBeenCalledWith(1)
     expect(canvas.releasePointerCapture).toHaveBeenCalledWith(1)
+  })
+  it('uses hovered entity for hover hotkeys and passes modifiers to the action', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost({
+      keybindings: { KeyF: 'flip_selected', KeyE: 'rotate_cw' },
+    })
+    host.state.session!.chips.push(makeChip('hovered'))
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointermove', createPointerEvent(0, 50, 50))
+    expect(host.state.hoveredId).toBe('hovered')
+    windowTarget.dispatch('keydown', createKeyboardEvent('KeyF'))
+    expect(host.state.selectedIds).toEqual(['hovered'])
+    expect(host.handleKeyboardAction).toHaveBeenCalledWith('flip_selected', expect.objectContaining({ shift: false }))
+
+    windowTarget.dispatch('keydown', {
+      ...createKeyboardEvent('KeyE'),
+      shiftKey: true,
+    })
+    expect(host.handleKeyboardAction).toHaveBeenLastCalledWith('rotate_cw', expect.objectContaining({ shift: true }))
+    controller.unbind()
+  })
+
+  it('accelerates stack drawing by hold time and chooses direction without wheel', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    const items: ChipStackItem[] = Array.from({ length: 8 }, (_, index) => ({
+      name: `card-${index}`,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }))
+    host.state.session!.stacks.push(makeStack('deck', { items }))
+    vi.useFakeTimers()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    expect(host.state.stackPopup.visible).toBe(false)
+    vi.advanceTimersByTime(250)
+    expect(host.state.stackPopup.visible).toBe(true)
+    expect(host.state.stackPopup.count).toBe(1)
+    vi.advanceTimersByTime(1000)
+    const count = host.state.stackPopup.count
+    expect(count).toBeGreaterThan(1)
+    canvas.dispatch('pointermove', createPointerEvent(0, 10, 50))
+    expect(host.state.stackPopup.direction).toBe('bottom')
+    canvas.dispatch('pointerup', createPointerEvent(0, 10, 50))
+    expect(host.drawFromStackToGhost).toHaveBeenCalledWith('deck', count, 'bottom', 10, 50)
+    expect(host.state.stackPopup.visible).toBe(false)
+    controller.unbind()
+  })
+
+  it('cancels a stack hold by pulling down', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.session!.stacks.push(makeStack('deck', {
+      items: [
+        {
+          name: 'card',
+          entityType: 'card',
+          config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+          flippable: true,
+          canTakeToHand: true,
+          gmOnly: false,
+          teamId: null,
+        },
+      ],
+    }))
+    vi.useFakeTimers()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    vi.advanceTimersByTime(250)
+    canvas.dispatch('pointermove', createPointerEvent(0, 50, 90))
+    expect(host.state.stackPopup.direction).toBe('cancel')
+    canvas.dispatch('pointerup', createPointerEvent(0, 50, 90))
+    expect(host.drawFromStackToGhost).not.toHaveBeenCalled()
+    expect(host.state.stackPopup.visible).toBe(false)
+    controller.unbind()
+  })
+
+  it('previews and commits a line layout after holding on a ghost destination', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.session!.chips.push(makeChip('a'), makeChip('b', {
+      zIndex: 1,
+      worldPos: { x: 0, y: 0 },
+    }))
+    host.state.selectedIds = ['a', 'b']
+    host.state.ghostMove.active = true
+    host.state.ghostMove.anchorWorld = { x: 0, y: 0 }
+    host.state.ghostMove.currentWorld = { x: 0, y: 0 }
+    vi.useFakeTimers()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    vi.advanceTimersByTime(250)
+    expect(host.state.ghostMove.line?.active).toBe(true)
+    canvas.dispatch('pointermove', createPointerEvent(0, 70, 50))
+    expect(host.state.ghostMove.line?.angleDeg).toBe(0)
+    expect(host.state.ghostMove.line?.step).toBe(1)
+    canvas.dispatch('pointerup', createPointerEvent(0, 70, 50))
+    expect(host.commitGhostLineLayout).toHaveBeenCalledTimes(1)
+    expect(host.commitGhostLineLayout).toHaveBeenCalledWith(expect.objectContaining({
+      placements: [
+        { id: 'a', x: 0, y: 0, rotation: 0 },
+        { id: 'b', x: 1, y: 0, rotation: 0 },
+      ],
+    }))
+    controller.unbind()
   })
 })

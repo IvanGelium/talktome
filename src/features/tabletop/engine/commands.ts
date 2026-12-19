@@ -22,6 +22,8 @@ export type TabletopCommand
   = | {
     type: 'move_entities'
     updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }>
+    /** Необязательная подсказка для анимации линейной выкладки; состояние не меняет. */
+    lineOrder?: string[]
   }
 
   | {

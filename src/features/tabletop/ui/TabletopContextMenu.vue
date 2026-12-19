@@ -11,6 +11,24 @@ const menu = computed(() => TtApp.state.contextMenu)
 const ghost = computed(() => TtApp.state.ghostMove)
 const ruler = computed(() => TtApp.state.ruler)
 const menusVisible = computed(() => TtApp.state.activeTool !== 'paint')
+const stackPopup = computed(() => TtApp.state.stackPopup)
+const stackHoldTitle = computed(() => {
+  const direction = stackPopup.value.direction
+  if (direction === 'cancel')
+    return t('common.cancel')
+  if (stackPopup.value.mode === 'draw') {
+    if (direction === 'bottom')
+      return t('tabletop.stack_take_bottom')
+    if (direction === 'random')
+      return t('tabletop.stack_take_random')
+    return t('tabletop.stack_take_top')
+  }
+  if (direction === 'bottom')
+    return t('tabletop.stack_merge_bottom')
+  if (direction === 'random')
+    return t('tabletop.stack_merge_random')
+  return t('tabletop.stack_merge_top')
+})
 
 // Единый бейдж дистанции для призрачного перемещения и линейки
 const activeDistanceBadge = computed(() => {
@@ -130,70 +148,28 @@ function selectRulerShape(shape: RulerShape) {
   </div>
 
   <template v-if="menusVisible">
-    <!-- Попап долгого зажатия на стопку (добор или подмешивание + колесико количества) -->
+    <!-- Пассивный HUD удержания стопки: направление меняется движением мыши, кликать не нужно -->
     <div
-      v-if="TtApp.state.stackPopup.visible"
-      class="context-menu"
-      :style="{ left: `${TtApp.state.stackPopup.screenX}px`, top: `${TtApp.state.stackPopup.screenY}px` }"
-      @pointerdown.stop
-      @wheel.prevent="(e: WheelEvent) => {
-        const p = TtApp.state.stackPopup
-        p.count = Math.max(1, Math.min(p.maxCount, p.count + (e.deltaY < 0 ? 1 : -1)))
+      v-if="stackPopup.visible"
+      class="stack-hold-hud"
+      :class="{
+        'stack-hold-hud--bottom': stackPopup.direction === 'bottom',
+        'stack-hold-hud--random': stackPopup.direction === 'random',
+        'stack-hold-hud--cancel': stackPopup.direction === 'cancel',
       }"
+      :style="{ left: `${stackPopup.screenX}px`, top: `${stackPopup.screenY}px` }"
     >
-      <template v-if="TtApp.state.stackPopup.mode === 'draw'">
-        <div class="menu-header">
-          {{ t('tabletop.take_cards') }} <b>{{ TtApp.state.stackPopup.count }}</b> / {{ TtApp.state.stackPopup.maxCount }}
-        </div>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'top')"
-        >
-          {{ t('tabletop.above') }}
-        </UiButton>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'bottom')"
-        >
-          {{ t('tabletop.from_below') }}
-        </UiButton>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'random')"
-        >
-          {{ t('tabletop.random') }}
-        </UiButton>
-      </template>
-
-      <template v-else>
-        <div class="menu-header">
-          {{ t('tabletop.put_in_deck') }}
-        </div>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'top')"
-        >
-          {{ t('tabletop.top_2') }}
-        </UiButton>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'bottom')"
-        >
-          {{ t('tabletop.to_bottom') }}
-        </UiButton>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'random')"
-        >
-          {{ t('tabletop.mix_accidentally') }}
-        </UiButton>
-      </template>
+      <div class="stack-hold-hud__title">
+        {{ stackHoldTitle }}
+      </div>
+      <div v-if="stackPopup.mode === 'draw'" class="stack-hold-hud__count">
+        {{ stackPopup.count }} / {{ stackPopup.maxCount }}
+      </div>
+      <div class="stack-hold-hud__hints">
+        <span :class="{ 'is-active': stackPopup.direction === 'bottom' }">← {{ t('tabletop.from_below') }}</span>
+        <span :class="{ 'is-active': stackPopup.direction === 'random' }">{{ t('tabletop.random') }} →</span>
+        <span :class="{ 'is-active': stackPopup.direction === 'cancel' }">↓ {{ t('common.cancel') }}</span>
+      </div>
     </div>
 
     <!-- Контекстное меню по ПКМ -->
@@ -411,6 +387,53 @@ function selectRulerShape(shape: RulerShape) {
   box-shadow: var(--tt-shadow-md);
   font-size: var(--text-xs);
   font-family: var(--font-mono);
+}
+
+.stack-hold-hud {
+  position: absolute;
+  z-index: 45;
+  transform: translate(-50%, calc(-100% - 14px));
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-xs) var(--space-sm);
+  background-color: color-mix(in srgb, var(--tt-surface) 82%, transparent);
+  color: var(--tt-text);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+  box-shadow: var(--tt-shadow-md);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.stack-hold-hud--cancel {
+  opacity: 0.65;
+  border-color: var(--status-danger);
+}
+
+.stack-hold-hud__title {
+  font-weight: 700;
+}
+
+.stack-hold-hud__count {
+  color: var(--tt-accent);
+  font-family: var(--font-mono);
+}
+
+.stack-hold-hud__hints {
+  display: flex;
+  gap: var(--space-sm);
+  color: var(--tt-text-secondary);
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.stack-hold-hud__hints .is-active {
+  color: var(--tt-accent);
+  font-weight: 700;
+  opacity: 1;
 }
 
 .context-menu {

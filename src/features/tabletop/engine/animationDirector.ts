@@ -237,6 +237,8 @@ export class TabletopAnimationDirector {
     context?: TabletopAnimationContext,
   ): boolean {
     if (cmd.type === 'move_entities') {
+      if (cmd.lineOrder && cmd.lineOrder.length > 1)
+        return this.enqueueLineMove(cmd, sessionBefore)
       return this.enqueueMove(cmd, sessionBefore)
     }
     if (cmd.type === 'flip_chips') {
@@ -450,6 +452,109 @@ export class TabletopAnimationDirector {
     for (const end of fieldEndTimes)
       playTabletopEntityLandingSound('field', (end - now) / 1000)
 
+    return true
+  }
+
+  private enqueueLineMove(
+    cmd: Extract<TabletopCommand, { type: 'move_entities' }>,
+    sessionBefore: TabletopSession,
+  ): boolean {
+    const now = performance.now()
+    const byId = new Map(cmd.updates.map(update => [update.id, update]))
+    const ordered = [
+      ...new Set(cmd.lineOrder ?? []),
+    ]
+      .map(id => byId.get(id))
+      .filter((update): update is Extract<TabletopCommand, { type: 'move_entities' }>['updates'][number] => Boolean(update))
+    if (ordered.length < 2)
+      return false
+
+    const sources = ordered.map((update) => {
+      const source = update.kind === 'chip'
+        ? sessionBefore.chips.find(item => item.instanceId === update.id)
+        : update.kind === 'stack'
+          ? sessionBefore.stacks.find(item => item.instanceId === update.id)
+          : undefined
+      return source
+        ? { update, source }
+        : null
+    })
+    if (sources.some(source => !source))
+      return false
+
+    this.removeEntriesFor(ordered.map(update => update.id))
+    const first = ordered[0]!
+    const entries: MoveEntry[] = []
+    const types: EntitySoundType[] = []
+    const phaseOneDuration = 200
+    const phaseTwoDuration = 200
+    const stagger = Math.min(40, 500 / Math.max(1, ordered.length - 1))
+
+    ordered.forEach((update, index) => {
+      const source = sources[index]!.source
+      const entityType = entitySoundType(source.entityType)
+      types.push(entityType)
+      const endRotation = update.rotation ?? source.rotation
+      const startX = source.worldPos.x
+      const startY = source.worldPos.y
+      const compressedX = first.x + index * 0.1
+      const compressedY = first.y
+      const phaseTwoStart = now + phaseOneDuration + index * stagger
+
+      entries.push({
+        kind: 'move',
+        id: update.id,
+        startTime: now,
+        duration: phaseOneDuration,
+        startX,
+        startY,
+        endX: compressedX,
+        endY: compressedY,
+        startRotation: source.rotation,
+        endRotation,
+        ease: 'chip',
+        lift: 1.5,
+        scaleBump: 0.03,
+      })
+
+      if (index > 0) {
+        entries.push({
+          kind: 'move',
+          id: update.id,
+          startTime: now + phaseOneDuration,
+          duration: index * stagger,
+          startX: compressedX,
+          startY: compressedY,
+          endX: compressedX,
+          endY: compressedY,
+          startRotation: endRotation,
+          endRotation,
+          ease: 'chip',
+          lift: 0,
+          scaleBump: 0,
+        })
+      }
+
+      entries.push({
+        kind: 'move',
+        id: update.id,
+        startTime: phaseTwoStart,
+        duration: phaseTwoDuration,
+        startX: compressedX,
+        startY: compressedY,
+        endX: update.x,
+        endY: update.y,
+        startRotation: endRotation,
+        endRotation,
+        ease: 'chip',
+        lift: 0,
+        scaleBump: 0,
+      })
+    })
+
+    this.entries.push(...entries)
+    const lastEnd = now + phaseOneDuration + (ordered.length - 1) * stagger + phaseTwoDuration
+    playTabletopEntityLandingSound(dominantType(types), (lastEnd - now) / 1000)
     return true
   }
 

@@ -1,3 +1,4 @@
+import type { LinePlacement, StackHoldDirection } from '@/features/tabletop/engine/gestureMath'
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { HitTarget } from '@/features/tabletop/engine/hitTest'
 import type { RulerState } from '@/features/tabletop/model/ruler'
@@ -13,6 +14,15 @@ export interface ContextMenuState {
   inspectedTarget: HitTarget | null
 }
 
+export interface GhostLinePreviewState {
+  active: boolean
+  originWorld: Vec2
+  pointerWorld: Vec2
+  angleDeg: number
+  step: number
+  placements: LinePlacement[]
+}
+
 export interface GhostMoveState {
   active: boolean
   anchorWorld: Vec2
@@ -20,6 +30,7 @@ export interface GhostMoveState {
   screenX: number
   screenY: number
   path: GhostPathPreview | null
+  line: GhostLinePreviewState | null
 }
 
 export interface StackPopupState {
@@ -30,6 +41,7 @@ export interface StackPopupState {
   screenY: number
   count: number
   maxCount: number
+  direction: StackHoldDirection
 }
 
 export interface PeekState {
@@ -51,6 +63,7 @@ export interface TabletopAppState {
   activeDrawingLayerId: string
   drawingFillTolerance: number
   selectedIds: string[]
+  hoveredId: string | null
   contextMenu: ContextMenuState
   ghostMove: GhostMoveState
   stackPopup: StackPopupState
