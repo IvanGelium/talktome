@@ -271,6 +271,12 @@ export interface HandItem {
   label?: string
 }
 
+export interface TabletopStagingConfig {
+  enabled: boolean
+  axis: 'x' | 'y'
+  cells: number
+}
+
 export interface TabletopSession {
   id: string
   name: string
@@ -288,6 +294,7 @@ export interface TabletopSession {
   baseColor: string // Hex цвета самого стола (по умолчанию белый)
   outColor: string // Hex цвета пространства за пределами стола (по умолчанию бежевый)
   grid: TabletopGrid
+  staging: TabletopStagingConfig
   paintConfig: TabletopPaintConfig
   rules: SessionRules
   lighting: TabletopLightingConfig

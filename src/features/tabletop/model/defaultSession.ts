@@ -31,6 +31,11 @@ export function createDefaultSession(
       offset: { x: 0, y: 0 },
       color: '#000000',
     },
+    staging: {
+      enabled: false,
+      axis: 'x',
+      cells: 4,
+    },
     paintConfig: {
       enabled: true,
       allowedTools: ['brush', 'eraser'],

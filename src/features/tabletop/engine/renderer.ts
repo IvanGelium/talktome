@@ -8,6 +8,7 @@ import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawin
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { frameTextTint } from '@/features/tabletop/model/frame'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
+import { getStagingRect } from '@/features/tabletop/model/staging'
 import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
 
@@ -691,6 +692,35 @@ export class GraphicsContext {
       this.renderShadowMasks(session, camera, cssWidth, cssHeight, animation)
       this.renderLightingPass(session, camera, cssWidth, cssHeight)
     }
+  }
+
+  /** Непрозрачная заливка staging-полосы поверх всего — только для не-мастера. */
+  renderStagingMask(
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+  ): void {
+    const rect = getStagingRect(session)
+    if (!rect)
+      return
+    const { gl } = this
+    const blendWasEnabled = gl.isEnabled(gl.BLEND)
+    gl.useProgram(this.solidProgram)
+    gl.bindVertexArray(this.quadVao)
+    gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
+    gl.uniform2f(this.solidUniforms.u_rectPos, rect.x, rect.y)
+    gl.uniform2f(this.solidUniforms.u_rectSize, rect.width, rect.height)
+    gl.uniform1f(this.solidUniforms.u_rectRot, 0)
+    gl.uniform1i(this.solidUniforms.u_shape, 0)
+    gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(session.outColor))
+    gl.disable(gl.BLEND)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    if (blendWasEnabled)
+      gl.enable(gl.BLEND)
   }
 
   private disposeShadowTarget(target: ShadowTarget | null) {

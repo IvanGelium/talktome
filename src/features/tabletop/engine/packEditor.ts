@@ -255,6 +255,11 @@ class PackEditorController {
       worldSize: { x: worldW, y: worldH },
       baseColor: '#ffffff',
       outColor: '#e8dfd1',
+      staging: {
+        enabled: false,
+        axis: 'x',
+        cells: 4,
+      },
       grid: {
         enabled: true,
         gridType: 'quad',

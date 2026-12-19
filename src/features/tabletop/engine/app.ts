@@ -39,6 +39,7 @@ import {
   planMergeSelectedWithChip,
   planSplitStack,
 } from '@/features/tabletop/model/stackActions'
+import { normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { t } from '@/i18n'
 import { assetVersions, mediaDbService } from '@/services/db/mediaDb'
 import { GraphicsContext } from './renderer'
@@ -1047,6 +1048,7 @@ class TabletopApplication {
 
   applyAuthoritativeSnapshot(snapshot: TabletopSession): void {
     snapshot.lighting = normalizeLightingConfig(snapshot.lighting, snapshot.worldSize)
+    snapshot.staging = normalizeStagingConfig(snapshot.staging)
     snapshot.drawing = normalizeDrawingDocument(snapshot.drawing)
     if (!Array.isArray(snapshot.frames))
       snapshot.frames = []
@@ -1635,6 +1637,8 @@ class TabletopApplication {
         },
       )
     }
+    if (this.state.session.hostPeerId !== this.state.localPeerId)
+      this.gfx.renderStagingMask(this.state.session, this.camera, rect.width, rect.height)
   }
 
   canGroupSelectedIntoStack(): boolean {

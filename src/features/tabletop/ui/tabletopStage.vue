@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedField, TabletopGrid, TabletopLightingConfig, TabletopLightSettings, TabletopSession } from '@/features/tabletop/types/session'
+import type { PlacedField, TabletopGrid, TabletopLightingConfig, TabletopLightSettings, TabletopSession, TabletopStagingConfig } from '@/features/tabletop/types/session'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -432,6 +432,7 @@ function handleSpawnSingleEntity() {
 
 type EnvironmentPatch = Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'lighting'>> & {
   grid?: Partial<TabletopGrid>
+  staging?: Partial<TabletopStagingConfig>
 }
 
 function updateEnvironment(patch: EnvironmentPatch) {
@@ -495,6 +496,29 @@ function setLightFlicker(index: number, value: string | number | undefined) {
   if (typeof value === 'string') {
     updateLight(index, { flicker: value as TabletopLightSettings['flicker'] })
   }
+}
+
+const stagingCellLimit = computed(() => {
+  const session = TtApp.state.session
+  if (!session)
+    return 1
+  const unit = session.grid.cellUnits > 0
+    ? session.grid.cellUnits
+    : 1
+  const along = session.staging.axis === 'y'
+    ? session.worldSize.y
+    : session.worldSize.x
+  return Math.max(1, Math.floor(along / unit))
+})
+
+function updateStaging(patch: Partial<TabletopStagingConfig>) {
+  updateEnvironment({ staging: patch })
+}
+
+function setStagingCells(value: number) {
+  updateStaging({
+    cells: Math.max(1, Math.min(stagingCellLimit.value, Math.round(value))),
+  })
 }
 
 function updateGrid(patch: Partial<TabletopGrid>) {
@@ -1035,6 +1059,56 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     @input="setEnvironmentColor('outColor', $event)"
                   >
                 </div>
+              </div>
+            </details>
+
+            <details class="drawer-accordion">
+              <summary class="drawer-accordion__summary">
+                <span class="drawer-accordion__label">{{ t('tabletop.staging_zone') }}</span>
+                <span class="players-count">
+                  {{ TtApp.state.session.staging.enabled ? t('tabletop.on') : t('tabletop.off_2') }}
+                </span>
+                <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+              </summary>
+              <div class="drawer-accordion__body">
+                <div class="color-row">
+                  <span class="field-label">{{ t('tabletop.enable_staging_zone') }}</span>
+                  <UiToggle
+                    :model-value="TtApp.state.session.staging.enabled"
+                    theme="tabletop"
+                    @update:model-value="(value: boolean) => updateStaging({ enabled: value })"
+                  />
+                </div>
+                <template v-if="TtApp.state.session.staging.enabled">
+                  <div class="grid-2">
+                    <div class="field-group">
+                      <span class="field-label">{{ t('tabletop.staging_cut_axis') }}</span>
+                      <UiSelect
+                        :model-value="TtApp.state.session.staging.axis"
+                        theme="tabletop"
+                        :options="[
+                          { label: t('tabletop.staging_axis_x'), value: 'x' },
+                          { label: t('tabletop.staging_axis_y'), value: 'y' },
+                        ]"
+                        @update:model-value="(value: string) => updateStaging({ axis: value === 'y' ? 'y' : 'x' })"
+                      />
+                    </div>
+                    <div class="field-group">
+                      <span class="field-label">{{ t('tabletop.staging_cells') }} {{ TtApp.state.session.staging.cells }}</span>
+                      <UiSlider
+                        :model-value="TtApp.state.session.staging.cells"
+                        theme="tabletop"
+                        :min="1"
+                        :max="stagingCellLimit"
+                        :step="1"
+                        @update:model-value="(value: number) => setStagingCells(value)"
+                      />
+                    </div>
+                  </div>
+                  <div class="empty-hint">
+                    {{ t('tabletop.staging_zone_hint') }}
+                  </div>
+                </template>
               </div>
             </details>
 

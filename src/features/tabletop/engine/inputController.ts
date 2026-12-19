@@ -12,6 +12,7 @@ import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/ho
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { recommendedHandSizeOfStack } from '@/features/tabletop/model/handSize'
 import { computeRulerArea } from '@/features/tabletop/model/ruler'
+import { isPointInStaging } from '@/features/tabletop/model/staging'
 
 interface SelectionBox {
   start: Vec2
@@ -129,6 +130,24 @@ export class TabletopInputController {
     this.host.invalidateRender()
   }
 
+  private hitTestTopAt(
+    world: Vec2,
+    options?: { ignoreLockedFields?: boolean, excludeIds?: Set<string> },
+  ): ReturnType<typeof hitTestTopEntity> {
+    const session = this.host.state.session
+    if (!session)
+      return null
+    const isGM = isGameMaster(session, this.host.state.localPeerId)
+    if (!isGM && isPointInStaging(session, world))
+      return null
+    const hit = hitTestTopEntity(session, world, options)
+    if (hit && !isGM && hit.kind !== 'field' && hit.kind !== 'frame'
+      && isPointInStaging(session, hit.item.worldPos)) {
+      return null
+    }
+    return hit
+  }
+
   private isHitAllowed(hit: NonNullable<ReturnType<typeof hitTestTopEntity>>): boolean {
     if (hit.kind === 'field' || hit.kind === 'frame')
       return isGameMaster(this.host.state.session!, this.host.state.localPeerId)
@@ -147,7 +166,7 @@ export class TabletopInputController {
       rect.width,
       rect.height,
     )
-    const hit = hitTestTopEntity(this.host.state.session, world, { ignoreLockedFields: true })
+    const hit = this.hitTestTopAt(world, { ignoreLockedFields: true })
     this.setHoveredId(hit && this.isHitAllowed(hit)
       ? hit.id
       : null)
@@ -416,7 +435,7 @@ export class TabletopInputController {
     const session = this.host.state.session
     if (!session)
       return false
-    const hit = hitTestTopEntity(session, world, { ignoreLockedFields: true })
+    const hit = this.hitTestTopAt(world, { ignoreLockedFields: true })
     if (!hit || !this.isHitAllowed(hit))
       return false
 
@@ -486,7 +505,7 @@ export class TabletopInputController {
       }
       if (e.button === 0) {
         const carryingIds = new Set(this.host.state.selectedIds)
-        const hit = hitTestTopEntity(this.host.state.session, world, {
+        const hit = this.hitTestTopAt(world, {
           ignoreLockedFields: true,
           excludeIds: carryingIds,
         })
@@ -539,7 +558,7 @@ export class TabletopInputController {
         return
       }
 
-      const hit = hitTestTopEntity(this.host.state.session, world, { ignoreLockedFields: false })
+      const hit = this.hitTestTopAt(world, { ignoreLockedFields: false })
 
       if (hit) {
         if (this.host.state.selectedIds.length > 1 && this.host.state.selectedIds.includes(hit.id)) {
@@ -600,7 +619,7 @@ export class TabletopInputController {
 
     // 5. ЛКМ в режиме "Рука"
     if (e.button === 0 && this.host.state.activeTool === 'hand') {
-      const hit = hitTestTopEntity(this.host.state.session, world, { ignoreLockedFields: true })
+      const hit = this.hitTestTopAt(world, { ignoreLockedFields: true })
 
       if (hit) {
         const allowed = hit.kind === 'field' || hit.kind === 'frame'
@@ -985,6 +1004,10 @@ export class TabletopInputController {
           const item = h.kind === 'chip'
             ? this.host.state.session!.chips.find(c => c.instanceId === h.id)
             : this.host.state.session!.stacks.find(s => s.instanceId === h.id)
+          if (item && !isGameMaster(this.host.state.session!, this.host.state.localPeerId)
+            && isPointInStaging(this.host.state.session!, item.worldPos)) {
+            return false
+          }
           return item
             ? canInteractWithChip(this.host.state.session!, this.host.state.localPeerId, item)
             : false

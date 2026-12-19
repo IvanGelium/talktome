@@ -13,6 +13,7 @@ import type {
   TabletopFrame,
   TabletopGrid,
   TabletopSession,
+  TabletopStagingConfig,
   TabletopTeam,
 } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
@@ -190,6 +191,7 @@ export type TabletopCommand
     type: 'update_environment'
     patch: Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'rules' | 'lighting'>> & {
       grid?: Partial<TabletopGrid>
+      staging?: Partial<TabletopStagingConfig>
     }
   }
   | {
@@ -861,10 +863,16 @@ export function applyCommandToSession(
     }
 
     case 'update_environment': {
-      const { grid, ...rest } = cmd.patch
+      const { grid, staging, ...rest } = cmd.patch
       Object.assign(session, rest)
       if (grid)
         Object.assign(session.grid, grid)
+      if (staging) {
+        session.staging = {
+          ...(session.staging ?? { enabled: false, axis: 'x', cells: 4 }),
+          ...staging,
+        }
+      }
       session.lighting = normalizeLightingConfig(session.lighting, session.worldSize)
       break
     }
