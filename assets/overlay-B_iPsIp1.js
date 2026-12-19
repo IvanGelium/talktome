@@ -1,0 +1,1 @@
+import{F as e,It as t,Lt as n,V as r,dt as i,it as a,t as o,ut as s}from"./ScreenAnnotationCanvas-C7gfvYDB.js";s(i({__name:`ScreenOverlayApp`,setup(i){let s=null;return t(async()=>{s=await r(`screen-annotation`,t=>{e(t.payload)})}),n(()=>{s?.(),s=null}),a(o,{readonly:``},null,!0)}})).mount(`#app`);
