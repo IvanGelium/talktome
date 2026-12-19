@@ -57,6 +57,9 @@ let currentLocalAudioStream: MediaStream | null = null
 
 const remoteAudioEls = new Map<string, HTMLAudioElement>()
 const remoteGainNodes = new Map<string, GainNode>()
+// Видеотрек переиспользуемого transceiver не вызывает повторный ontrack.
+// Поэтому держим последний экранный MediaStream и отдаём его при новом старте шаринга.
+const remoteScreenStreams = new Map<string, MediaStream>()
 
 export function getMyPeerId(): string | null {
   return myPeerId
@@ -321,6 +324,11 @@ export async function connectToRoom(params: {
           if (json) {
             const state = JSON.parse(json) as PeerStatePayload
             callbacks.onPeerStateUpdate(peerId, state)
+            if (state.isSharingScreen) {
+              const cachedScreen = remoteScreenStreams.get(peerId)
+              if (cachedScreen)
+                callbacks.onScreenStream(peerId, cachedScreen)
+            }
           }
           break
         }
@@ -459,6 +467,7 @@ export async function connectToRoom(params: {
     if (!peerId)
       return
     removePeerAudio(peerId)
+    remoteScreenStreams.delete(peerId)
     callbacks.onPeerLeave(peerId)
   }
 
@@ -469,6 +478,7 @@ export async function connectToRoom(params: {
     const hasVideo = stream.getVideoTracks().length > 0
 
     if (hasVideo) {
+      remoteScreenStreams.set(peerId, stream)
       callbacks.onScreenStream(peerId, stream)
       const videoTrack = stream.getVideoTracks()[0]
       if (videoTrack) {
@@ -595,6 +605,7 @@ export function disconnectFromRoom(): void {
     node.disconnect()
   })
   remoteGainNodes.clear()
+  remoteScreenStreams.clear()
   if (mesh) {
     mesh.disconnect()
     mesh = null
