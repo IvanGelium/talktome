@@ -25,6 +25,7 @@ export function createEmptyGamepack(): TabletopGamepack {
     fieldTemplates: [],
     chipBacks: [],
     chips: [],
+    dicePresets: [],
     teams: [],
     sceneFields: [],
     sceneChips: [],
@@ -68,6 +69,7 @@ class PackEditorController {
     loaded.chipBacks ??= []
     loaded.chips ??= []
     loaded.teams ??= []
+    loaded.dicePresets ??= []
     loaded.sceneFields ??= []
     loaded.sceneChips ??= []
     this.state.pack = loaded

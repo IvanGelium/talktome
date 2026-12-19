@@ -424,6 +424,20 @@ function removeStamp(id: string) {
           <input v-model="activeSide.cardLayout.tags" type="text" class="text-input" placeholder="[Тип / Теги]">
           <textarea v-model="activeSide.cardLayout.body" rows="3" class="text-input" placeholder="Описание эффекта" />
           <input v-model="activeSide.cardLayout.footer" type="text" class="text-input" placeholder="Низ (ATK / DEF)">
+          <div class="grid-2">
+            <div class="row-between">
+              <span class="control-label">Цвет текста</span>
+              <input v-model="activeSide.cardLayout.textColor" type="color" class="color-picker">
+            </div>
+            <div class="row-between">
+              <span class="control-label">Фон текста</span>
+              <input v-model="activeSide.cardLayout.boxBgColor" type="color" class="color-picker">
+            </div>
+          </div>
+          <div class="control-group">
+            <span class="control-label">Прозрачность фона: {{ activeSide.cardLayout.boxOpacity }}%</span>
+            <UiSlider v-model="activeSide.cardLayout.boxOpacity" theme="tabletop" :min="0" :max="100" :step="5" />
+          </div>
         </template>
       </div>
     </div>

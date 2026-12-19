@@ -1,4 +1,5 @@
 <script setup vapor lang="ts">
+import type { DiceDieType, DiceGroup, DiceRollPreset } from '@/features/tabletop/types/dice'
 import type { FieldPatternType, TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -10,16 +11,19 @@ import UiToggle from '@/components/ui/UiToggle.vue'
 import { createDefaultBackTemplate, createDefaultChipTemplate } from '@/features/tabletop/engine/chipsDefaults.ts'
 import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
 import { PackEditorApp } from '@/features/tabletop/engine/packEditor'
+import { createDicePreset } from '@/features/tabletop/model/diceActions'
+import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 import ChipEditorPanel from './ChipEditorPanel.vue'
 
-type EditorTab = 'scene' | 'chips' | 'backs'
+type EditorTab = 'scene' | 'chips' | 'backs' | 'dice'
 
 const activeTab = ref<EditorTab>('scene')
 const selectedChipTplId = ref<string | null>(null)
 const selectedBackTplId = ref<string | null>(null)
 const chipToSpawnId = ref<string>('')
+const selectedDicePresetId = ref<string | null>(null)
 const packs = ref<TabletopGamepack[]>([])
 const selectedPackId = ref<string>('')
 const deleteConfirmOpen = ref(false)
@@ -77,6 +81,11 @@ const packOptions = computed(() => packs.value.map(pack => ({
   value: pack.id,
 })))
 
+const dicePresets = computed(() => PackEditorApp.state.pack?.dicePresets ?? [])
+
+const selectedDicePreset = computed(() => dicePresets.value
+  .find(preset => preset.id === selectedDicePresetId.value) ?? null)
+
 const selectedChipTpl = computed({
   get: () => PackEditorApp.state.pack?.chips.find(c => c.id === selectedChipTplId.value) ?? null,
   set: () => {},
@@ -108,6 +117,7 @@ async function refreshPackList() {
 function resetEditorSelection() {
   selectedChipTplId.value = null
   selectedBackTplId.value = null
+  selectedDicePresetId.value = null
   chipToSpawnId.value = ''
 }
 
@@ -288,6 +298,54 @@ function setRestrictToTeams(value: boolean) {
   if (PackEditorApp.state.pack)
     PackEditorApp.state.pack.restrictToTeams = value
 }
+
+function formatDiceFormula(groups: DiceGroup[], modifier = 0): string {
+  const base = groups.map(group => `${group.count}d${group.die}`).join(' + ') || '0'
+  if (!modifier)
+    return base
+  return modifier > 0
+    ? `${base} + ${modifier}`
+    : `${base} - ${Math.abs(modifier)}`
+}
+
+function handleAddDicePreset() {
+  const pack = PackEditorApp.state.pack
+  if (!pack)
+    return
+  pack.dicePresets ??= []
+  const preset = createDicePreset(`Пресет #${pack.dicePresets.length + 1}`, [
+    { count: 1, die: 6 },
+  ], 0)
+  pack.dicePresets.push(preset)
+  selectedDicePresetId.value = preset.id
+}
+
+function removeDicePreset(id: string) {
+  const pack = PackEditorApp.state.pack
+  if (!pack)
+    return
+  pack.dicePresets = (pack.dicePresets ?? []).filter(preset => preset.id !== id)
+  if (selectedDicePresetId.value === id)
+    selectedDicePresetId.value = null
+}
+
+function addDieToPreset(preset: DiceRollPreset, die: DiceDieType) {
+  const group = preset.groups.find(item => item.die === die)
+  if (group)
+    group.count += 1
+  else
+    preset.groups.push({ count: 1, die })
+}
+
+function removeDiceGroup(preset: DiceRollPreset, index: number) {
+  preset.groups.splice(index, 1)
+}
+
+function selectDicePreset(preset: DiceRollPreset) {
+  selectedDicePresetId.value = preset.id
+  if (activeTab.value !== 'dice')
+    activeTab.value = 'dice'
+}
 </script>
 
 <template>
@@ -354,6 +412,9 @@ function setRestrictToTeams(value: boolean) {
         </button>
         <button class="tab-btn" :class="{ active: activeTab === 'backs' }" @click="activeTab = 'backs'">
           Рубашки ({{ PackEditorApp.state.pack.chipBacks.length }})
+        </button>
+        <button class="tab-btn" :class="{ active: activeTab === 'dice' }" @click="activeTab = 'dice'">
+          Кубики ({{ dicePresets.length }})
         </button>
       </div>
 
@@ -559,6 +620,69 @@ function setRestrictToTeams(value: boolean) {
           </div>
         </div>
       </template>
+
+      <!-- ВКЛАДКА 4: ПРЕСЕТЫ КУБИКОВ -->
+      <template v-else-if="activeTab === 'dice'">
+        <div class="sidebar-section">
+          <div class="section-header">
+            <span class="section-title">Пресеты кубиков ({{ dicePresets.length }})</span>
+            <UiButton theme="tabletop" class="icon-button" title="Новый пресет" @click="handleAddDicePreset">
+              <AppIcon name="plus" />
+            </UiButton>
+          </div>
+          <div v-if="dicePresets.length > 0" class="items-list">
+            <div
+              v-for="preset in dicePresets"
+              :key="preset.id"
+              class="list-item-row"
+              :class="{ active: preset.id === selectedDicePresetId }"
+              @click="selectDicePreset(preset)"
+            >
+              <span class="item-name">{{ preset.name }}</span>
+              <button class="delete-btn" @click.stop="removeDicePreset(preset.id)">
+                ×
+              </button>
+            </div>
+          </div>
+          <div v-else class="empty-stage dice-empty">
+            Добавьте пресет, чтобы игроки могли бросать его на столе.
+          </div>
+
+          <div v-if="selectedDicePreset" class="sub-box">
+            <label class="control-group">
+              <span class="control-label">Название</span>
+              <input v-model="selectedDicePreset.name" type="text" class="text-input">
+            </label>
+            <label class="control-group">
+              <span class="control-label">Модификатор</span>
+              <input v-model.number="selectedDicePreset.modifier" type="number" class="num-input">
+            </label>
+            <div v-if="selectedDicePreset.groups.length > 0" class="dice-groups">
+              <div v-for="(group, index) in selectedDicePreset.groups" :key="`${group.die}:${index}`" class="dice-group-row">
+                <input v-model.number="group.count" type="number" min="1" max="20" class="num-input">
+                <span>d{{ group.die }}</span>
+                <button class="delete-btn" title="Убрать кубик" @click="removeDiceGroup(selectedDicePreset, index)">
+                  ×
+                </button>
+              </div>
+            </div>
+            <div class="dice-add-grid">
+              <button
+                v-for="die in STANDARD_DICE_TYPES"
+                :key="String(die)"
+                type="button"
+                class="die-btn"
+                @click="addDieToPreset(selectedDicePreset, die)"
+              >
+                +d{{ die }}
+              </button>
+            </div>
+            <div class="control-label">
+              Формула: {{ formatDiceFormula(selectedDicePreset.groups, selectedDicePreset.modifier ?? 0) }}
+            </div>
+          </div>
+        </div>
+      </template>
     </aside>
 
     <!-- Правая рабочая область -->
@@ -578,6 +702,17 @@ function setRestrictToTeams(value: boolean) {
         mode="back"
       />
 
+      <div v-else-if="activeTab === 'dice'" class="dice-preview-stage">
+        <div v-if="dicePresets.length === 0" class="empty-stage">
+          Нет пресетов кубиков
+        </div>
+        <template v-else>
+          <div v-for="preset in dicePresets" :key="preset.id" class="dice-preview-card">
+            <strong>{{ preset.name }}</strong>
+            <span>{{ formatDiceFormula(preset.groups, preset.modifier ?? 0) }}</span>
+          </div>
+        </template>
+      </div>
       <div v-else class="empty-stage">
         Выберите или создайте элемент слева
       </div>
@@ -650,7 +785,7 @@ function setRestrictToTeams(value: boolean) {
 
 .tabs-bar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: var(--space-xs);
   padding: var(--space-xs);
   background-color: var(--tt-bg);
@@ -789,6 +924,65 @@ function setRestrictToTeams(value: boolean) {
   width: 100%;
   height: 100%;
   cursor: grab;
+}
+
+.dice-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.dice-group-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
+}
+
+.dice-add-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-xs);
+}
+
+.die-btn {
+  padding: var(--space-xs);
+  font-size: var(--text-xs);
+  color: var(--tt-text);
+  background-color: var(--tt-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  cursor: pointer;
+}
+
+.die-btn:hover {
+  border-color: var(--tt-accent);
+}
+
+.dice-empty {
+  min-height: 0;
+  padding: var(--space-sm);
+  text-align: center;
+}
+
+.dice-preview-stage {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+}
+
+.dice-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 150px;
+  padding: var(--space-md);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
 }
 
 .delete-pack-confirm {

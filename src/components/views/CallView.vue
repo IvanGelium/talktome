@@ -9,8 +9,9 @@ import { useCallStore } from '@/features/call/store'
 import AddVideoModal from '@/features/call/ui/AddVideoModal.vue'
 import ParticipantCard from '@/features/call/ui/ParticipantCard.vue'
 
-import SoundpadModal from '@/features/call/ui/SoundpadModal.vue'
+import ScreenAnnotationCanvas from '@/features/call/ui/ScreenAnnotationCanvas.vue'
 
+import SoundpadModal from '@/features/call/ui/SoundpadModal.vue'
 import TableTopMiniCard from '@/features/call/ui/TableTopMiniCard.vue'
 import WatchPartyMiniCard from '@/features/call/ui/WatchPartyMiniCard.vue'
 import WatchPartyPlayer from '@/features/call/ui/WatchPartyPlayer.vue'
@@ -37,6 +38,7 @@ const {
 // const linkCopied = ref(false)
 const isCarouselCollapsed = ref(false)
 const videoElRef = ref<HTMLVideoElement | null>(null)
+const screenPlayerRef = ref<HTMLElement | null>(null)
 const soundpadOpen = ref(false)
 const addVideoOpen = ref(false)
 
@@ -123,13 +125,13 @@ async function rememberPeer() {
 // }
 
 function toggleFullscreen() {
-  if (!videoElRef.value)
+  if (!screenPlayerRef.value)
     return
   if (document.fullscreenElement) {
     document.exitFullscreen()
   }
   else {
-    videoElRef.value.requestFullscreen()
+    screenPlayerRef.value.requestFullscreen()
   }
 }
 
@@ -224,7 +226,7 @@ watch(
             />
           </div>
 
-          <div class="screen-player">
+          <div ref="screenPlayerRef" class="screen-player">
             <div class="screen-player__bar">
               <span>Стрим: <strong>{{ activeSharerName }}</strong></span>
               <div class="screen-player__actions">
@@ -238,13 +240,16 @@ watch(
               </div>
             </div>
 
-            <video
-              ref="videoElRef"
-              class="screen-player__video"
-              autoplay
-              playsinline
-              :muted="callState.activeSharerId === callState.myPeerId"
-            />
+            <div class="screen-player__viewport">
+              <video
+                ref="videoElRef"
+                class="screen-player__video"
+                autoplay
+                playsinline
+                :muted="callState.activeSharerId === callState.myPeerId"
+              />
+              <ScreenAnnotationCanvas :key="callState.activeSharerId ?? 'screen'" />
+            </div>
             <!-- :srcObject.prop="callState.activeScreenStream" -->
           </div>
         </div>
@@ -469,6 +474,21 @@ watch(
   display: flex;
   align-items: center;
   gap: var(--space-xs);
+}
+
+.screen-player:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border: 0;
+  border-radius: 0;
+}
+
+.screen-player__viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background-color: #000;
 }
 
 .screen-player__video {
