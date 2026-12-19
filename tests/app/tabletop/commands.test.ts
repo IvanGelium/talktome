@@ -47,6 +47,31 @@ describe('tabletop commands', () => {
     expect(session.chips[0]?.zIndex).toBe(4)
   })
 
+  it('snaps rotations applied through commands to 15-degree steps', () => {
+    const session = makeSession()
+    session.chips.push(makeChip('chip-1', { rotation: 0 }))
+    applyCommandToSession(session, {
+      type: 'rotate_entities',
+      updates: [
+        { id: 'chip-1', kind: 'chip', rotation: 52 },
+      ],
+    })
+    expect(session.chips[0]?.rotation).toBe(45)
+    applyCommandToSession(session, {
+      type: 'move_entities',
+      updates: [
+        {
+          id: 'chip-1',
+          kind: 'chip',
+          x: 0,
+          y: 0,
+          rotation: 38,
+        },
+      ],
+    })
+    expect(session.chips[0]?.rotation).toBe(45)
+  })
+
   it('appends a drawing stroke to the session document', () => {
     const session = makeSession()
     const stroke = {

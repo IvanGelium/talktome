@@ -1446,11 +1446,18 @@ class TabletopApplication {
       Math.min(window.devicePixelRatio || 1, RENDER_DPR_CAP),
     )
     const animationFrame = this.animations.getFrame()
+    if (this.state.ghostMove.active) {
+      for (const id of this.state.selectedIds)
+        animationFrame.hiddenIds.add(id)
+    }
     this.gfx.renderScene(this.state.session, this.camera, rect.width, rect.height, animationFrame)
     this.gfx.renderSelectionOverlay(this.state.session, this.camera, rect.width, rect.height, {
-      selectedIds: new Set(this.state.selectedIds),
+      // Во время переноса исходники скрыты, а призрак рисуется отдельно в renderGhostMoveOverlay.
+      selectedIds: new Set(this.state.ghostMove.active
+        ? []
+        : this.state.selectedIds),
       selectionBox: this.input.selectionBox,
-      hoveredId: this.state.hoveredId,
+      hoveredId: this.state.ghostMove.active ? null : this.state.hoveredId,
     })
 
     const lassoPoints = this.lassoDraft
@@ -2138,6 +2145,7 @@ class TabletopApplication {
       : this.state.pointerWorld
 
     this.state.contextMenu.visible = false
+    this.state.hoveredId = null
     this.state.ghostMove = {
       active: true,
       anchorWorld: anchor,

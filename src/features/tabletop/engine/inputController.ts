@@ -5,7 +5,7 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { PlacedChip, PlacedStack } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_START_MS } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_START_MS, updateStackHoldCount } from '@/features/tabletop/engine/gestureMath'
 import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
@@ -36,6 +36,10 @@ interface StackHoldAction {
   originScreenY: number
   startedAt: number | null
   pointerId: number
+  charge: number
+  lastPointerScreenX: number
+  lastPointerScreenY: number
+  lastPointerTime: number
 }
 
 type HoldKind = 'item' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
@@ -183,7 +187,12 @@ export class TabletopInputController {
     const act = this.stackHoldAction
     if (!act)
       return
-    act.startedAt = performance.now()
+    const now = performance.now()
+    act.startedAt = now
+    act.charge = 0
+    act.lastPointerScreenX = this.host.state.pointerScreen.x
+    act.lastPointerScreenY = this.host.state.pointerScreen.y
+    act.lastPointerTime = now
     const popup = this.host.state.stackPopup
     popup.visible = true
     popup.mode = act.type === 'draw'
@@ -206,9 +215,31 @@ export class TabletopInputController {
     const rect = this.canvas.getBoundingClientRect()
     const sx = e.clientX - rect.left
     const sy = e.clientY - rect.top
+    const now = performance.now()
+    const dt = Math.max(1, Math.min(80, now - act.lastPointerTime))
+    const moved = Math.hypot(sx - act.lastPointerScreenX, sy - act.lastPointerScreenY)
+    const speed = moved / dt
+    const distance = Math.hypot(sx - act.originScreenX, sy - act.originScreenY)
+    const popup = this.host.state.stackPopup
+    if (act.type === 'draw') {
+      const next = updateStackHoldCount({
+        distance,
+        speed,
+        maxCount: act.maxCount,
+        charge: act.charge,
+      })
+      act.charge = next.charge
+      popup.count = next.count
+    }
     act.screenX = sx
     act.screenY = sy
-    this.host.state.stackPopup.direction = resolveStackHoldDirection(this.pointerDownScreen, { x: sx, y: sy })
+    act.lastPointerScreenX = sx
+    act.lastPointerScreenY = sy
+    act.lastPointerTime = now
+    popup.direction = resolveStackHoldDirection(
+      { x: act.originScreenX, y: act.originScreenY },
+      { x: sx, y: sy },
+    )
   }
 
   private clearHoldTimer(): void {
@@ -270,6 +301,10 @@ export class TabletopInputController {
       originScreenY: screenY,
       startedAt: null,
       pointerId: e.pointerId,
+      charge: 0,
+      lastPointerScreenX: screenX,
+      lastPointerScreenY: screenY,
+      lastPointerTime: performance.now(),
     }
     this.holdTimer = window.setTimeout(() => {
       this.holdTimer = null
@@ -729,10 +764,9 @@ export class TabletopInputController {
         world.y - this.rotatingTarget.center.y,
         world.x - this.rotatingTarget.center.x,
       )
-      // +90°, чтобы верх фишки смотрел прямо на курсор, шаг 15° (с Shift — плавно 1°)
+      // +90°, чтобы верх фишки смотрел прямо на курсор; всегда квант 15°.
       const rawDeg = (angleRad * 180) / Math.PI + 90
-      const step = e.shiftKey ? 1 : 15
-      const snappedDeg = (Math.round(rawDeg / step) * step + 360) % 360
+      const snappedDeg = (Math.round(rawDeg / 15) * 15 + 360) % 360
 
       this.rotatingTarget.currentRotation = snappedDeg
 
@@ -953,17 +987,6 @@ export class TabletopInputController {
     e.preventDefault()
     if (!this.canvas)
       return
-
-    if (this.host.state.stackPopup.visible) {
-      if (this.host.state.stackPopup.mode === 'draw') {
-        const delta = e.deltaY < 0
-          ? 1
-          : -1
-        const popup = this.host.state.stackPopup
-        popup.count = Math.max(1, Math.min(popup.maxCount, popup.count + delta))
-      }
-      return
-    }
 
     const rect = this.canvas.getBoundingClientRect()
     const zoomFactor = e.deltaY < 0

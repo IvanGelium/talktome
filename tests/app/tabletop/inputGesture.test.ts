@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeLineLayout, resolveStackHoldDirection } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, resolveStackHoldDirection, updateStackHoldCount } from '@/features/tabletop/engine/gestureMath'
 
 const items = [
   {
@@ -23,6 +23,44 @@ const items = [
 ]
 
 describe('gesture math', () => {
+  it('maps hold distance and speed to card count, resetting at center', () => {
+    const slow = updateStackHoldCount({
+      distance: 20,
+      speed: 0.1,
+      maxCount: 52,
+      charge: 0,
+    })
+    expect(slow.count).toBeGreaterThanOrEqual(1)
+    expect(slow.count).toBeLessThanOrEqual(3)
+    const medium = updateStackHoldCount({
+      distance: 60,
+      speed: 0.25,
+      maxCount: 52,
+      charge: 0,
+    })
+    expect(medium.count).toBeGreaterThanOrEqual(6)
+    expect(medium.count).toBeLessThanOrEqual(10)
+    expect(updateStackHoldCount({
+      distance: 60,
+      speed: 0.8,
+      maxCount: 52,
+      charge: 0,
+    }).count).toBe(52)
+    expect(updateStackHoldCount({
+      distance: 5,
+      speed: 0.1,
+      maxCount: 52,
+      charge: 999,
+    })).toEqual({ charge: 0, count: 1 })
+    const stopped = updateStackHoldCount({
+      distance: 60,
+      speed: 0,
+      maxCount: 52,
+      charge: medium.charge,
+    })
+    expect(stopped.count).toBe(medium.count)
+  })
+
   it('maps pointer direction to four radial hold-window sectors', () => {
     expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: 5, y: 5 })).toBe('top')
     expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: 0, y: -40 })).toBe('top')

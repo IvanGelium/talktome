@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
+import { getCardThrowRotation, snapRotationDeg } from '@/features/tabletop/model/cardMotion'
 
 describe('card throw orientation', () => {
   it('turns a portrait card by a quarter turn for a horizontal throw', () => {
@@ -13,5 +13,13 @@ describe('card throw orientation', () => {
   it('does not rotate square cards or zero-distance moves', () => {
     expect(getCardThrowRotation(2, 2, 5, 0)).toBeNull()
     expect(getCardThrowRotation(2, 3, 0, 0)).toBeNull()
+  })
+
+  it('snaps arbitrary angles to a 15-degree quantum', () => {
+    expect(snapRotationDeg(7)).toBe(0)
+    expect(snapRotationDeg(8)).toBe(15)
+    expect(snapRotationDeg(-5)).toBe(0)
+    expect(snapRotationDeg(359)).toBe(0)
+    expect(snapRotationDeg(374)).toBe(15)
   })
 })

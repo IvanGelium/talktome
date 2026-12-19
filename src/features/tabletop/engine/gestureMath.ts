@@ -49,9 +49,45 @@ export function readInputModifiers(e: Pick<MouseEvent, 'shiftKey' | 'altKey' | '
 }
 
 /**
- * Направление движения во время удержания стопки.
- * Влево — снизу, вправо — случайно, вниз — отмена, по центру/вверх — сверху.
+ * Сектор радиального колеса при удержании стопки:
+ * верхний левый — снизу, верхний — сверху, верхний правый — случайно, нижняя половина — отмена.
  */
+export const STACK_HOLD_COUNT_COST = 28
+export const STACK_HOLD_SPEED_REFERENCE = 0.2
+export const STACK_HOLD_FLICK_SPEED = 0.7
+
+export interface StackHoldCountState {
+  charge: number
+  count: number
+}
+
+/**
+ * Число карт при удержании стопки.
+ * Копится по мере отвода курсора; скорость увеличивает вклад квадратично.
+ * Быстрый взмах (>= 0.7 px/ms вне центра) забирает всю стопку.
+ * Возврат в центр (distance < 24 px) всегда сбрасывает число к 1.
+ */
+export function updateStackHoldCount(params: {
+  distance: number
+  speed: number
+  maxCount: number
+  charge: number
+}): StackHoldCountState {
+  const { distance, speed, maxCount } = params
+  if (maxCount <= 1)
+    return { charge: 0, count: 1 }
+  if (distance < STACK_HOLD_DIRECTION_THRESHOLD_PX)
+    return { charge: 0, count: 1 }
+  if (speed >= STACK_HOLD_FLICK_SPEED)
+    return { charge: (maxCount - 1) * STACK_HOLD_COUNT_COST, count: maxCount }
+  const speedFactor = 1 + (Math.max(0, speed) / STACK_HOLD_SPEED_REFERENCE) ** 2
+  const charge = Math.max(params.charge, distance * speedFactor)
+  return {
+    charge,
+    count: Math.min(maxCount, 1 + Math.floor(charge / STACK_HOLD_COUNT_COST)),
+  }
+}
+
 export function resolveStackHoldDirection(origin: Vec2, current: Vec2): StackHoldDirection {
   const dx = current.x - origin.x
   const dy = current.y - origin.y

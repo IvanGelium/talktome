@@ -306,7 +306,7 @@ describe('tabletop input controller', () => {
     controller.unbind()
   })
 
-  it('opens the radial stack wheel on hold and changes card count with the wheel', () => {
+  it('opens the radial wheel and increases card count by slow pointer travel', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)
     vi.stubGlobal('HTMLElement', class {})
@@ -330,24 +330,45 @@ describe('tabletop input controller', () => {
     vi.advanceTimersByTime(250)
     expect(host.state.stackPopup.visible).toBe(true)
     expect(host.state.stackPopup.count).toBe(1)
-    canvas.dispatch('wheel', {
-      deltaY: -100,
-      clientX: 50,
-      clientY: 50,
-      preventDefault: vi.fn(),
-    })
-    canvas.dispatch('wheel', {
-      deltaY: -100,
-      clientX: 50,
-      clientY: 50,
-      preventDefault: vi.fn(),
-    })
-    expect(host.state.stackPopup.count).toBe(3)
-    canvas.dispatch('pointermove', createPointerEvent(0, 10, 10))
-    expect(host.state.stackPopup.direction).toBe('bottom')
-    canvas.dispatch('pointerup', createPointerEvent(0, 10, 10))
-    expect(host.drawFromStackToGhost).toHaveBeenCalledWith('deck', 3, 'bottom', 10, 10)
-    expect(host.state.stackPopup.visible).toBe(false)
+    for (let i = 1; i <= 10; i++) {
+      vi.advanceTimersByTime(50)
+      canvas.dispatch('pointermove', createPointerEvent(0, 50, 50 - i * 3))
+    }
+    expect(host.state.stackPopup.count).toBe(2)
+    canvas.dispatch('pointermove', createPointerEvent(0, 50, 50))
+    expect(host.state.stackPopup.count).toBe(1)
+    canvas.dispatch('pointerup', createPointerEvent(0, 50, 50))
+    expect(host.drawFromStackToGhost).toHaveBeenCalledWith('deck', 1, 'top', 50, 50)
+    controller.unbind()
+  })
+
+  it('takes the whole stack on a fast upward flick', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    const items: ChipStackItem[] = Array.from({ length: 8 }, (_, index) => ({
+      name: `card-${index}`,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }))
+    host.state.session!.stacks.push(makeStack('deck', { items }))
+    vi.useFakeTimers()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    vi.advanceTimersByTime(250)
+    vi.advanceTimersByTime(16)
+    canvas.dispatch('pointermove', createPointerEvent(0, 50, 0))
+    expect(host.state.stackPopup.count).toBe(8)
+    expect(host.state.stackPopup.direction).toBe('top')
+    canvas.dispatch('pointerup', createPointerEvent(0, 50, 0))
+    expect(host.drawFromStackToGhost).toHaveBeenCalledWith('deck', 8, 'top', 50, 0)
     controller.unbind()
   })
 

@@ -16,6 +16,7 @@ import type {
 } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { getOperationLayerId } from '@/features/drawing/model/drawing'
+import { snapRotationDeg } from '@/features/tabletop/model/cardMotion'
 import { normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 
 export type TabletopCommand
@@ -422,7 +423,7 @@ export function applyCommandToSession(
             if (u.zIndex !== undefined)
               c.zIndex = u.zIndex
             if (u.rotation !== undefined)
-              c.rotation = u.rotation
+              c.rotation = snapRotationDeg(u.rotation)
           }
         }
         else if (u.kind === 'field') {
@@ -433,7 +434,7 @@ export function applyCommandToSession(
             if (u.zIndex !== undefined)
               f.zIndex = u.zIndex
             if (u.rotation !== undefined)
-              f.rotation = u.rotation
+              f.rotation = snapRotationDeg(u.rotation)
           }
         }
         else if (u.kind === 'frame') {
@@ -444,7 +445,7 @@ export function applyCommandToSession(
             if (u.zIndex !== undefined)
               f.zIndex = u.zIndex
             if (u.rotation !== undefined)
-              f.rotation = u.rotation
+              f.rotation = snapRotationDeg(u.rotation)
           }
         }
         else if (u.kind === 'stack') {
@@ -455,7 +456,7 @@ export function applyCommandToSession(
             if (u.zIndex !== undefined)
               s.zIndex = u.zIndex
             if (u.rotation !== undefined)
-              s.rotation = u.rotation
+              s.rotation = snapRotationDeg(u.rotation)
           }
         }
       }
@@ -467,22 +468,22 @@ export function applyCommandToSession(
         if (u.kind === 'chip') {
           const c = session.chips.find(item => item.instanceId === u.id)
           if (c)
-            c.rotation = u.rotation
+            c.rotation = snapRotationDeg(u.rotation)
         }
         else if (u.kind === 'field') {
           const f = session.fields.find(item => item.instanceId === u.id)
           if (f)
-            f.rotation = u.rotation
+            f.rotation = snapRotationDeg(u.rotation)
         }
         else if (u.kind === 'frame') {
           const f = session.frames.find(item => item.instanceId === u.id)
           if (f)
-            f.rotation = u.rotation
+            f.rotation = snapRotationDeg(u.rotation)
         }
         else if (u.kind === 'stack') {
           const s = session.stacks.find(item => item.instanceId === u.id)
           if (s)
-            s.rotation = u.rotation
+            s.rotation = snapRotationDeg(u.rotation)
         }
       }
       break

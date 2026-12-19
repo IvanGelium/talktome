@@ -29,3 +29,13 @@ export function getCardThrowRotation(
     : direction
   return ((rotation % 360) + 360) % 360
 }
+
+export const ROTATION_SNAP_DEG = 15
+
+/** Приводит любой угол к ближайшему кванту 15° в диапазоне 0..360. */
+export function snapRotationDeg(deg: number): number {
+  if (!Number.isFinite(deg))
+    return 0
+  const normalized = ((deg % 360) + 360) % 360
+  return (Math.round(normalized / ROTATION_SNAP_DEG) * ROTATION_SNAP_DEG) % 360
+}
