@@ -60,6 +60,8 @@ export interface TabletopInputHost {
   commitGhostLineLayout: (layout: LineLayout) => void
   mergeSelectedWithChip: (target: PlacedChip) => void
   drawFromStackToGhost: (stackId: string, count: number, from: 'top' | 'bottom' | 'random', screenX?: number, screenY?: number) => void
+  shuffleStackById: (stackId: string) => void
+  splitStackInHalf: (stackId: string) => void
   mergeSelectedIntoStack: (targetStackId: string, mode: 'top' | 'bottom' | 'random') => void
   startGhostMove: (screenX?: number, screenY?: number) => void
 }
@@ -393,6 +395,29 @@ export class TabletopInputController {
     }
   }
 
+  private tryStackModifierAction(e: PointerEvent, world: { x: number, y: number }): boolean {
+    if (this.host.state.activeTool !== 'hand')
+      return false
+    if (e.button !== 0 && e.button !== 2)
+      return false
+    const shuffle = e.altKey
+    const split = e.ctrlKey || e.metaKey
+    if (!shuffle && !split)
+      return false
+    const session = this.host.state.session
+    if (!session)
+      return false
+    const hit = hitTestTopEntity(session, world, { ignoreLockedFields: true })
+    if (!hit || hit.kind !== 'stack' || !this.isHitAllowed(hit))
+      return false
+    if (shuffle)
+      this.host.shuffleStackById(hit.id)
+    else
+      this.host.splitStackInHalf(hit.id)
+    this.host.state.contextMenu.visible = false
+    return true
+  }
+
   private onPointerDown = (e: PointerEvent) => {
     if (!this.canvas || !this.host.state.session)
       return
@@ -410,6 +435,9 @@ export class TabletopInputController {
     const world = this.host.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
     this.host.state.pointerScreen = { x: screenX, y: screenY }
     this.host.state.pointerWorld = world
+
+    if (this.tryStackModifierAction(e, world))
+      return
 
     // 0. Линейка
     if (e.button === 0 && this.host.state.activeTool === 'ruler') {

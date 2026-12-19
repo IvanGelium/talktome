@@ -135,6 +135,8 @@ function makeHost(overrides: Partial<TabletopInputHost> = {}): TabletopInputHost
     commitGhostLineLayout: vi.fn(),
     mergeSelectedWithChip: vi.fn(),
     drawFromStackToGhost: vi.fn(),
+    shuffleStackById: vi.fn(),
+    splitStackInHalf: vi.fn(),
     mergeSelectedIntoStack: vi.fn(),
     startGhostMove: vi.fn(),
     ...overrides,
@@ -372,6 +374,46 @@ describe('tabletop input controller', () => {
     expect(host.state.stackPopup.direction).toBe('top')
     canvas.dispatch('pointerup', createPointerEvent(0, 50, 0))
     expect(host.drawFromStackToGhost).toHaveBeenCalledWith('deck', 8, 'top', 50, 0)
+    controller.unbind()
+  })
+
+  it('shuffles a deck on Alt+click and splits it on Ctrl/Cmd+click', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.session!.stacks.push(makeStack('deck', {
+      items: [
+        {
+          name: 'card',
+          entityType: 'card',
+          config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+          flippable: true,
+          canTakeToHand: true,
+          gmOnly: false,
+          teamId: null,
+        },
+      ],
+    }))
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      altKey: true,
+    })
+    expect(host.shuffleStackById).toHaveBeenCalledWith('deck')
+    expect(host.state.stackPopup.visible).toBe(false)
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      ctrlKey: true,
+    })
+    expect(host.splitStackInHalf).toHaveBeenCalledWith('deck')
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      metaKey: true,
+    })
+    expect(host.splitStackInHalf).toHaveBeenCalledTimes(2)
     controller.unbind()
   })
 
