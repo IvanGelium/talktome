@@ -1,8 +1,9 @@
 <script setup vapor lang="ts">
-import type { PlayerSlot, TabletopPeekPair } from '@/features/tabletop/types/session'
+import type { HandItem, PlayerSlot, TabletopPeekPair } from '@/features/tabletop/types/session'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
+import { playTabletopAttentionSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import {
@@ -65,12 +66,33 @@ const peekPairs = computed(() => {
     .filter((pair): pair is NonNullable<typeof pair> => pair !== null)
 })
 
-const peekItems = computed(() => (TtApp.state.peek.hand ?? []).map((item, index) => ({
-  item,
-  index,
-  isCard: item.entityType === 'card',
-  svg: buildChipSideSvg(item.config.front, item.config.aspectW, item.config.aspectH, false),
-})))
+interface PeekDisplayItem {
+  item: HandItem
+  index: number
+  isCard: boolean
+  svg: string
+  isOpen: boolean
+}
+
+function isPeekItemOpen(item: HandItem): boolean {
+  return !item.flippable
+    || item.isFlipped === true
+    || TtApp.state.peek.revealedItemIds.includes(item.id)
+}
+
+const peekItems = computed<PeekDisplayItem[]>(() => (TtApp.state.peek.hand ?? []).map((item, index) => {
+  const isOpen = isPeekItemOpen(item)
+  const side = isOpen
+    ? item.config.front
+    : (item.backConfig ?? item.config.front)
+  return {
+    item,
+    index,
+    isCard: item.entityType === 'card',
+    svg: buildChipSideSvg(side, item.config.aspectW, item.config.aspectH, false),
+    isOpen,
+  }
+}))
 
 const visiblePeekItems = computed(() => {
   if (TtApp.state.peek.mode === 'random') {
@@ -120,6 +142,19 @@ function onPlayerClick(slot: PlayerSlot) {
     : slot.slotId
 }
 
+function onPeekItemClick(entry: PeekDisplayItem) {
+  const targetSlotId = TtApp.state.peek.targetSlotId
+  if (!targetSlotId)
+    return
+  if (!entry.isOpen) {
+    if (!TtApp.state.peek.revealedItemIds.includes(entry.item.id))
+      TtApp.state.peek.revealedItemIds.push(entry.item.id)
+    playTabletopAttentionSound()
+    return
+  }
+  void TtApp.stealHandItem(targetSlotId, entry.item.id)
+}
+
 function showPlayerCards(slot: PlayerSlot) {
   menuSlotId.value = null
   requestTabletopPeek(slot.slotId, 'all')
@@ -160,12 +195,15 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
         {{ t('tabletop.the_hand_is_empty') }}
       </div>
       <div v-else class="peek-panel__hand">
-        <div
+        <button
           v-for="entry in visiblePeekItems"
           :key="entry.item.id"
+          type="button"
           class="peek-panel__item"
           :class="{ 'peek-panel__item--chip': !entry.isCard }"
-          :title="entry.item.name"
+          :title="entry.isOpen ? t('tabletop.steal_card') : t('tabletop.reveal_card')"
+          :aria-label="entry.isOpen ? t('tabletop.steal_card') : t('tabletop.reveal_card')"
+          @click="onPeekItemClick(entry)"
           v-html="entry.svg"
         />
       </div>
@@ -501,6 +539,15 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
 
 .peek-panel__item {
   height: 84px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.peek-panel__item:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.15);
 }
 
 .peek-panel__item--chip {

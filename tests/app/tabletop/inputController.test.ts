@@ -24,6 +24,7 @@ function makeState(): TabletopAppState {
     drawingFillTolerance: 0.12,
     selectedIds: [],
     hoveredId: null,
+    hoveredHandItemId: null,
     pointerWorld: { x: 0, y: 0 },
     pointerScreen: { x: 0, y: 0 },
     contextMenu: {
@@ -75,6 +76,7 @@ function makeState(): TabletopAppState {
       active: [],
       mode: 'all',
       randomIndex: null,
+      revealedItemIds: [],
     },
   }
 }
@@ -139,6 +141,7 @@ function makeHost(overrides: Partial<TabletopInputHost> = {}): TabletopInputHost
     splitStackInHalf: vi.fn(),
     mergeSelectedIntoStack: vi.fn(),
     startGhostMove: vi.fn(),
+    flipHandItem: vi.fn(),
     ...overrides,
   }
 }
@@ -193,6 +196,25 @@ describe('tabletop input controller', () => {
     controller.unbind()
     windowTarget.dispatch('keydown', createKeyboardEvent('KeyF'))
     expect(host.handleKeyboardAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('flips a hovered hand item with F instead of the selected tabletop entity', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost({
+      keybindings: { KeyF: 'flip_selected' },
+    })
+    host.state.hoveredHandItemId = 'hand-item'
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    windowTarget.dispatch('keydown', createKeyboardEvent('KeyF'))
+
+    expect(host.flipHandItem).toHaveBeenCalledWith('hand-item')
+    expect(host.handleKeyboardAction).not.toHaveBeenCalled()
+    controller.unbind()
   })
 
   it('pans with Space + primary pointer and stops panning on release', () => {

@@ -75,6 +75,7 @@ class TabletopApplication {
     drawingFillTolerance: 0.12,
     selectedIds: [],
     hoveredId: null,
+    hoveredHandItemId: null,
     pointerWorld: { x: 0, y: 0 },
     pointerScreen: { x: 0, y: 0 },
     contextMenu: {
@@ -124,6 +125,7 @@ class TabletopApplication {
       active: [],
       mode: 'all',
       randomIndex: null,
+      revealedItemIds: [],
     },
   })
 
@@ -1035,6 +1037,7 @@ class TabletopApplication {
     this.redoStack = []
     this.state.selectedIds = []
     this.state.hoveredId = null
+    this.state.hoveredHandItemId = null
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
@@ -1069,6 +1072,7 @@ class TabletopApplication {
     this.redoStack = []
     this.state.selectedIds = []
     this.state.hoveredId = null
+    this.state.hoveredHandItemId = null
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
@@ -1097,6 +1101,7 @@ class TabletopApplication {
     this.state.peek.loading = false
     this.state.peek.mode = 'all'
     this.state.peek.randomIndex = null
+    this.state.peek.revealedItemIds = []
   }
 
   private undoDrawing(): void {
@@ -1184,7 +1189,7 @@ class TabletopApplication {
     return canTakeAnySelectedToHand(this.state.session, this.state.selectedIds)
   }
 
-  takeCarriedChipsToHand = () => {
+  takeCarriedChipsToHand = (isFlipped = false) => {
     const session = this.state.session
     if (!session)
       return
@@ -1196,6 +1201,7 @@ class TabletopApplication {
 
     this.cancelGhostMove()
     this.state.selectedIds = []
+    this.state.hoveredHandItemId = null
 
     if (validChipIds.length === 0)
       return
@@ -1204,12 +1210,49 @@ class TabletopApplication {
       type: 'take_to_hand',
       slotId,
       chipIds: validChipIds,
+      isFlipped,
     })
   }
 
-  playHandItemToGhost = async (handIndex: number, faceDown = false, clientX?: number, clientY?: number) => {
+  flipHandItem = (itemId: string) => {
     const session = this.state.session
-    if (!session || !this.canvas)
+    const slotId = this.getLocalSlotId()
+    if (!session || !slotId)
+      return
+    const item = session.hands[slotId]?.find(entry => entry.id === itemId)
+    if (!item || !item.flippable)
+      return
+    void this.dispatch({ type: 'flip_hand_item', slotId, itemId })
+  }
+
+  stealHandItem = async (fromSlotId: string, itemId: string) => {
+    const session = this.state.session
+    const toSlotId = this.getLocalSlotId()
+    if (!session || !toSlotId || fromSlotId === toSlotId)
+      return
+    const item = this.state.peek.hand?.find(entry => entry.id === itemId)
+    if (!item)
+      return
+    const accepted = await this.dispatch({
+      type: 'steal_from_hand',
+      fromSlotId,
+      toSlotId,
+      item: JSON.parse(JSON.stringify(item)),
+    })
+    if (!accepted)
+      return
+    const peek = this.state.peek
+    if (peek.targetSlotId === fromSlotId && peek.hand) {
+      peek.hand = peek.hand.filter(entry => entry.id !== itemId)
+      peek.revealedItemIds = peek.revealedItemIds.filter(id => id !== itemId)
+      if (peek.mode === 'random' && peek.randomIndex !== null && peek.hand.length > 0)
+        peek.randomIndex = Math.min(peek.randomIndex, peek.hand.length - 1)
+    }
+  }
+
+  playHandItemToTable = async (handIndex: number) => {
+    const session = this.state.session
+    if (!session)
       return
     const slotId = this.getLocalSlotId()
     if (!slotId)
@@ -1218,17 +1261,13 @@ class TabletopApplication {
     if (!item)
       return
 
-    const rect = this.canvas.getBoundingClientRect()
-    const screenX = clientX !== undefined
-      ? clientX - rect.left
-      : rect.width * 0.5
-    const screenY = clientY !== undefined
-      ? clientY - rect.top
-      : rect.height * 0.5
-    const spawnWorld = this.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
-    const spawnedChip = createPlacedChipFromHand(session, item, spawnWorld, faceDown)
-
+    // Клик по карте в руке сразу выкладывает её в центр текущего вида.
+    const spawnedChip = createPlacedChipFromHand(session, item, {
+      x: this.camera.x,
+      y: this.camera.y,
+    })
     this.state.isHoveringHandZone = false
+    this.state.hoveredHandItemId = null
     const accepted = await this.dispatch({
       type: 'play_from_hand',
       slotId,
@@ -1237,9 +1276,7 @@ class TabletopApplication {
     })
     if (!accepted)
       return
-
     this.state.selectedIds = [spawnedChip.instanceId]
-    this.startGhostMove(screenX, screenY)
   }
 
   rollDice = (groups: DiceGroup[], modifier = 0, presetName?: string, hidden = false) => {

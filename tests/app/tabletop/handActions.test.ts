@@ -29,6 +29,7 @@ describe('hand actions', () => {
         kind: 'card',
         config: { aspectW: 2, aspectH: 3, scale: 1 } as never,
         flippable: true,
+        isFlipped: true,
         canTakeToHand: true,
         gmOnly: false,
         teamId: null,
@@ -39,7 +40,7 @@ describe('hand actions', () => {
     if (!item)
       throw new Error('Expected a hand item')
 
-    const chip = createPlacedChipFromHand(session, item, { x: 10, y: 20 }, true)
+    const chip = createPlacedChipFromHand(session, item, { x: 10, y: 20 })
 
     expect(chip.name).toBe('Ace')
     expect(chip.worldPos).toEqual({ x: 10, y: 20 })

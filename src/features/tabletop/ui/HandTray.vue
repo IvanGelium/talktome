@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import type { HandItem } from '@/features/tabletop/types/session'
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
@@ -14,9 +14,14 @@ interface IndexedHandItem {
 
 const isHovered = ref(false)
 const chipWindowOffset = ref(0)
-let pressTimer: number | null = null
-let longPressTriggered = false
-let justDropped = false
+
+function itemSvg(item: HandItem): string {
+  const faceDown = item.flippable && item.isFlipped === true
+  const side = faceDown
+    ? (item.backConfig ?? item.config.front)
+    : item.config.front
+  return buildChipSideSvg(side, item.config.aspectW, item.config.aspectH, false)
+}
 
 const myHand = computed(() => {
   const session = TtApp.state.session
@@ -37,7 +42,7 @@ const cardItems = computed<IndexedHandItem[]>(() => {
     .map((item, originalIndex) => ({
       originalIndex,
       item,
-      svg: buildChipSideSvg(item.config.front, item.config.aspectW, item.config.aspectH, false),
+      svg: itemSvg(item),
     }))
     .filter(entry => entry.item.entityType === 'card')
 })
@@ -47,7 +52,7 @@ const chipItems = computed<IndexedHandItem[]>(() => {
     .map((item, originalIndex) => ({
       originalIndex,
       item,
-      svg: buildChipSideSvg(item.config.front, item.config.aspectW, item.config.aspectH, false),
+      svg: itemSvg(item),
     }))
     .filter(entry => entry.item.entityType !== 'card')
 })
@@ -90,19 +95,34 @@ function onZoneEnter() {
 function onZoneLeave() {
   isHovered.value = false
   TtApp.state.isHoveringHandZone = false
-  justDropped = false
+  TtApp.state.hoveredHandItemId = null
 }
 
-function onZonePointerDown(e: PointerEvent) {
-  if (e.button === 0 && isCarrying.value) {
-    justDropped = true
-    TtApp.takeCarriedChipsToHand()
-  }
+function takeCarriedToHand(faceDown: boolean) {
+  TtApp.takeCarriedChipsToHand(faceDown)
 }
 
-function onZonePointerUp() {
-  justDropped = false
+function onItemHover(itemId: string) {
+  if (!isCarrying.value)
+    TtApp.state.hoveredHandItemId = itemId
 }
+
+function onItemUnhover(itemId: string) {
+  if (TtApp.state.hoveredHandItemId === itemId)
+    TtApp.state.hoveredHandItemId = null
+}
+
+function playHandItem(originalIndex: number) {
+  if (isCarrying.value)
+    return
+  isHovered.value = false
+  TtApp.state.hoveredHandItemId = null
+  void TtApp.playHandItemToTable(originalIndex)
+}
+
+onUnmounted(() => {
+  TtApp.state.hoveredHandItemId = null
+})
 
 function shiftChipCarousel(delta: number) {
   chipWindowOffset.value += delta
@@ -112,41 +132,6 @@ function onCarouselWheel(e: WheelEvent) {
   shiftChipCarousel(e.deltaY > 0
     ? 1
     : -1)
-}
-
-function onItemPointerDown(e: PointerEvent, originalIndex: number, flippable: boolean) {
-  if (isCarrying.value || justDropped)
-    return
-  longPressTriggered = false
-  if (pressTimer !== null)
-    clearTimeout(pressTimer)
-
-  if (flippable) {
-    const { clientX, clientY } = e
-    pressTimer = window.setTimeout(() => {
-      pressTimer = null
-      longPressTriggered = true
-      isHovered.value = false
-      TtApp.playHandItemToGhost(originalIndex, true, clientX, clientY)
-    }, 250)
-  }
-}
-
-function onItemPointerUp(e: PointerEvent, originalIndex: number) {
-  if (justDropped) {
-    justDropped = false
-    return
-  }
-  if (isCarrying.value)
-    return
-  if (pressTimer !== null) {
-    clearTimeout(pressTimer)
-    pressTimer = null
-  }
-  if (!longPressTriggered) {
-    isHovered.value = false
-    TtApp.playHandItemToGhost(originalIndex, false, e.clientX, e.clientY)
-  }
 }
 </script>
 
@@ -160,14 +145,31 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
     }"
     @pointerenter="onZoneEnter"
     @pointerleave="onZoneLeave"
-    @pointerdown.stop="onZonePointerDown"
-    @pointerup.stop="onZonePointerUp"
+    @pointerdown.stop
   >
     <!-- Основное тело панели руки -->
     <div class="hand-body">
       <!-- Сценарий 1: Игрок несет сущность над рукой -->
-      <div v-if="isCarrying" class="drop-banner">
-        {{ canAcceptDrop ? t('tabletop.click_lmb_to_put_it_in_your_hand') : t('tabletop.this_entity_cannot_be_put_in_the_hand') }}
+      <div v-if="isCarrying" class="drop-split">
+        <template v-if="canAcceptDrop">
+          <button
+            type="button"
+            class="drop-choice drop-choice--open"
+            @pointerdown.stop="takeCarriedToHand(false)"
+          >
+            {{ t('tabletop.take_to_hand_open') }}
+          </button>
+          <button
+            type="button"
+            class="drop-choice drop-choice--closed"
+            @pointerdown.stop="takeCarriedToHand(true)"
+          >
+            {{ t('tabletop.take_to_hand_closed') }}
+          </button>
+        </template>
+        <div v-else class="drop-banner">
+          {{ t('tabletop.this_entity_cannot_be_put_in_the_hand') }}
+        </div>
       </div>
 
       <!-- Сценарий 2: Рука пустая -->
@@ -187,8 +189,9 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
               zIndex: idx + 1,
             }"
             :title="t('tabletop.item_controls_hint', { name: (entry.item.name) })"
-            @pointerdown.stop="onItemPointerDown($event, entry.originalIndex, entry.item.flippable)"
-            @pointerup.stop="onItemPointerUp($event, entry.originalIndex)"
+            @pointerenter="onItemHover(entry.item.id)"
+            @pointerleave="onItemUnhover(entry.item.id)"
+            @click.stop="playHandItem(entry.originalIndex)"
             v-html="entry.svg"
           />
         </div>
@@ -218,8 +221,9 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
                 class="hand-chip"
                 :class="{ center: chipItems.length > 3 && entry.originalIndex === chipItems[activeChipIndex]?.originalIndex }"
                 :title="entry.item.name"
-                @pointerdown.stop="onItemPointerDown($event, entry.originalIndex, entry.item.flippable)"
-                @pointerup.stop="onItemPointerUp($event, entry.originalIndex)"
+                @pointerenter="onItemHover(entry.item.id)"
+                @pointerleave="onItemUnhover(entry.item.id)"
+                @click.stop="playHandItem(entry.originalIndex)"
                 v-html="entry.svg"
               />
             </div>
@@ -323,6 +327,35 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
 .drop-banner {
   font-weight: 600;
   color: var(--tt-text);
+}
+
+.drop-split {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+
+.drop-choice {
+  flex: 1;
+  min-height: 56px;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  background-color: var(--tt-surface);
+  color: var(--tt-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drop-choice:hover {
+  border-color: var(--tt-accent);
+  background-color: var(--tt-accent-soft);
+  color: var(--tt-accent);
+}
+
+.drop-choice--closed {
+  background-color: var(--tt-bg);
 }
 
 .hand-contents {

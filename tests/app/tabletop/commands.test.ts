@@ -1,5 +1,5 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
-import type { ChipStackItem } from '@/features/tabletop/types/session'
+import type { ChipStackItem, HandItem } from '@/features/tabletop/types/session'
 import { describe, expect, it } from 'vitest'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
 import { planDrawFromStack, planMergeSelectedWithChip, planSplitStack } from '@/features/tabletop/model/stackActions'
@@ -232,5 +232,88 @@ describe('tabletop commands', () => {
     expect(session.chips).toHaveLength(1)
     expect(session.chips[0]?.instanceId).toBe('target')
     expect(session.stacks[0]?.items).toHaveLength(4)
+  })
+
+  it('takes cards into hand face up or face down according to the command flag', () => {
+    const session = makeSession()
+    session.chips.push(makeChip('chip-1', { flippable: true }), makeChip('chip-2', { flippable: true }))
+    applyCommandToSession(session, {
+      type: 'take_to_hand',
+      slotId: 'host',
+      chipIds: ['chip-1'],
+      isFlipped: true,
+    })
+    expect(session.hands.host?.[0]?.isFlipped).toBe(true)
+    applyCommandToSession(session, {
+      type: 'take_to_hand',
+      slotId: 'host',
+      chipIds: ['chip-2'],
+      isFlipped: false,
+    })
+    expect(session.hands.host?.[1]?.isFlipped).toBe(false)
+  })
+
+  it('flips a hovered hand item with F and can undo the flip', () => {
+    const session = makeSession()
+    const item: HandItem = {
+      id: 'hand-item',
+      name: 'Ace',
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as HandItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }
+    session.hands.host = [item]
+    const command: TabletopCommand = { type: 'flip_hand_item', slotId: 'host', itemId: 'hand-item' }
+    expect(buildInverseCommand(session, command)).toEqual(command)
+    applyCommandToSession(session, command)
+    expect(session.hands.host?.[0]?.isFlipped).toBe(true)
+    applyCommandToSession(session, buildInverseCommand(session, command)!)
+    expect(session.hands.host?.[0]?.isFlipped).toBe(false)
+  })
+
+  it('steals a hand card on the host and only materializes it for the thief client', () => {
+    const item: HandItem = {
+      id: 'stolen',
+      name: 'Ace',
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as HandItem['config'],
+      flippable: true,
+      isFlipped: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }
+    const command: TabletopCommand = {
+      type: 'steal_from_hand',
+      fromSlotId: 'target',
+      toSlotId: 'thief',
+      item,
+    }
+
+    const hostSession = makeSession()
+    hostSession.hands.target = [
+      JSON.parse(JSON.stringify(item)) as HandItem,
+    ]
+    applyCommandToSession(hostSession, command)
+    expect(hostSession.hands.target).toHaveLength(0)
+    expect(hostSession.hands.thief).toHaveLength(1)
+    expect(hostSession.hands.thief?.[0]?.isFlipped).toBe(true)
+
+    const thiefSession = makeSession()
+    applyCommandToSession(thiefSession, command, { omitOtherHands: true, localSlotId: 'thief' })
+    expect(thiefSession.hands.thief).toHaveLength(1)
+    expect(thiefSession.hands.thief?.[0]?.id).toBe('stolen')
+    expect(thiefSession.hands.target).toBeUndefined()
+
+    const targetSession = makeSession()
+    targetSession.hands.target = [
+      JSON.parse(JSON.stringify(item)) as HandItem,
+    ]
+    applyCommandToSession(targetSession, command, { omitOtherHands: true, localSlotId: 'target' })
+    expect(targetSession.hands.target).toHaveLength(0)
+    expect(targetSession.hands.thief).toBeUndefined()
   })
 })

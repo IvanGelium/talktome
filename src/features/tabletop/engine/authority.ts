@@ -3,7 +3,7 @@ import type { TabletopSession } from '@/features/tabletop/types/session'
 import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { FRAME_TEXT_MAX_LENGTH, isFrameSize } from '@/features/tabletop/model/frame'
-import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
+import { getPlayerSlot, getPlayerSlotById } from '@/features/tabletop/model/playerSlots'
 import { t } from '@/i18n'
 
 function canInteractWithStack(session: TabletopSession, peerId: string, stackId: string): boolean {
@@ -155,6 +155,29 @@ export function validateTabletopCommand(
       return isHost
         ? null
         : t('tabletop.this_action_is_available_only_to_the_gm')
+
+    case 'flip_hand_item': {
+      const slot = getPlayerSlot(session, actorPeerId)
+      if (!slot || slot.slotId !== cmd.slotId)
+        return t('tabletop.you_can_only_change_your_own_hand')
+      if (!session.hands[cmd.slotId]?.some(item => item.id === cmd.itemId))
+        return t('tabletop.there_is_no_such_card_in_hand')
+      return null
+    }
+
+    case 'steal_from_hand': {
+      const slot = getPlayerSlot(session, actorPeerId)
+      if (!slot || slot.slotId !== cmd.toSlotId)
+        return t('tabletop.you_can_only_change_your_own_hand')
+      if (cmd.fromSlotId === cmd.toSlotId)
+        return t('tabletop.you_can_t_peek_at_yourself')
+      const fromSlot = getPlayerSlotById(session, cmd.fromSlotId)
+      if (!fromSlot?.peerId)
+        return t('tabletop.player_not_found_at_table')
+      if (!session.hands[cmd.fromSlotId]?.some(item => item.id === cmd.item.id))
+        return t('tabletop.there_is_no_such_card_in_hand')
+      return null
+    }
 
     case 'take_to_hand': {
       const slot = getPlayerSlot(session, actorPeerId)

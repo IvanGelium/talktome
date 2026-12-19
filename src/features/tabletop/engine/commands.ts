@@ -1,6 +1,7 @@
 import type { DiceGroup, DiceRollPreset, DiceRollRecord } from '@/features/tabletop/types/dice'
 import type {
   ChipStackItem,
+  HandItem,
   PlacedChip,
   PlacedField,
   PlacedStack,
@@ -80,12 +81,25 @@ export type TabletopCommand
     type: 'take_to_hand'
     slotId: string
     chipIds: string[]
+    /** Взять карты закрытыми (рубашкой вверх) для владельца. */
+    isFlipped?: boolean
   }
   | {
     type: 'play_from_hand'
     slotId: string
     itemIndex: number
     chip: PlacedChip
+  }
+  | {
+    type: 'flip_hand_item'
+    slotId: string
+    itemId: string
+  }
+  | {
+    type: 'steal_from_hand'
+    fromSlotId: string
+    toSlotId: string
+    item: HandItem
   }
   | {
     type: 'group_into_stack'
@@ -342,6 +356,9 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
         ? { type: 'rotate_entities', updates: prevUpdates }
         : null
     }
+
+    case 'flip_hand_item':
+      return { ...cmd }
 
     case 'flip_chips': {
       const prevUpdates = cmd.updates
@@ -633,6 +650,7 @@ export function applyCommandToSession(
               flippable: c.flippable,
               canTakeToHand: c.canTakeToHand,
               recommendedHandSize: c.recommendedHandSize,
+              isFlipped: cmd.isFlipped === true && c.flippable,
               gmOnly: c.gmOnly,
               teamId: c.teamId,
               label: c.label,
@@ -656,6 +674,30 @@ export function applyCommandToSession(
       if (hand && cmd.itemIndex >= 0 && cmd.itemIndex < hand.length) {
         hand.splice(cmd.itemIndex, 1)
         session.chips.push(cmd.chip)
+      }
+      break
+    }
+
+    case 'flip_hand_item': {
+      const hand = session.hands[cmd.slotId]
+      const target = hand?.find(entry => entry.id === cmd.itemId)
+      if (target && target.flippable)
+        target.isFlipped = !target.isFlipped
+      break
+    }
+
+    case 'steal_from_hand': {
+      const source = session.hands[cmd.fromSlotId]
+      const index = source?.findIndex(item => item.id === cmd.item.id) ?? -1
+      const isRecipient = !options?.omitOtherHands || options.localSlotId === cmd.toSlotId
+      if (index >= 0) {
+        const [item] = source!.splice(index, 1)
+        if (isRecipient)
+          (session.hands[cmd.toSlotId] ?? (session.hands[cmd.toSlotId] = [])).push(item!)
+      }
+      else if (isRecipient) {
+        // У клиента-вора нет чужой руки: берём переданную хостом карту.
+        (session.hands[cmd.toSlotId] ?? (session.hands[cmd.toSlotId] = [])).push(JSON.parse(JSON.stringify(cmd.item)))
       }
       break
     }

@@ -64,6 +64,7 @@ export interface TabletopInputHost {
   splitStackInHalf: (stackId: string) => void
   mergeSelectedIntoStack: (targetStackId: string, mode: 'top' | 'bottom' | 'random') => void
   startGhostMove: (screenX?: number, screenY?: number) => void
+  flipHandItem: (itemId: string) => void
 }
 
 const HOVER_HOTKEY_ACTIONS = new Set<TabletopActionId>([
@@ -158,25 +159,30 @@ export class TabletopInputController {
     this.cancelActivePointerGesture()
   }
 
-  private applyHoverTargetForAction(actionId: TabletopActionId): void {
+  private applyHoverTargetForAction(actionId: TabletopActionId): boolean {
+    if (actionId === 'flip_selected' && this.host.state.hoveredHandItemId) {
+      this.host.flipHandItem(this.host.state.hoveredHandItemId)
+      return true
+    }
     if (!HOVER_HOTKEY_ACTIONS.has(actionId))
-      return
+      return false
     const hoveredId = this.host.state.hoveredId
     const session = this.host.state.session
     if (!hoveredId || !session)
-      return
+      return false
     const exists = session.chips.some(item => item.instanceId === hoveredId)
       || session.stacks.some(item => item.instanceId === hoveredId)
       || session.fields.some(item => item.instanceId === hoveredId)
       || session.frames.some(item => item.instanceId === hoveredId)
     if (!exists) {
       this.setHoveredId(null)
-      return
+      return false
     }
     if (this.host.state.selectedIds.includes(hoveredId))
-      return
+      return false
     this.host.state.selectedIds = [hoveredId]
     this.host.invalidateRender()
+    return false
   }
 
   private hideStackHold(): void {
@@ -383,7 +389,8 @@ export class TabletopInputController {
       return
 
     e.preventDefault()
-    this.applyHoverTargetForAction(actionId)
+    if (this.applyHoverTargetForAction(actionId))
+      return
     if (actionId === 'cancel_action')
       this.cancelActivePointerGesture()
     this.host.handleKeyboardAction(actionId, readInputModifiers(e))

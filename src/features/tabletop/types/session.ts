@@ -264,6 +264,8 @@ export interface HandItem {
   flippable: boolean
   canTakeToHand: boolean
   recommendedHandSize?: number
+  /** Для владельца: true — карта лежит в руке закрытой. Другие видят инвертированную сторону. */
+  isFlipped?: boolean
   gmOnly: boolean
   teamId: string | null
   label?: string

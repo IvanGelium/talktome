@@ -56,6 +56,7 @@ export interface PeekState {
   active: TabletopPeekPair[]
   mode: 'all' | 'random'
   randomIndex: number | null
+  revealedItemIds: string[]
 }
 
 export interface TabletopAppState {
@@ -69,6 +70,8 @@ export interface TabletopAppState {
   drawingFillTolerance: number
   selectedIds: string[]
   hoveredId: string | null
+  /** ID предмета под курсором в своей руке (для F — переворота). */
+  hoveredHandItemId: string | null
   pointerWorld: Vec2
   pointerScreen: Vec2
   contextMenu: ContextMenuState

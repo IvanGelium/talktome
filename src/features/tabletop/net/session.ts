@@ -279,6 +279,7 @@ export function requestTabletopPeek(targetSlotId: string, mode: 'all' | 'random'
     TtApp.state.peek.hand = hand
     TtApp.state.peek.loading = false
     TtApp.state.peek.mode = mode
+    TtApp.state.peek.revealedItemIds = []
     TtApp.state.peek.randomIndex = mode === 'random'
       ? pickRandomCardIndex(hand)
       : null
@@ -293,6 +294,7 @@ export function requestTabletopPeek(targetSlotId: string, mode: 'all' | 'random'
   TtApp.state.peek.hand = null
   TtApp.state.peek.loading = true
   TtApp.state.peek.mode = mode
+  TtApp.state.peek.revealedItemIds = []
   TtApp.state.peek.randomIndex = null
   sendTabletopPacket({
     v: TABLETOP_PROTOCOL_VERSION,
@@ -316,6 +318,7 @@ export function stopTabletopPeek(): void {
   TtApp.state.peek.hand = null
   TtApp.state.peek.loading = false
   TtApp.state.peek.mode = 'all'
+  TtApp.state.peek.revealedItemIds = []
   TtApp.state.peek.randomIndex = null
   if (conn.isHost) {
     if (actorSlot && hostPeeks.delete(actorSlot.slotId))
@@ -386,6 +389,7 @@ function handlePeekResult(conn: Connection, message: TabletopPeekResult): void {
     TtApp.state.peek.targetSlotId = null
     TtApp.state.peek.hand = null
     TtApp.state.peek.mode = 'all'
+    TtApp.state.peek.revealedItemIds = []
     TtApp.state.peek.randomIndex = null
     toast.show(message.error, 'error')
     return
@@ -393,6 +397,7 @@ function handlePeekResult(conn: Connection, message: TabletopPeekResult): void {
   if (TtApp.state.peek.targetSlotId !== message.targetSlotId)
     return
   TtApp.state.peek.hand = message.hand
+  TtApp.state.peek.revealedItemIds = []
   TtApp.state.peek.randomIndex = TtApp.state.peek.mode === 'random'
     ? pickRandomCardIndex(message.hand)
     : null
