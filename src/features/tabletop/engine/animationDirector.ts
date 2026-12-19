@@ -217,6 +217,7 @@ function chipGhostFromStackItem(stack: PlacedStack, item: ChipStackItem, index: 
       : undefined,
     flippable: item.flippable,
     canTakeToHand: item.canTakeToHand,
+    recommendedHandSize: item.recommendedHandSize,
     isFlipped: stack.isFlipped,
     gmOnly: item.gmOnly,
     worldPos: { ...stack.worldPos },

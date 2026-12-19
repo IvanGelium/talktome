@@ -104,6 +104,9 @@ class TabletopApplication {
       count: 1,
       maxCount: 1,
       direction: 'top',
+      recommendedHandSize: 6,
+      recommendedRadius: 0,
+      fullRadius: 0,
     },
     ruler: {
       active: false,
@@ -1788,6 +1791,7 @@ class TabletopApplication {
           : undefined,
         flippable: tpl.flippable,
         canTakeToHand: tpl.canTakeToHand,
+        recommendedHandSize: tpl.recommendedHandSize,
         isFlipped: pc.isFlipped ?? false,
         gmOnly: pc.gmOnly ?? false,
         worldPos: { x: anchorX + pc.worldPos.x, y: anchorY + pc.worldPos.y },
@@ -1840,6 +1844,7 @@ class TabletopApplication {
             backConfig: c.backConfig,
             flippable: c.flippable,
             canTakeToHand: c.canTakeToHand,
+            recommendedHandSize: c.recommendedHandSize,
             gmOnly: c.gmOnly,
             teamId: c.teamId,
             label: c.label,
@@ -1934,6 +1939,7 @@ class TabletopApplication {
       zIndex: session.chips.reduce((max, item) => Math.max(max, item.zIndex), -1) + 1,
       gmOnly: false,
       canTakeToHand: template.canTakeToHand,
+      recommendedHandSize: template.recommendedHandSize,
       teamId: null,
     }
     void this.dispatch({

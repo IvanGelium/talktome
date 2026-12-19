@@ -217,6 +217,7 @@ export interface PlacedChip {
   zIndex: number
   gmOnly: boolean
   canTakeToHand: boolean
+  recommendedHandSize?: number
   teamId: string | null
   label?: string
 }
@@ -227,6 +228,7 @@ export interface ChipStackItem {
   backConfig?: ChipSideConfig
   flippable: boolean
   canTakeToHand: boolean
+  recommendedHandSize?: number
   gmOnly: boolean
   teamId: string | null
   label?: string
@@ -261,6 +263,7 @@ export interface HandItem {
   backConfig?: ChipSideConfig
   flippable: boolean
   canTakeToHand: boolean
+  recommendedHandSize?: number
   gmOnly: boolean
   teamId: string | null
   label?: string
@@ -315,6 +318,7 @@ export interface ChipStackItem {
   backConfig?: ChipSideConfig
   flippable: boolean
   gmOnly: boolean
+  recommendedHandSize?: number
   teamId: string | null
 }
 

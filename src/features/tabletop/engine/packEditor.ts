@@ -237,6 +237,7 @@ class PackEditorController {
         isFlipped: pc.isFlipped ?? false,
         gmOnly: pc.gmOnly ?? false,
         canTakeToHand: pc.canTakeToHand ?? false,
+        recommendedHandSize: tpl.recommendedHandSize,
         worldPos: { ...pc.worldPos },
         rotation: pc.rotation,
         zIndex: idx,

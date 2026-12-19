@@ -53,6 +53,9 @@ function makeState(): TabletopAppState {
       count: 1,
       maxCount: 1,
       direction: 'top',
+      recommendedHandSize: 6,
+      recommendedRadius: 0,
+      fullRadius: 0,
     },
     isHoveringHandZone: false,
     editingChipId: null,
@@ -334,7 +337,7 @@ describe('tabletop input controller', () => {
       vi.advanceTimersByTime(50)
       canvas.dispatch('pointermove', createPointerEvent(0, 50, 50 - i * 3))
     }
-    expect(host.state.stackPopup.count).toBe(2)
+    expect(host.state.stackPopup.count).toBeGreaterThan(1)
     canvas.dispatch('pointermove', createPointerEvent(0, 50, 50))
     expect(host.state.stackPopup.count).toBe(1)
     canvas.dispatch('pointerup', createPointerEvent(0, 50, 50))
@@ -369,6 +372,35 @@ describe('tabletop input controller', () => {
     expect(host.state.stackPopup.direction).toBe('top')
     canvas.dispatch('pointerup', createPointerEvent(0, 50, 0))
     expect(host.drawFromStackToGhost).toHaveBeenCalledWith('deck', 8, 'top', 50, 0)
+    controller.unbind()
+  })
+
+  it('starts drawing from a deck even when unrelated cards are still selected', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    const items: ChipStackItem[] = Array.from({ length: 3 }, (_, index) => ({
+      name: `card-${index}`,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      recommendedHandSize: 3,
+      gmOnly: false,
+      teamId: null,
+    }))
+    host.state.session!.stacks.push(makeStack('deck', { items }))
+    host.state.selectedIds = ['old-a', 'old-b']
+    vi.useFakeTimers()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    expect(host.state.selectedIds).toEqual([])
+    vi.advanceTimersByTime(250)
+    expect(host.state.stackPopup.visible).toBe(true)
+    expect(host.state.stackPopup.recommendedHandSize).toBe(3)
     controller.unbind()
   })
 

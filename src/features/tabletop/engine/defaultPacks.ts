@@ -166,6 +166,7 @@ function buildPokerPack(feltAssetKey: string): TabletopGamepack {
         kind: 'poker-deck',
         flippable: true,
         canTakeToHand: true,
+        recommendedHandSize: 6,
         backId: backRed.id,
         config: {
           aspectW: 2,
@@ -252,6 +253,7 @@ function buildPokerPack(feltAssetKey: string): TabletopGamepack {
       kind: `poker-chip-${pc.val}`,
       flippable: false,
       canTakeToHand: true,
+      recommendedHandSize: 6,
       config: {
         aspectW: 1,
         aspectH: 1,
@@ -398,6 +400,7 @@ function buildChessPack(boardAssetKey: string): TabletopGamepack {
         entityType: 'chip',
         flippable: false,
         canTakeToHand: false,
+        recommendedHandSize: 6,
         config: {
           aspectW: 1,
           aspectH: 1,

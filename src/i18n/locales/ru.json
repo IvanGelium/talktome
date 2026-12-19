@@ -555,6 +555,7 @@
     "tabletop.put_in_deck": "Положить в колоду",
     "tabletop.random": "Случайно",
     "tabletop.random_card": "Случайная карта",
+    "tabletop.recommended_hand_size": "Рекомендуемый размер добора",
     "tabletop.redo_ctrl_cmd_shift_z": "Повторить (Ctrl/Cmd+Shift+Z)",
     "tabletop.remove_die": "Убрать кубик",
     "tabletop.reversible": "Переворачиваемая",

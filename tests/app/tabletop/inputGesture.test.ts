@@ -23,18 +23,25 @@ const items = [
 ]
 
 describe('gesture math', () => {
-  it('maps hold distance linearly to card count up to the screen edge', () => {
+  it('uses recommendedHandSize at 30% and full stack at 90% of edge distance', () => {
     const origin = { x: 250, y: 200 }
     const near = { x: 280, y: 200 }
-    const middle = { x: 310, y: 200 }
     const edge = { x: 500, y: 200 }
     const edgeDistance = screenEdgeDistanceInDirection(origin, near, 500, 400)
     expect(edgeDistance).toBeCloseTo(250)
-    expect(stackHoldCountByDistance({ distance: 20, edgeDistance, maxCount: 52 })).toBe(1)
-    expect(stackHoldCountByDistance({ distance: 30, edgeDistance, maxCount: 52 })).toBe(2)
-    expect(stackHoldCountByDistance({ distance: 60, edgeDistance, maxCount: 52 })).toBe(9)
-    expect(stackHoldCountByDistance({ distance: 250, edgeDistance, maxCount: 52 })).toBe(52)
-    expect(screenEdgeDistanceInDirection(origin, middle, 500, 400)).toBeCloseTo(250)
+    const at = (distance: number) => stackHoldCountByDistance({
+      distance,
+      edgeDistance,
+      maxCount: 52,
+      recommendedHandSize: 6,
+    })
+    expect(at(20)).toBe(1)
+    expect(at(40)).toBe(2)
+    expect(at(50)).toBe(3)
+    expect(at(75)).toBe(6)
+    expect(at(100)).toBe(13)
+    expect(at(225)).toBe(52)
+    expect(at(250)).toBe(52)
     expect(screenEdgeDistanceInDirection(origin, edge, 500, 400)).toBeCloseTo(250)
   })
 

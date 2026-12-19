@@ -584,6 +584,7 @@ export function applyCommandToSession(
               backConfig: c.backConfig,
               flippable: c.flippable,
               canTakeToHand: c.canTakeToHand,
+              recommendedHandSize: c.recommendedHandSize,
               gmOnly: c.gmOnly,
               teamId: c.teamId,
               label: c.label,

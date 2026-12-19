@@ -77,6 +77,7 @@ export function spawnChipFromTemplate(
       : undefined,
     flippable: template.flippable,
     canTakeToHand: template.canTakeToHand,
+    recommendedHandSize: template.recommendedHandSize,
     isFlipped: options?.isFlipped ?? false,
     gmOnly: options?.gmOnly ?? false,
     worldPos: { ...worldPos },

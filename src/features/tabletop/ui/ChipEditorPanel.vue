@@ -18,6 +18,7 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { getAllShapes } from '@/features/tabletop/engine/shapesRegistry'
+import { DEFAULT_RECOMMENDED_HAND_SIZE, normalizeRecommendedHandSize } from '@/features/tabletop/model/handSize'
 import { t } from '@/i18n'
 
 const props = defineProps<{
@@ -27,6 +28,14 @@ const props = defineProps<{
 
 const chip = defineModel<GamepackChipTemplate | null>('chip', { default: null })
 const back = defineModel<GamepackChipBackTemplate | null>('back', { default: null })
+
+function setRecommendedHandSize(event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = normalizeRecommendedHandSize(input.value)
+  if (chip.value)
+    chip.value.recommendedHandSize = value
+  input.value = String(value)
+}
 
 const showGuide = ref(true)
 const selectedStampId = ref<string | null>(null)
@@ -309,6 +318,18 @@ function removeStamp(id: string) {
             <span class="control-label">{{ t('tabletop.can_be_taken_in_hand') }}</span>
             <UiToggle v-model="chip.canTakeToHand" theme="tabletop" />
           </div>
+
+          <label v-if="chip.canTakeToHand" class="control-group">
+            <span class="control-label">{{ t('tabletop.recommended_hand_size') }}</span>
+            <input
+              :value="chip.recommendedHandSize ?? DEFAULT_RECOMMENDED_HAND_SIZE"
+              type="number"
+              min="1"
+              max="99"
+              class="num-input"
+              @change="setRecommendedHandSize"
+            >
+          </label>
 
           <div v-if="chip.flippable" class="control-group">
             <span class="control-label">{{ t('tabletop.card_back_matching') }}</span>

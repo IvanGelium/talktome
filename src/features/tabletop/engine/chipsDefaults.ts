@@ -47,6 +47,7 @@ export function createDefaultChipTemplate(name = t('tabletop.new_chip')): Gamepa
     kind: '',
     flippable: false,
     canTakeToHand: true,
+    recommendedHandSize: 6,
     config: {
       aspectW: 1,
       aspectH: 1,

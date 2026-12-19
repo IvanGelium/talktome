@@ -38,6 +38,7 @@ export function createPlacedChipFromHand(
       : undefined,
     flippable: item.flippable,
     canTakeToHand: item.canTakeToHand,
+    recommendedHandSize: item.recommendedHandSize,
     isFlipped: faceDown && item.flippable,
     gmOnly: item.gmOnly,
     worldPos: { ...worldPos },

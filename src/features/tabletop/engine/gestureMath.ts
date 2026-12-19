@@ -74,23 +74,41 @@ export function screenEdgeDistanceInDirection(
   return t * distance
 }
 
+export const STACK_HOLD_FULL_FRACTION = 0.9
+export const STACK_HOLD_RECOMMENDED_FRACTION = 0.3
+
 /**
- * Линейно отображает отвод курсора на число карт: около старта — 1,
- * на краю экрана в направлении движения — вся стопка.
+ * До 30% расстояния до края число карт линейно растёт от 1 до recommendedHandSize,
+ * затем до 90% — быстрее до полной стопки. За 90% всегда вся стопка.
  */
 export function stackHoldCountByDistance(params: {
   distance: number
   edgeDistance: number
   maxCount: number
+  recommendedHandSize?: number
 }): number {
   const { distance, edgeDistance, maxCount } = params
   if (maxCount <= 1)
     return 1
-  if (distance < STACK_HOLD_DIRECTION_THRESHOLD_PX || edgeDistance <= STACK_HOLD_DIRECTION_THRESHOLD_PX)
+  if (distance < STACK_HOLD_DIRECTION_THRESHOLD_PX)
     return 1
-  const progress = Math.max(0, Math.min(1, (distance - STACK_HOLD_DIRECTION_THRESHOLD_PX)
-    / (edgeDistance - STACK_HOLD_DIRECTION_THRESHOLD_PX)))
-  return 1 + Math.floor(progress * (maxCount - 1) + 1e-9)
+
+  const recommended = Math.max(1, Math.min(maxCount, Math.round(params.recommendedHandSize ?? 6)))
+  const recommendedDistance = edgeDistance * STACK_HOLD_RECOMMENDED_FRACTION
+  const fullDistance = edgeDistance * STACK_HOLD_FULL_FRACTION
+
+  if (distance < recommendedDistance && recommendedDistance > STACK_HOLD_DIRECTION_THRESHOLD_PX) {
+    const progress = (distance - STACK_HOLD_DIRECTION_THRESHOLD_PX)
+      / (recommendedDistance - STACK_HOLD_DIRECTION_THRESHOLD_PX)
+    return Math.max(1, Math.min(recommended, 1 + Math.floor(progress * (recommended - 1) + 1e-9)))
+  }
+
+  if (distance < fullDistance && fullDistance > recommendedDistance) {
+    const progress = (distance - recommendedDistance) / (fullDistance - recommendedDistance)
+    return Math.max(recommended, Math.min(maxCount, recommended + Math.floor(progress * (maxCount - recommended) + 1e-9)))
+  }
+
+  return maxCount
 }
 
 /**

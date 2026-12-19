@@ -5,11 +5,12 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { PlacedChip, PlacedStack } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, screenEdgeDistanceInDirection, STACK_HOLD_START_MS, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, screenEdgeDistanceInDirection, STACK_HOLD_FULL_FRACTION, STACK_HOLD_RECOMMENDED_FRACTION, STACK_HOLD_START_MS, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
 import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
+import { recommendedHandSizeOfStack } from '@/features/tabletop/model/handSize'
 import { computeRulerArea } from '@/features/tabletop/model/ruler'
 
 interface SelectionBox {
@@ -36,6 +37,7 @@ interface StackHoldAction {
   originScreenY: number
   startedAt: number | null
   pointerId: number
+  recommendedHandSize: number
 }
 
 type HoldKind = 'item' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
@@ -195,6 +197,14 @@ export class TabletopInputController {
     popup.count = 1
     popup.maxCount = act.maxCount
     popup.direction = 'top'
+    popup.recommendedHandSize = act.recommendedHandSize
+    const rect = this.canvas?.getBoundingClientRect()
+    const origin = { x: act.originScreenX, y: act.originScreenY }
+    const edgeDistance = rect
+      ? screenEdgeDistanceInDirection(origin, { x: origin.x, y: origin.y - 1 }, rect.width, rect.height)
+      : 0
+    popup.recommendedRadius = edgeDistance * STACK_HOLD_RECOMMENDED_FRACTION
+    popup.fullRadius = edgeDistance * STACK_HOLD_FULL_FRACTION
   }
 
   private updateStackHoldPointer(e: PointerEvent): void {
@@ -209,13 +219,24 @@ export class TabletopInputController {
     const origin = { x: act.originScreenX, y: act.originScreenY }
     const current = { x: sx, y: sy }
     const distance = Math.hypot(current.x - origin.x, current.y - origin.y)
-    const edgeDistance = screenEdgeDistanceInDirection(origin, current, rect.width, rect.height)
+    let edgeDistance = screenEdgeDistanceInDirection(origin, current, rect.width, rect.height)
+    if (edgeDistance <= 0) {
+      edgeDistance = screenEdgeDistanceInDirection(
+        origin,
+        { x: origin.x, y: origin.y - 1 },
+        rect.width,
+        rect.height,
+      )
+    }
     const popup = this.host.state.stackPopup
+    popup.recommendedRadius = edgeDistance * STACK_HOLD_RECOMMENDED_FRACTION
+    popup.fullRadius = edgeDistance * STACK_HOLD_FULL_FRACTION
     if (act.type === 'draw') {
       popup.count = stackHoldCountByDistance({
         distance,
         edgeDistance,
         maxCount: act.maxCount,
+        recommendedHandSize: act.recommendedHandSize,
       })
     }
     act.screenX = sx
@@ -282,6 +303,7 @@ export class TabletopInputController {
       originScreenY: screenY,
       startedAt: null,
       pointerId: e.pointerId,
+      recommendedHandSize: Math.min(maxCount, Math.max(1, recommendedHandSizeOfStack(this.host.state.session?.stacks.find(stack => stack.instanceId === stackId)))),
     }
     this.holdTimer = window.setTimeout(() => {
       this.holdTimer = null
@@ -567,8 +589,11 @@ export class TabletopInputController {
             return
           }
 
-          // Зажатие одиночной стопки включает HUD добора; короткое нажатие — как раньше, 1 карта сверху.
-          if (hit.kind === 'stack' && this.host.state.selectedIds.length <= 1) {
+          // Зажатие стопки включает колесо добора, даже если до этого были выделены другие карты.
+          // Блокируем добор только когда это часть группового выделения самой стопки.
+          const stackIsPartOfMultiSelection = this.host.state.selectedIds.length > 1
+            && this.host.state.selectedIds.includes(hit.id)
+          if (hit.kind === 'stack' && !stackIsPartOfMultiSelection) {
             this.host.state.selectedIds = []
             this.armStackHold('draw', hit.id, hit.item.items.length, e, screenX, screenY)
             return

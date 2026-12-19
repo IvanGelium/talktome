@@ -35,6 +35,8 @@ export interface GamepackChipTemplate {
   kind?: string
   flippable: boolean
   canTakeToHand: boolean
+  /** Сколько карт обычно берут за один добор из этой колоды. */
+  recommendedHandSize?: number
   backId?: string
   config: TabletopChipConfig
 }

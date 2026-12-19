@@ -209,6 +209,24 @@ function selectRulerShape(shape: RulerShape) {
       class="stack-hold-wheel"
       :style="{ left: `${stackPopup.screenX}px`, top: `${stackPopup.screenY}px` }"
     >
+      <div
+        class="stack-hold-zone stack-hold-zone--recommended"
+        :style="{
+          width: `${stackPopup.recommendedRadius * 2}px`,
+          height: `${stackPopup.recommendedRadius * 2}px`,
+        }"
+      >
+        <span class="stack-hold-zone__label">{{ stackPopup.recommendedHandSize }}</span>
+      </div>
+      <div
+        class="stack-hold-zone stack-hold-zone--full"
+        :style="{
+          width: `${stackPopup.fullRadius * 2}px`,
+          height: `${stackPopup.fullRadius * 2}px`,
+        }"
+      >
+        <span class="stack-hold-zone__label">{{ stackPopup.maxCount }}</span>
+      </div>
       <svg class="stack-hold-wheel__svg" viewBox="0 0 200 200" aria-hidden="true">
         <path
           v-for="sector in stackHoldSectors"
@@ -461,6 +479,45 @@ function selectRulerShape(shape: RulerShape) {
   font-family: var(--font-mono);
 }
 
+.stack-hold-zone {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.stack-hold-zone--recommended {
+  border: 1px dashed color-mix(in srgb, var(--tt-accent) 80%, transparent);
+  background-color: color-mix(in srgb, var(--tt-accent) 6%, transparent);
+}
+
+.stack-hold-zone--full {
+  border: 1px dashed var(--tt-border);
+}
+
+.stack-hold-zone__label {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 1px 5px;
+  border-radius: var(--tt-radius-sm);
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  color: var(--tt-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.stack-hold-zone--recommended .stack-hold-zone__label {
+  border-color: var(--tt-accent);
+  color: var(--tt-accent);
+}
+
 .stack-hold-wheel {
   position: absolute;
   z-index: 45;
@@ -472,6 +529,8 @@ function selectRulerShape(shape: RulerShape) {
 }
 
 .stack-hold-wheel__svg {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   overflow: visible;

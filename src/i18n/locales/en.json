@@ -551,6 +551,7 @@
     "tabletop.put_in_deck": "Put in deck",
     "tabletop.random": "Random",
     "tabletop.random_card": "Random card",
+    "tabletop.recommended_hand_size": "Recommended hand size",
     "tabletop.redo_ctrl_cmd_shift_z": "Redo (Ctrl/Cmd+Shift+Z)",
     "tabletop.remove_die": "Remove die",
     "tabletop.reversible": "Reversible",

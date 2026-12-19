@@ -44,6 +44,9 @@ export interface StackPopupState {
   count: number
   maxCount: number
   direction: StackHoldDirection
+  recommendedHandSize: number
+  recommendedRadius: number
+  fullRadius: number
 }
 
 export interface PeekState {
