@@ -14,6 +14,7 @@ import { handleMessagePacket } from '@/features/groups/protocol/messageHandlers'
 import { handleRoomPacket } from '@/features/groups/protocol/roomHandlers'
 import { createGroupSyncController } from '@/features/groups/protocol/syncHandlers'
 import { handleTransferPacket } from '@/features/groups/protocol/transferHandlers'
+import { t } from '@/i18n'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
@@ -179,7 +180,7 @@ export function useGroupSession() {
 
       const freshGroup = userStore.groups.value.find(g => g.id === group.id) ?? activeGroup
       if (freshGroup) {
-        if (!freshGroup.name.startsWith('Группа #')) {
+        if (!freshGroup.name.startsWith(t('groups.group'))) {
           void broadcastGroupMeta(freshGroup, peerId)
         }
         if (freshGroup.coverKey) {

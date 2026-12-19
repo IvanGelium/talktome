@@ -7,6 +7,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import { useCallStore } from '@/features/call/store'
 import { useChatStore } from '@/features/chat/store'
 import { useGroupSession } from '@/features/groups/session'
+import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
@@ -110,7 +111,7 @@ function buildIceServers(): RTCIceServer[] {
 }
 
 async function handleSaveGroup() {
-  const cleanName = name.value.trim() || 'Новая группа'
+  const cleanName = name.value.trim() || t('groups.new_group')
 
   if (isEditMode.value && currentGroup.value) {
     let coverKey = currentGroup.value.coverKey
@@ -201,15 +202,15 @@ async function handleDeleteGroup() {
   <div class="group-settings">
     <div class="group-settings__card">
       <h2 class="group-settings__title">
-        {{ isEditMode ? 'Настройки группы' : 'Создать новую группу' }}
+        {{ isEditMode ? t('groups.group_settings') : t('groups.create_a_new_group') }}
       </h2>
 
       <!-- Обложка группы -->
       <div class="form-group">
-        <label class="form-label">Обложка группы</label>
+        <label class="form-label">{{ t('groups.group_cover') }}</label>
         <div class="cover-upload">
           <div v-if="coverPreviewUrl" class="cover-preview">
-            <img :src="coverPreviewUrl" alt="Обложка">
+            <img :src="coverPreviewUrl" :alt="t('groups.cover')">
           </div>
           <div v-else-if="currentGroup?.coverKey" class="cover-preview">
             <IdbImage :file-key="currentGroup.coverKey" store-type="assets" />
@@ -217,7 +218,7 @@ async function handleDeleteGroup() {
 
           <label class="cover-upload__btn">
             <AppIcon name="image" :size="16" />
-            <span>{{ coverFile || currentGroup?.coverKey ? 'Изменить обложку' : 'Выбрать изображение' }}</span>
+            <span>{{ coverFile || currentGroup?.coverKey ? t('groups.change_cover') : t('groups.select_image') }}</span>
             <input type="file" accept="image/*" hidden @change="handleCoverChange">
           </label>
         </div>
@@ -225,12 +226,12 @@ async function handleDeleteGroup() {
 
       <!-- Название группы -->
       <div class="form-group">
-        <label class="form-label">Название группы</label>
+        <label class="form-label">{{ t('groups.group_name') }}</label>
         <input
           v-model="name"
           type="text"
           class="form-input"
-          placeholder="Например: Вечерние катки или Киноклуб"
+          :placeholder="t('groups.for_example_evening_skating_rinks_or_cinema_club')"
           @keyup.enter="handleSaveGroup"
         >
       </div>
@@ -238,7 +239,7 @@ async function handleDeleteGroup() {
       <!-- Настройки транспорта: редактируются ТОЛЬКО при создании -->
       <template v-if="!isEditMode">
         <div class="form-group">
-          <label class="form-label">Тип группы</label>
+          <label class="form-label">{{ t('groups.group_type') }}</label>
           <div class="radio-row">
             <button
               type="button"
@@ -246,7 +247,7 @@ async function handleDeleteGroup() {
               :class="{ active: scaleMode === 'small' }"
               @click="scaleMode = 'small'"
             >
-              Маленькая группа (до 25 чел.)
+              {{ t('groups.small_group_up_to_25_people') }}
             </button>
             <button
               type="button"
@@ -254,18 +255,18 @@ async function handleDeleteGroup() {
               :class="{ active: scaleMode === 'community' }"
               @click="scaleMode = 'community'"
             >
-              Сообщество (Gossip до 200 чел.)
+              {{ t('groups.community_gossip_up_to_200_people') }}
             </button>
           </div>
         </div>
 
         <details class="advanced-settings">
           <summary class="advanced-settings__summary">
-            Расширенные настройки
+            {{ t('groups.advanced_settings') }}
           </summary>
 
           <div class="form-group">
-            <label class="form-label">Транспорт знакомства пиров (Signaling)</label>
+            <label class="form-label">{{ t('groups.transport_for_dating_peers_signaling') }}</label>
             <div class="radio-row">
               <button
                 type="button"
@@ -273,7 +274,7 @@ async function handleDeleteGroup() {
                 :class="{ active: transportMode === 'custom' }"
                 @click="transportMode = 'custom'"
               >
-                Свой сервер (WebSocket)
+                {{ t('groups.own_server_websocket') }}
               </button>
               <button
                 type="button"
@@ -281,13 +282,13 @@ async function handleDeleteGroup() {
                 :class="{ active: transportMode === 'public' }"
                 @click="transportMode = 'public'"
               >
-                Публичная сеть (Serverless)
+                {{ t('groups.public_network_serverless') }}
               </button>
             </div>
           </div>
 
           <div v-if="transportMode === 'custom'" class="form-group">
-            <label class="form-label">Адрес сигналинг-сервера</label>
+            <label class="form-label">{{ t('groups.signaling_server_address') }}</label>
             <input
               v-model="signalingUrl"
               type="text"
@@ -298,7 +299,7 @@ async function handleDeleteGroup() {
 
           <div class="form-grid">
             <div class="form-group">
-              <label class="form-label">STUN сервер</label>
+              <label class="form-label">{{ t('groups.stun_server') }}</label>
               <input
                 v-model="stunUrl"
                 type="text"
@@ -307,7 +308,7 @@ async function handleDeleteGroup() {
               >
             </div>
             <div class="form-group">
-              <label class="form-label">TURN сервер (опционально)</label>
+              <label class="form-label">{{ t('groups.turn_server_optional') }}</label>
               <input
                 v-model="turnUrl"
                 type="text"
@@ -319,11 +320,11 @@ async function handleDeleteGroup() {
 
           <div v-if="turnUrl.trim()" class="form-grid">
             <div class="form-group">
-              <label class="form-label">TURN Логин</label>
+              <label class="form-label">{{ t('groups.turn_login') }}</label>
               <input v-model="turnUsername" type="text" class="form-input">
             </div>
             <div class="form-group">
-              <label class="form-label">TURN Пароль</label>
+              <label class="form-label">{{ t('groups.turn_password') }}</label>
               <input v-model="turnCredential" type="password" class="form-input">
             </div>
           </div>
@@ -333,20 +334,17 @@ async function handleDeleteGroup() {
       <!-- В режиме редактирования показываем параметры сети только для чтения -->
       <div v-else-if="currentGroup" class="readonly-info">
         <div class="readonly-info__row">
-          <span>Режим сети:</span>
-          {{ currentGroup.scaleMode === 'small' ? 'Маленькая группа' : 'Сообщество (Gossip)' }}
-
-          Транспорт:
-
-          {{ currentGroup.transport.mode === 'public' ? 'Публичная сеть' : currentGroup.transport.signalingUrl }}
+          <span>{{ t('groups.network_mode') }}</span>
+          {{ currentGroup.scaleMode === 'small' ? t('groups.small_group') : t('groups.community_gossip') }}
+          {{ t('groups.transport') }} {{ currentGroup.transport.mode === 'public' ? t('groups.public_network') : currentGroup.transport.signalingUrl }}
         </div>
       </div>
       <UiButton variant="primary" @click="handleSaveGroup">
-        {{ isEditMode ? 'Сохранить изменения' : 'Создать группу' }}
+        {{ isEditMode ? t('settings.footer.save') : t('groups.create_a_group') }}
       </UiButton>
 
       <UiButton v-if="isEditMode" variant="danger" @click="handleDeleteGroup">
-        Покинуть и удалить группу
+        {{ t('groups.leave_and_delete_group') }}
       </UiButton>
     </div>
   </div>

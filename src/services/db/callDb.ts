@@ -3,6 +3,7 @@ import type { Bytes, UserIdentity } from '@/core/crypto'
 import type { GroupRecord, PeerRecord, RoomRecord, UserProfile } from '@/types/user'
 import { openDB } from 'idb'
 import { toRaw } from 'vue'
+import { t } from '@/i18n'
 
 // export const assetVersions = reactive<Record<string, number>>({})
 
@@ -554,7 +555,7 @@ class CallDbService {
    */
   async importBackup(dump: BackupDump): Promise<void> {
     if (!dump || dump.version !== 1) {
-      throw new Error('Неподдерживаемый формат или версия файла резервной копии')
+      throw new Error(t('services.unsupported_backup_file_format_or_version'))
     }
 
     // Сначала проверяем валидность криптоключей до очистки текущей БД

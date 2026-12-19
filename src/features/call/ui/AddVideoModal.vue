@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import { t } from '@/i18n'
 import { preloadYouTubeApi } from '@/services/videoplayers/youtubeAdapter'
 import { parseVideoUrl } from '@/services/videoProviders'
 
@@ -25,7 +26,7 @@ async function processUrl(text: string) {
   try {
     const info = await parseVideoUrl(text)
     if (!info) {
-      errorMsg.value = 'Ссылка не распознана. Сейчас поддерживается только YouTube.'
+      errorMsg.value = t('call.the_link_is_not_recognized_currently_only_youtube_is_supported')
       return
     }
     parsedVideo.value = info
@@ -63,17 +64,17 @@ function confirmPlay() {
 </script>
 
 <template>
-  <UiDialog v-model="isOpen" title="Совместный просмотр">
+  <UiDialog v-model="isOpen" :title="t('call.co_browsing')">
     <div class="add-video">
       <div v-if="!parsedVideo" class="add-video__dropzone">
         <AppIcon name="clipboardPaste" :size="28" />
         <p v-if="isParsing">
-          Загружаем информацию о видео...
+          {{ t('call.loading_information_about_the_video') }}
         </p>
         <p v-else>
-          Нажмите <strong>Ctrl + V</strong> (или Cmd + V), чтобы вставить ссылку из буфера
+          {{ t('call.click') }} <strong>Ctrl + V</strong> {{ t('call.or_cmd_v_to_paste_a_link_from_the_clipboard') }}
         </p>
-        <span class="add-video__hint">Поддерживается: YouTube</span>
+        <span class="add-video__hint">{{ t('call.supported_youtube') }}</span>
       </div>
 
       <div v-if="errorMsg" class="add-video__error">
@@ -90,7 +91,7 @@ function confirmPlay() {
 
         <UiButton variant="primary" block @click="confirmPlay">
           <AppIcon name="play" :size="16" />
-          Запустить для всех
+          {{ t('call.launch_for_everyone') }}
         </UiButton>
       </div>
     </div>

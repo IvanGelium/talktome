@@ -2,16 +2,17 @@ import type { TabletopSession } from '@/features/tabletop/types/session'
 import { createDrawingDocument } from '@/features/drawing/model/drawing'
 import { createDefaultLighting } from '@/features/tabletop/model/lighting'
 import { createPlayerSlots } from '@/features/tabletop/model/playerSlots'
+import { t } from '@/i18n'
 
 export function createDefaultSession(
   hostPeerId: string,
-  hostNickname = 'Мастер',
+  hostNickname = t('call.gm'),
   sessionId: string = crypto.randomUUID(),
   hostAvatarId = 'dog',
 ): TabletopSession {
   return {
     id: sessionId,
-    name: 'Новый стол',
+    name: t('tabletop.new_table'),
     updatedAt: Date.now(),
     hostPeerId,
     hostEpoch: 1,

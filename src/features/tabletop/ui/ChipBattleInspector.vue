@@ -6,6 +6,7 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
+import { t } from '@/i18n'
 
 const chipId = computed(() => TtApp.state.editingChipId)
 
@@ -63,7 +64,7 @@ function saveChanges() {
   <div v-if="targetChip && draftConfig" class="inspector-backdrop" @pointerdown.stop="closeInspector">
     <div class="inspector-modal" @pointerdown.stop>
       <div class="modal-header">
-        <span class="modal-title">Редактирование в партии</span>
+        <span class="modal-title">{{ t('tabletop.editing_in_batch') }}</span>
         <button class="close-btn" @click="closeInspector">
           ×
         </button>
@@ -76,30 +77,30 @@ function saveChanges() {
         <!-- Форма быстрых боевых правок -->
         <div class="fields-col">
           <label class="control-group">
-            <span class="label">Имя сущности</span>
+            <span class="label">{{ t('tabletop.entity_name') }}</span>
             <input v-model="draftName" type="text" class="text-input">
           </label>
 
           <!-- Кольцо статуса (двойная обводка для индикации состояний в бою) -->
           <div class="row-between">
-            <span class="label">Индикатор / Кольцо статуса</span>
+            <span class="label">{{ t('tabletop.indicator_status_ring') }}</span>
             <UiToggle v-model="draftConfig.front.doubleStroke.enabled" theme="tabletop" />
           </div>
 
           <template v-if="draftConfig.front.doubleStroke.enabled">
             <div class="row-between">
-              <span class="label">Цвет кольца</span>
+              <span class="label">{{ t('tabletop.ring_color') }}</span>
               <input v-model="draftConfig.front.doubleStroke.color" type="color" class="color-picker">
             </div>
             <div class="control-group">
-              <span class="label">Толщина кольца: {{ draftConfig.front.doubleStroke.width }}px</span>
+              <span class="label">{{ t('tabletop.ring_thickness') }} {{ draftConfig.front.doubleStroke.width }}px</span>
               <UiSlider v-model="draftConfig.front.doubleStroke.width" theme="tabletop" :min="1" :max="12" :step="1" />
             </div>
           </template>
 
           <!-- Редактирование текста/цифр на штампах (HP, Атака, Заряды) -->
           <div v-if="draftConfig.front.stamps.length > 0" class="stamps-edit-box">
-            <span class="section-subtitle">Значения на штампах</span>
+            <span class="section-subtitle">{{ t('tabletop.values_on_stamps') }}</span>
             <div
               v-for="(st, idx) in draftConfig.front.stamps"
               :key="st.id"
@@ -110,29 +111,29 @@ function saveChanges() {
                 v-model="st.text"
                 type="text"
                 class="text-input"
-                placeholder="Текст / цифра (HP, ATK...)"
+                :placeholder="t('tabletop.text_number_hp_atk')"
               >
-              <input v-model="st.textColor" type="color" class="color-picker" title="Цвет текста">
+              <input v-model="st.textColor" type="color" class="color-picker" :title="t('tabletop.text_color')">
             </div>
           </div>
 
           <!-- Текстовая разметка карточки (если включена) -->
           <template v-if="draftConfig.front.cardLayout?.enabled">
-            <span class="section-subtitle">Текст карточки</span>
-            <input v-model="draftConfig.front.cardLayout.header" type="text" class="text-input" placeholder="Заголовок">
-            <input v-model="draftConfig.front.cardLayout.tags" type="text" class="text-input" placeholder="Теги">
-            <textarea v-model="draftConfig.front.cardLayout.body" rows="2" class="text-input" placeholder="Описание" />
-            <input v-model="draftConfig.front.cardLayout.footer" type="text" class="text-input" placeholder="Низ (ATK / DEF)">
+            <span class="section-subtitle">{{ t('tabletop.card_text') }}</span>
+            <input v-model="draftConfig.front.cardLayout.header" type="text" class="text-input" :placeholder="t('tabletop.heading')">
+            <input v-model="draftConfig.front.cardLayout.tags" type="text" class="text-input" :placeholder="t('tabletop.tags')">
+            <textarea v-model="draftConfig.front.cardLayout.body" rows="2" class="text-input" :placeholder="t('tabletop.description')" />
+            <input v-model="draftConfig.front.cardLayout.footer" type="text" class="text-input" :placeholder="t('tabletop.bottom_atk_def')">
           </template>
         </div>
       </div>
 
       <div class="modal-footer">
         <button class="cancel-btn" @click="closeInspector">
-          Отмена
+          {{ t('settings.footer.cancel') }}
         </button>
         <UiButton theme="tabletop" @click="saveChanges">
-          Применить
+          {{ t('tabletop.apply') }}
         </UiButton>
       </div>
     </div>

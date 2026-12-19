@@ -5,6 +5,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
+import { t } from '@/i18n'
 
 const menu = computed(() => TtApp.state.contextMenu)
 const ghost = computed(() => TtApp.state.ghostMove)
@@ -30,12 +31,24 @@ const activeDistanceBadge = computed(() => {
   return null
 })
 
-const rulerShapeOptions: Array<{ label: string, value: RulerShape }> = [
-  { label: 'Линия (Луч)', value: 'line' },
-  { label: 'Круг (Радиус)', value: 'circle' },
-  { label: 'Конус (60°)', value: 'cone' },
-  { label: 'Куб (Квадрат)', value: 'cube' },
-]
+const rulerShapeOptions = computed<Array<{ label: string, value: RulerShape }>>(() => [
+  {
+    label: t('tabletop.line_beam'),
+    value: 'line',
+  },
+  {
+    label: t('tabletop.circle_radius'),
+    value: 'circle',
+  },
+  {
+    label: t('tabletop.cone_60'),
+    value: 'cone',
+  },
+  {
+    label: t('tabletop.die_square'),
+    value: 'cube',
+  },
+])
 
 // Защита от подглядывания названия перевернутой карты
 const inspectedTitle = computed(() => {
@@ -44,13 +57,13 @@ const inspectedTitle = computed(() => {
     return ''
   if (target.kind === 'chip' && target.item.isFlipped) {
     return target.item.kind
-      ? `Карта (${target.item.kind})`
-      : 'Закрытая карта'
+      ? t('tabletop.card_kind', { kind: (target.item.kind) })
+      : t('tabletop.face_down_card')
   }
   if (target.kind === 'stack' && target.item.isFlipped) {
     return target.item.kind
-      ? `Стопка (${target.item.kind})`
-      : 'Закрытая стопка'
+      ? t('tabletop.stack_kind', { kind: (target.item.kind) })
+      : t('tabletop.face_down_stack')
   }
   return target.item.name
 })
@@ -58,7 +71,10 @@ const inspectedTitle = computed(() => {
 const teamOptions = computed(() => {
   const teams = TtApp.state.session?.teams ?? []
   return [
-    { label: 'Общая (все игроки)', value: '' },
+    {
+      label: t('tabletop.general_all_players'),
+      value: '',
+    },
     ...teams.map(t => ({ label: t.name, value: t.id })),
   ]
 })
@@ -109,8 +125,8 @@ function selectRulerShape(shape: RulerShape) {
     class="ghost-badge"
     :style="{ left: `${activeDistanceBadge.screenX + 16}px`, top: `${activeDistanceBadge.screenY + 16}px` }"
   >
-    <span>Прямо: <b>{{ activeDistanceBadge.path.directCells }}</b> кл.</span>
-    <span>По сетке: <b>{{ activeDistanceBadge.path.stepCells }}</b> кл.</span>
+    <span>{{ t('tabletop.straight') }} <b>{{ activeDistanceBadge.path.directCells }}</b> {{ t('tabletop.distance_cells') }}</span>
+    <span>{{ t('tabletop.by_grid') }} <b>{{ activeDistanceBadge.path.stepCells }}</b> {{ t('tabletop.distance_cells') }}</span>
   </div>
 
   <template v-if="menusVisible">
@@ -127,55 +143,55 @@ function selectRulerShape(shape: RulerShape) {
     >
       <template v-if="TtApp.state.stackPopup.mode === 'draw'">
         <div class="menu-header">
-          Взять карт: <b>{{ TtApp.state.stackPopup.count }}</b> / {{ TtApp.state.stackPopup.maxCount }}
+          {{ t('tabletop.take_cards') }} <b>{{ TtApp.state.stackPopup.count }}</b> / {{ TtApp.state.stackPopup.maxCount }}
         </div>
         <UiButton
           theme="tabletop"
           class="menu-btn"
           @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'top')"
         >
-          Сверху
+          {{ t('tabletop.above') }}
         </UiButton>
         <UiButton
           theme="tabletop"
           class="menu-btn"
           @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'bottom')"
         >
-          Снизу
+          {{ t('tabletop.from_below') }}
         </UiButton>
         <UiButton
           theme="tabletop"
           class="menu-btn"
           @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'random')"
         >
-          Случайно
+          {{ t('tabletop.random') }}
         </UiButton>
       </template>
 
       <template v-else>
         <div class="menu-header">
-          Положить в колоду
+          {{ t('tabletop.put_in_deck') }}
         </div>
         <UiButton
           theme="tabletop"
           class="menu-btn"
           @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'top')"
         >
-          Наверх
+          {{ t('tabletop.top_2') }}
         </UiButton>
         <UiButton
           theme="tabletop"
           class="menu-btn"
           @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'bottom')"
         >
-          Под низ
+          {{ t('tabletop.to_bottom') }}
         </UiButton>
         <UiButton
           theme="tabletop"
           class="menu-btn"
           @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'random')"
         >
-          Замешать случайно
+          {{ t('tabletop.mix_accidentally') }}
         </UiButton>
       </template>
     </div>
@@ -190,22 +206,22 @@ function selectRulerShape(shape: RulerShape) {
       <!-- Режим 1: Групповое выделение -->
       <template v-if="menu.mode === 'selection'">
         <div class="menu-header">
-          Выделено: {{ TtApp.state.selectedIds.length }}
+          {{ t('tabletop.selected') }} {{ TtApp.state.selectedIds.length }}
         </div>
         <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
-          Двинуть (M)
+          {{ t('tabletop.move_m') }}
         </UiButton>
         <UiButton theme="tabletop" class="menu-btn" @click="TtApp.flipSelected()">
-          Перевернуть (F)
+          {{ t('tabletop.flip_f') }}
         </UiButton>
         <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(45)">
-          Повернуть +45° (E)
+          {{ t('tabletop.rotate_45_e') }}
         </UiButton>
         <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(-45)">
-          Повернуть -45° (Q)
+          {{ t('tabletop.rotate_45_q') }}
         </UiButton>
         <UiButton v-if="TtApp.canGroupSelectedIntoStack()" theme="tabletop" class="menu-btn" @click="TtApp.groupSelectedIntoStack()">
-          Собрать в стопку (G)
+          {{ t('tabletop.stack_g') }}
         </UiButton>
       </template>
 
@@ -217,7 +233,7 @@ function selectRulerShape(shape: RulerShape) {
 
         <template v-if="menu.inspectedTarget.kind === 'chip'">
           <div class="menu-row">
-            <span>Только GM</span>
+            <span>{{ t('tabletop.gm_only') }}</span>
             <UiToggle
               theme="tabletop"
               :model-value="menu.inspectedTarget.item.gmOnly"
@@ -225,7 +241,7 @@ function selectRulerShape(shape: RulerShape) {
             />
           </div>
           <div class="menu-col">
-            <span>Команда</span>
+            <span>{{ t('tabletop.team') }}</span>
             <UiSelect
               theme="tabletop"
               :model-value="menu.inspectedTarget.item.teamId ?? ''"
@@ -239,13 +255,13 @@ function selectRulerShape(shape: RulerShape) {
             class="menu-btn"
             @click="TtApp.state.editingChipId = menu.inspectedTarget.id; menu.visible = false"
           >
-            Редактировать статы / вид
+            {{ t('tabletop.edit_stats_view') }}
           </UiButton>
         </template>
 
         <template v-else-if="menu.inspectedTarget.kind === 'field'">
           <div class="menu-row">
-            <span>Заблокировать (Lock)</span>
+            <span>{{ t('tabletop.lock') }}</span>
             <UiToggle
               theme="tabletop"
               :model-value="menu.inspectedTarget.item.locked"
@@ -256,28 +272,28 @@ function selectRulerShape(shape: RulerShape) {
 
         <template v-else-if="menu.inspectedTarget.kind === 'stack'">
           <div class="menu-row">
-            <span>Карт в стопке</span>
+            <span>{{ t('tabletop.cards_in_a_stack') }}</span>
             <b>{{ menu.inspectedTarget.item.items.length }}</b>
           </div>
           <div class="menu-divider" />
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
-            Двинуть всю стопку (M)
+            {{ t('tabletop.move_entire_stack_m') }}
           </UiButton>
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.shuffleStackById(menu.inspectedTarget.id)">
-            Перемешать
+            {{ t('tabletop.shuffle') }}
           </UiButton>
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.flipStackById(menu.inspectedTarget.id)">
-            Перевернуть колоду
+            {{ t('tabletop.turn_the_deck_over') }}
           </UiButton>
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.splitStackInHalf(menu.inspectedTarget.id)">
-            Разделить пополам
+            {{ t('tabletop.divide_in_half') }}
           </UiButton>
         </template>
 
         <template v-if="menu.inspectedTarget.kind !== 'stack'">
           <div class="menu-divider" />
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
-            Двинуть (M)
+            {{ t('tabletop.move_m') }}
           </UiButton>
           <UiButton
             v-if="menu.inspectedTarget.kind === 'chip' && menu.inspectedTarget.item.flippable"
@@ -285,13 +301,13 @@ function selectRulerShape(shape: RulerShape) {
             class="menu-btn"
             @click="TtApp.flipSelected()"
           >
-            Перевернуть (F)
+            {{ t('tabletop.flip_f') }}
           </UiButton>
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(45)">
-            Повернуть +45° (E)
+            {{ t('tabletop.rotate_45_e') }}
           </UiButton>
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(-45)">
-            Повернуть -45° (Q)
+            {{ t('tabletop.rotate_45_q') }}
           </UiButton>
         </template>
       </template>
@@ -299,7 +315,7 @@ function selectRulerShape(shape: RulerShape) {
       <!-- Режим 3: Выбор и настройка инструмента -->
       <template v-else>
         <div class="menu-header">
-          Инструмент
+          {{ t('tabletop.tool') }}
         </div>
         <UiButton
           theme="tabletop"
@@ -307,7 +323,7 @@ function selectRulerShape(shape: RulerShape) {
           :class="{ active: TtApp.state.activeTool === 'hand' }"
           @click="TtApp.setActiveTool('hand')"
         >
-          Рука (Игра) — 1
+          {{ t('tabletop.hand_game_1') }}
         </UiButton>
         <UiButton
           theme="tabletop"
@@ -315,7 +331,7 @@ function selectRulerShape(shape: RulerShape) {
           :class="{ active: TtApp.state.activeTool === 'paint' }"
           @click="TtApp.setActiveTool('paint')"
         >
-          Кисть (Рисование) — 2
+          {{ t('tabletop.brush_drawing_2') }}
         </UiButton>
         <UiButton
           theme="tabletop"
@@ -323,14 +339,14 @@ function selectRulerShape(shape: RulerShape) {
           :class="{ active: TtApp.state.activeTool === 'ruler' }"
           @click="TtApp.setActiveTool('ruler')"
         >
-          Линейка / Радиусы — 3
+          {{ t('tabletop.ruler_radii_3') }}
         </UiButton>
 
         <!-- Подменю выбора формы шаблона, когда выбрана линейка -->
         <template v-if="TtApp.state.activeTool === 'ruler'">
           <div class="menu-divider" />
           <div class="menu-header">
-            Форма шаблона
+            {{ t('tabletop.template_shape') }}
           </div>
           <UiButton
             v-for="opt in rulerShapeOptions"
@@ -347,7 +363,7 @@ function selectRulerShape(shape: RulerShape) {
         <template v-if="TtApp.state.activeTool === 'paint'">
           <div class="menu-divider" />
           <div class="menu-header">
-            Кисть
+            {{ t('tabletop.brush') }}
           </div>
           <UiButton
             theme="tabletop"
@@ -355,7 +371,7 @@ function selectRulerShape(shape: RulerShape) {
             :class="{ active: TtApp.state.drawingTool === 'pencil' }"
             @click="TtApp.setDrawingTool('pencil'); menu.visible = false"
           >
-            Карандаш
+            {{ t('tabletop.pencil') }}
           </UiButton>
           <UiButton
             theme="tabletop"
@@ -363,7 +379,7 @@ function selectRulerShape(shape: RulerShape) {
             :class="{ active: TtApp.state.drawingTool === 'eraser' }"
             @click="TtApp.setDrawingTool('eraser'); menu.visible = false"
           >
-            Ластик
+            {{ t('tabletop.eraser') }}
           </UiButton>
           <UiButton
             theme="tabletop"
@@ -371,7 +387,7 @@ function selectRulerShape(shape: RulerShape) {
             :class="{ active: TtApp.state.drawingTool === 'lasso' }"
             @click="TtApp.setDrawingTool('lasso'); menu.visible = false"
           >
-            Лассо
+            {{ t('tabletop.lasso') }}
           </UiButton>
         </template>
       </template>

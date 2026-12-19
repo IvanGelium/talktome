@@ -7,6 +7,7 @@ import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawin
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { frameTextTint } from '@/features/tabletop/model/frame'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
+import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
 
 const GRID_VS = `#version 300 es
@@ -440,7 +441,7 @@ export class GraphicsContext {
       powerPreference: 'low-power',
     })
     if (!gl)
-      throw new Error('WebGL2 не поддерживается')
+      throw new Error(t('tabletop.webgl2_is_not_supported'))
     this.gl = gl
 
     // Включаем альфа-смешивание для PNG-текстур полей с прозрачностью
@@ -1793,7 +1794,7 @@ export class GraphicsContext {
     gl.attachShader(prog, fs)
     gl.linkProgram(prog)
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(prog) || 'Ошибка линковки шейдера')
+      throw new Error(gl.getProgramInfoLog(prog) || t('tabletop.shader_linking_error'))
     }
     gl.deleteShader(vs)
     gl.deleteShader(fs)
@@ -1806,7 +1807,7 @@ export class GraphicsContext {
     gl.shaderSource(shader, source)
     gl.compileShader(shader)
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error(gl.getShaderInfoLog(shader) || 'Ошибка компиляции шейдера')
+      throw new Error(gl.getShaderInfoLog(shader) || t('tabletop.shader_compilation_error'))
     }
     return shader
   }

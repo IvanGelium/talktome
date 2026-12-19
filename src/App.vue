@@ -14,6 +14,7 @@ import ChatPanel from '@/features/chat/ui/ChatPanel.vue'
 import { useDirectSession } from '@/features/direct/session'
 import { useGroupSession } from '@/features/groups/session'
 import GamepackEditor from '@/features/tabletop/ui/GamepackEditor.vue'
+import { t } from '@/i18n'
 import { useFileShare } from '@/services/fileShare'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { deriveDefaultChannels, useUserStore } from '@/store/useUserStore'
@@ -68,7 +69,9 @@ async function handleInviteHash() {
 
     group = {
       id: groupId,
-      name: `Группа #${groupId.slice(0, 6)}`,
+      name: t('app.group_number', {
+        id: (groupId.slice(0, 6)),
+      }),
       secretKeyBase64,
       scaleMode: 'small',
       transport,

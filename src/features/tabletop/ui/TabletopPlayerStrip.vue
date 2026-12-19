@@ -10,6 +10,7 @@ import {
   requestTabletopPeek,
   stopTabletopPeek,
 } from '@/features/tabletop/net/session'
+import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { isDefaultAvatar } from '@/utils/defaultUser'
 
@@ -106,8 +107,8 @@ function pairView(pair: TabletopPeekPair) {
     return null
   return {
     key: `${pair.actorSlotId}:${pair.targetSlotId}`,
-    actorName: actor.nickname || 'Игрок',
-    targetName: target.nickname || 'Игрок',
+    actorName: actor.nickname || t('call.player'),
+    targetName: target.nickname || t('call.player'),
   }
 }
 
@@ -141,22 +142,22 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
   <div class="player-dock" @pointerdown.stop>
     <div v-if="targetSlot" class="peek-panel">
       <div class="peek-panel__header">
-        <span>{{ TtApp.state.peek.mode === 'random' ? 'Случайная карта' : 'Рука' }} · {{ targetSlot.nickname || 'Игрок' }}</span>
+        <span>{{ TtApp.state.peek.mode === 'random' ? t('tabletop.random_card') : t('tabletop.hand') }} · {{ targetSlot.nickname || t('call.player') }}</span>
         <button
           type="button"
           class="peek-panel__close"
-          aria-label="Закрыть подглядывание"
-          title="Закрыть"
+          :aria-label="t('tabletop.close_peek')"
+          :title="t('common.close')"
           @click="stopTabletopPeek"
         >
           ×
         </button>
       </div>
       <div v-if="TtApp.state.peek.loading" class="peek-panel__empty">
-        Загрузка руки…
+        {{ t('tabletop.hand_loading') }}
       </div>
       <div v-else-if="visiblePeekItems.length === 0" class="peek-panel__empty">
-        Рука пуста
+        {{ t('tabletop.the_hand_is_empty') }}
       </div>
       <div v-else class="peek-panel__hand">
         <div
@@ -173,8 +174,7 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
     <div v-if="peekPairs.length > 0" class="peek-indicator">
       <span v-for="pair in peekPairs" :key="pair.key" class="peek-indicator__pair">
         <span class="peek-indicator__actor">{{ pair.actorName }}</span>
-        смотрит у
-        <span class="peek-indicator__target">{{ pair.targetName }}</span>
+        {{ t('tabletop.looks_at') }} <span class="peek-indicator__target">{{ pair.targetName }}</span>
       </span>
     </div>
 
@@ -189,7 +189,7 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
             'player-figure--target': targetSlotIds.has(slot.slotId),
             'player-figure--peeking': TtApp.state.peek.targetSlotId === slot.slotId,
           }"
-          :title="`Действия с рукой: ${slot.nickname || 'Игрок'}`"
+          :title="t('tabletop.hand_actions_for', { name: (slot.nickname || t('call.player')) })"
           @click="onPlayerClick(slot)"
         >
           <span class="player-figure__avatar">
@@ -199,7 +199,7 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
             </span>
           </span>
           <span class="player-figure__name">
-            {{ slot.nickname || 'Игрок' }}
+            {{ slot.nickname || t('call.player') }}
           </span>
         </button>
         <div
@@ -209,13 +209,13 @@ onUnmounted(() => window.removeEventListener('pointerdown', closePlayerMenu))
           @pointerdown.stop
         >
           <div class="player-menu__title">
-            {{ slot.nickname || 'Игрок' }}
+            {{ slot.nickname || t('call.player') }}
           </div>
           <button type="button" class="player-menu__action" role="menuitem" @click="showPlayerCards(slot)">
-            Показать карты
+            {{ t('tabletop.show_cards') }}
           </button>
           <button type="button" class="player-menu__action" role="menuitem" @click="showRandomCard(slot)">
-            Показать случайную карту
+            {{ t('tabletop.show_random_card') }}
           </button>
         </div>
       </div>

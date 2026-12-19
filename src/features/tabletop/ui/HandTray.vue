@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
+import { t } from '@/i18n'
 
 interface IndexedHandItem {
   originalIndex: number
@@ -166,12 +167,12 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
     <div class="hand-body">
       <!-- Сценарий 1: Игрок несет сущность над рукой -->
       <div v-if="isCarrying" class="drop-banner">
-        {{ canAcceptDrop ? 'Нажмите ЛКМ, чтобы убрать в руку' : 'Эту сущность нельзя убрать в руку' }}
+        {{ canAcceptDrop ? t('tabletop.click_lmb_to_put_it_in_your_hand') : t('tabletop.this_entity_cannot_be_put_in_the_hand') }}
       </div>
 
       <!-- Сценарий 2: Рука пустая -->
       <div v-else-if="myHand.length === 0" class="empty-hand-hint">
-        Рука пуста (перетащите сюда карту или фишку)
+        {{ t('tabletop.hand_is_empty_drag_a_card_or_chip_here') }}
       </div>
 
       <!-- Сценарий 3: В руке есть карты и/или фишки -->
@@ -185,7 +186,7 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
               marginLeft: idx === 0 ? '0px' : `${cardOverlapPx}px`,
               zIndex: idx + 1,
             }"
-            :title="`${entry.item.name} (Клик — лицом, Удержание — рубашкой)`"
+            :title="t('tabletop.item_controls_hint', { name: (entry.item.name) })"
             @pointerdown.stop="onItemPointerDown($event, entry.originalIndex, entry.item.flippable)"
             @pointerup.stop="onItemPointerUp($event, entry.originalIndex)"
             v-html="entry.svg"
@@ -237,7 +238,7 @@ function onItemPointerUp(e: PointerEvent, originalIndex: number) {
 
     <!-- Видимый язычок-индикатор сверху экрана -->
     <div class="hand-handle">
-      <span>Рука ({{ myHand.length }})</span>
+      <span>{{ t('tabletop.hand_2') }}{{ myHand.length }})</span>
     </div>
   </div>
 </template>

@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useImageInput } from '@/composables/useImageInput'
+import { t } from '@/i18n'
 
 const props = defineProps<{
   replyTo?: ChatReplyRef | null
@@ -145,7 +146,7 @@ function submit() {
 
   emit('send', {
     html,
-    plainText: plainText || '[Картинка]',
+    plainText: plainText || t('chat.picture'),
     imageBlob: imageBlob.value ?? undefined,
   })
 
@@ -159,13 +160,13 @@ function submit() {
     <div v-if="props.replyTo" class="rich-input__reply">
       <div class="rich-input__reply-info">
         <AppIcon name="chevron-right" size="14" />
-        <span class="rich-input__reply-author">Ответ для {{ props.replyTo.authorName }}:</span>
+        <span class="rich-input__reply-author">{{ t('chat.reply_for') }} {{ props.replyTo.authorName }}:</span>
         <span class="rich-input__reply-text">{{ props.replyTo.previewText }}</span>
       </div>
       <button
         type="button"
         class="icon-button rich-input__tool"
-        aria-label="Отменить ответ"
+        :aria-label="t('chat.cancel_reply')"
         @click="emit('cancelReply')"
       >
         <AppIcon name="x" :size="16" />
@@ -184,7 +185,7 @@ function submit() {
         <button
           type="button"
           class="icon-button rich-input__tool"
-          aria-label="Жирный текст"
+          :aria-label="t('chat.bold_text')"
           @click="wrapSelection('strong')"
         >
           <AppIcon name="letter-b" :size="18" />
@@ -192,7 +193,7 @@ function submit() {
         <button
           type="button"
           class="icon-button rich-input__tool"
-          aria-label="Курсив"
+          :aria-label="t('chat.italic')"
           @click="wrapSelection('em')"
         >
           <AppIcon name="italic" :size="18" />
@@ -200,7 +201,7 @@ function submit() {
         <button
           type="button"
           class="icon-button rich-input__tool"
-          aria-label="Код"
+          :aria-label="t('chat.code')"
           @click="wrapSelection('code')"
         >
           <AppIcon name="code" :size="18" />
@@ -209,7 +210,7 @@ function submit() {
         <button
           type="button"
           class="icon-button rich-input__tool"
-          aria-label="Прикрепить изображение"
+          :aria-label="t('chat.attach_an_image')"
           @click="openFilePicker()"
         >
           <AppIcon name="image" :size="18" />
@@ -219,7 +220,7 @@ function submit() {
           v-if="props.allowFiles"
           type="button"
           class="icon-button rich-input__tool"
-          aria-label="Отправить файл"
+          :aria-label="t('chat.send_file')"
           @click="triggerShareFile"
         >
           <AppIcon name="paperclip" :size="18" />
@@ -238,7 +239,7 @@ function submit() {
           ref="editorRef"
           contenteditable="true"
           class="rich-input__editor"
-          data-placeholder="Написать сообщение..."
+          :data-placeholder="t('chat.write_a_message')"
           @paste="onPaste"
           @keydown="onKeyDown"
         />

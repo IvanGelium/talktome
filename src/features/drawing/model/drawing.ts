@@ -1,4 +1,5 @@
 import type { TabletopDrawingBrushSettings, TabletopDrawingDocument, TabletopDrawingLayer, TabletopDrawingOperation, TabletopDrawingStroke } from '@/features/tabletop/types/session'
+import { t } from '@/i18n'
 
 export const DRAWING_SURFACE_WIDTH = 1280
 export const DRAWING_SURFACE_HEIGHT = 960
@@ -25,7 +26,7 @@ export const DRAWING_UNDO_WINDOW = 100
 export function createBaseDrawingLayer(): TabletopDrawingLayer {
   return {
     id: DRAWING_BASE_LAYER_ID,
-    name: 'Основной',
+    name: t('drawing.main'),
     visible: true,
     opacity: 1,
   }

@@ -2,6 +2,7 @@
 import logoSymbol from '@/assets/brand/talktome-symbol.svg'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { t } from '@/i18n'
 import { useNavigationStore } from '@/store/useNavigationStore'
 
 const { openCall } = useNavigationStore()
@@ -14,52 +15,49 @@ const isTauri = '__TAURI_INTERNALS__' in window
       <header class="about-header">
         <div class="about-header__title">
           <img :src="logoSymbol" alt="" class="about-header__mark" draggable="false">
-          <h2>О проекте TalkToMe</h2>
+          <h2>{{ t('views.about_the_talktome_project') }}</h2>
         </div>
         <UiButton variant="ghost" size="sm" @click="openCall">
           <AppIcon name="x" :size="16" />
-          Закрыть
+          {{ t('common.close') }}
         </UiButton>
       </header>
 
       <p class="about-lead">
-        <strong>TalkToMe</strong> — приватный P2P-мессенджер для голосовых звонков, чатов и обмена файлами напрямую между участниками.
+        <strong>TalkToMe</strong> {{ t('views.is_a_private_p2p_messenger_for_voice_calls_chats_and_file') }}
       </p>
 
       <section class="about-section">
-        <h3>Как это работает и как пользоваться</h3>
+        <h3>{{ t('views.how_it_works_and_how_to_use_it') }}</h3>
         <ul class="about-list">
-          <li><strong>Без регистрации:</strong> при первом входе в браузере создаётся локальный криптографический паспорт (Ed25519). Вы можете сохранить его в файл в настройках, чтобы перенести профиль на другой ПК.</li>
-          <li><strong>Группы и комнаты:</strong> создайте группу в левой панели, скопируйте ссылку-приглашение и отправьте друзьям. Внутри группы доступны текстовые чаты и голосовые комнаты с демонстрацией экрана (60 FPS), совместным просмотром видео и игровым столом.</li>
-          <li><strong>Прямой обмен файлами:</strong> прикрепляйте файлы любого размера в чат - они передаются напрямую с вашего диска получателю.</li>
+          <li><strong>{{ t('views.without_registration') }}</strong> {{ t('views.when_you_first_log_in_to_the_browser_a_local_cryptographic') }}</li>
+          <li><strong>{{ t('views.groups_and_rooms') }}</strong> {{ t('views.create_a_group_in_the_left_panel_copy_the_invitation_link_and') }}</li>
+          <li><strong>{{ t('views.direct_file_sharing') }}</strong> {{ t('views.attach_files_of_any_size_to_the_chat_they_are_transferred') }}</li>
         </ul>
       </section>
 
       <!-- Блок скачивания десктоп-клиентов (показываем в веб-версии) -->
       <section v-if="!isTauri" class="about-section">
-        <h3>Десктоп-приложение (с работой в трее)</h3>
+        <h3>{{ t('views.desktop_application_with_work_in_the_tray') }}</h3>
         <div class="about-links">
           <a href="https://github.com/ivanGelium/talktome/releases/latest" download class="about-btn">
             <AppIcon name="download" :size="16" />
-            Скачать для Windows (.exe) и macOS (.dmg)
-          </a>
+            {{ t('views.download_for_windows_exe_and_macos_dmg') }} </a>
         </div>
       </section>
 
       <section class="about-section">
-        <h3>Обратная связь и поддержка проекта</h3>
+        <h3>{{ t('views.feedback_and_project_support') }}</h3>
         <p class="about-text">
-          Нашли ошибку, есть идеи по развитию или хотите поддержать разработку серверов и новых функций:
+          {{ t('views.found_a_bug_have_ideas_for_development_or_want_to_support_the') }}
         </p>
         <div class="about-links">
           <a href="mailto:ivangeliumsan@yandex.ru" class="about-btn">
             <AppIcon name="mail" :size="16" />
-            Написать автору
-          </a>
+            {{ t('views.write_to_the_author') }} </a>
           <a href="https://boosty.to/ivangelium/donate" target="_blank" rel="noopener noreferrer" class="about-btn about-btn--accent">
             <AppIcon name="heart" :size="16" />
-            Поддержать проект
-          </a>
+            {{ t('views.support_the_project') }} </a>
         </div>
       </section>
     </div>

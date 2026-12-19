@@ -15,6 +15,7 @@ import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePacke
 import { callUnreadKey, clearChatUnread } from '@/features/chat/unread'
 import { useGroupSession } from '@/features/groups/session'
 import { startHostingTabletop, stopTabletopNetworking } from '@/features/tabletop/net/session'
+import { t } from '@/i18n'
 import {
   acquireMicrophone,
   getProcessedStream,
@@ -116,9 +117,9 @@ export function useCallStore() {
     if (!state.activeSharerId)
       return ''
     if (state.activeSharerId === state.myPeerId) {
-      return `${profile.value?.nickname || 'Вы'} (Вы)`
+      return t('call.nickname_you', { name: (profile.value?.nickname || t('call.you')) })
     }
-    return state.peers[state.activeSharerId]?.nickname || 'Участник'
+    return state.peers[state.activeSharerId]?.nickname || t('call.member')
   })
 
   let appliedMicId: string | undefined
@@ -150,7 +151,7 @@ export function useCallStore() {
     }
     catch (err) {
       console.error(err)
-      state.errorMsg = 'Нет доступа к микрофону. Проверьте разрешения браузера.'
+      state.errorMsg = t('call.no_access_to_microphone_check_your_browser_permissions')
     }
   }
 
@@ -164,7 +165,7 @@ export function useCallStore() {
   function getMyPublicState(): PeerStatePayload {
     return {
       userId: profile.value?.id || 'unknown',
-      nickname: profile.value?.nickname || 'Аноним',
+      nickname: profile.value?.nickname || t('call.anonymous'),
       avatarId: profile.value?.avatarId || 'dog',
       isMuted: state.isMuted,
       isSharingScreen: state.isSharingScreen,
@@ -268,7 +269,7 @@ export function useCallStore() {
 
     const targetGroup = groups.value.find(group => group.id === params.groupId)
     if (!targetGroup || !identity.value) {
-      state.errorMsg = 'Группа или криптопаспорт не найдены'
+      state.errorMsg = t('call.group_or_crypto_passport_not_found')
       return
     }
 
@@ -302,10 +303,10 @@ export function useCallStore() {
     catch (error) {
       console.error('[Call] Не удалось подключиться к комнате:', error)
       leaveCall()
-      state.errorMsg = 'Не удалось подключиться к комнате'
+      state.errorMsg = t('call.failed_to_connect_to_the_room')
     }
   }
-  function startTabletop(title = 'Игровой стол') {
+  function startTabletop(title = t('call.gaming_table')) {
     if (!state.roomId)
       return
     if (state.isSharingScreen) {
@@ -329,7 +330,7 @@ export function useCallStore() {
     startHostingTabletop({
       sessionId: ttState.sessionId,
       hostPeerId: ttState.hostPeerId,
-      hostNickname: profile.value?.nickname ?? 'Мастер',
+      hostNickname: profile.value?.nickname ?? t('call.gm'),
       hostAvatarId: profile.value?.avatarId ?? 'dog',
     })
     sendTabletopState(ttState)
@@ -432,7 +433,7 @@ export function useCallStore() {
       }
       catch (err) {
         console.error('[Audio] Не удалось применить настройки микрофона:', err)
-        state.errorMsg = 'Не удалось переключить устройство микрофона'
+        state.errorMsg = t('call.failed_to_switch_microphone_device')
       }
     }
   }

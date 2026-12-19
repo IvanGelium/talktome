@@ -5,6 +5,7 @@ import type {
   ChipSideConfig,
 } from '@/features/tabletop/types/chipEditor'
 import type { Vec2 } from '@/types/basic'
+import { t } from '@/i18n'
 import { getShapeDef } from './shapesRegistry'
 
 function escapeXml(str: string): string {
@@ -244,7 +245,7 @@ export async function bakeSvgToBitmap(svgString: string, resolutionMultiplier = 
   const doc = parser.parseFromString(cleanSvg, 'image/svg+xml')
   const parserError = doc.querySelector('parsererror')
   if (parserError) {
-    throw new Error(`Невалидный SVG XML: ${parserError.textContent}`)
+    throw new Error(t('tabletop.invalid_svg_xml', { error: (parserError.textContent) }))
   }
 
   const blob = new Blob([cleanSvg], { type: 'image/svg+xml;charset=utf-8' })

@@ -9,13 +9,14 @@ import { reactive } from 'vue'
 import { createDrawingDocument } from '@/features/drawing/model/drawing'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { createDefaultLighting } from '@/features/tabletop/model/lighting'
+import { t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { GraphicsContext } from './renderer'
 
 export function createEmptyGamepack(): TabletopGamepack {
   return {
     id: crypto.randomUUID(),
-    name: 'Новый геймпак',
+    name: t('tabletop.new_game_pack'),
     description: '',
     coverAssetKey: '',
     version: '1.0.0',
@@ -147,7 +148,7 @@ class PackEditorController {
     this.state.selectedSceneFieldId = null
   }
 
-  addTeam(name = 'Новая команда', color = '#3b6ea5') {
+  addTeam(name = t('tabletop.new_team'), color = '#3b6ea5') {
     if (!this.state.pack)
       return
     this.state.pack.teams.push({

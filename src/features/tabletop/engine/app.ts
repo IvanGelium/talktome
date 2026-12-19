@@ -37,6 +37,7 @@ import {
   planMergeSelectedWithChip,
   planSplitStack,
 } from '@/features/tabletop/model/stackActions'
+import { t } from '@/i18n'
 import { assetVersions, mediaDbService } from '@/services/db/mediaDb'
 import { GraphicsContext } from './renderer'
 
@@ -49,7 +50,7 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
       if (blob)
         resolve(blob)
       else
-        reject(new Error('Не удалось запечь содержимое фрейма'))
+        reject(new Error(t('tabletop.failed_to_bake_frame_contents')))
     }, 'image/png')
   })
 }
@@ -418,10 +419,10 @@ class TabletopApplication {
   private nextDrawingLayerName(): string {
     const layers = this.state.session?.drawing.layers ?? []
     let number = layers.filter(layer => layer.id !== DRAWING_BASE_LAYER_ID).length + 1
-    let name = `Слой ${number}`
+    let name = t('tabletop.layer_number', { number })
     while (layers.some(layer => layer.name === name)) {
       number++
-      name = `Слой ${number}`
+      name = t('tabletop.layer_number', { number })
     }
     return name
   }
@@ -1249,7 +1250,7 @@ class TabletopApplication {
     })
   }
 
-  initNewSession(hostPeerId: string, hostNickname = 'Мастер', sessionId?: string, hostAvatarId = 'dog') {
+  initNewSession(hostPeerId: string, hostNickname = t('call.gm'), sessionId?: string, hostAvatarId = 'dog') {
     this.animations.clear()
     this.undoStack = []
     this.redoStack = []
@@ -1269,7 +1270,7 @@ class TabletopApplication {
 
   loadSavedSession(
     saved: TabletopSession,
-    hostNickname = this.state.localNickname || 'Мастер',
+    hostNickname = this.state.localNickname || t('call.gm'),
     hostAvatarId = 'dog',
   ): boolean {
     const current = this.state.session
@@ -1789,7 +1790,7 @@ class TabletopApplication {
         spawnedStacks.push({
           instanceId: crypto.randomUUID(),
           packInstanceId,
-          name: `Стопка ${first.kind}`,
+          name: t('tabletop.stack_label', { kind: (first.kind) }),
           entityType: first.entityType,
           kind: first.kind!,
           worldPos: { ...first.worldPos },
@@ -1929,7 +1930,7 @@ class TabletopApplication {
     const frame: TabletopFrame = {
       instanceId: crypto.randomUUID(),
       entityType: 'frame',
-      name: `Фрейм ${session.frames.length + 1}`,
+      name: t('tabletop.frame_number', { number: (session.frames.length + 1) }),
       worldPos: { x, y },
       size,
       rotation: 0,
@@ -1973,13 +1974,13 @@ class TabletopApplication {
     if (!text.trim())
       return false
     if (text.length > FRAME_TEXT_MAX_LENGTH)
-      throw new Error(`Текст длиннее ${FRAME_TEXT_MAX_LENGTH} символов`)
+      throw new Error(t('tabletop.frame_text_too_long', { count: (FRAME_TEXT_MAX_LENGTH) }))
     const { canvas, size } = renderFrameTextCanvas(text)
     const blob = await canvasToBlob(canvas)
     if (!this.state.session?.frames.some(item => item.instanceId === frameId))
       return false
     const assetKey = `frame-text-${crypto.randomUUID()}`
-    await mediaDbService.saveAsset(assetKey, `Текст ${frame.name}`, 'app', blob)
+    await mediaDbService.saveAsset(assetKey, t('tabletop.text_label', { name: (frame.name) }), 'app', blob)
     const applied = await this.dispatch({
       type: 'update_frame',
       id: frameId,
@@ -2001,7 +2002,7 @@ class TabletopApplication {
     if (!frame)
       return false
     if (!file.type.startsWith('image/'))
-      throw new Error('Буфер не содержит изображение')
+      throw new Error(t('tabletop.buffer_does_not_contain_image'))
     const bitmap = await createImageBitmap(file)
     try {
       const size = fitFrameToImage(bitmap.width, bitmap.height)
@@ -2014,7 +2015,7 @@ class TabletopApplication {
         canvas.height = Math.max(1, Math.round(bitmap.height * ratio))
         const ctx = canvas.getContext('2d')
         if (!ctx)
-          throw new Error('Canvas2D недоступен')
+          throw new Error(t('tabletop.canvas2d_is_not_available'))
         ctx.imageSmoothingQuality = 'high'
         ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
         contentBlob = await canvasToBlob(canvas)
@@ -2022,7 +2023,7 @@ class TabletopApplication {
       if (!this.state.session?.frames.some(item => item.instanceId === frameId))
         return false
       const assetKey = `frame-image-${crypto.randomUUID()}`
-      await mediaDbService.saveAsset(assetKey, `Изображение ${frame.name}`, 'app', contentBlob)
+      await mediaDbService.saveAsset(assetKey, t('tabletop.image_label', { name: (frame.name) }), 'app', contentBlob)
       const applied = await this.dispatch({
         type: 'update_frame',
         id: frameId,

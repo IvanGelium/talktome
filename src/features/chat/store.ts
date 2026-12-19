@@ -4,6 +4,7 @@ import { PacketCodec } from '@/core/codec'
 import { clearChatUnread, dmUnreadKey, groupTextUnreadKey } from '@/features/chat/unread'
 import { useDirectSession } from '@/features/direct/session'
 import { useGroupSession } from '@/features/groups/session'
+import { t } from '@/i18n'
 import { useUserStore } from '@/store/useUserStore'
 
 export type ChatContextMode = 'group-channel' | 'dm' | null
@@ -42,7 +43,7 @@ export function useChatStore() {
       const ch = userStore.activeGroup.value?.channels.find(c => c.id === state.activeChannelId)
       return ch
         ? `# ${ch.name}`
-        : 'Чат'
+        : t('chat.chat')
     }
     if (state.mode === 'dm' && state.activeFriendId) {
       const peer = userStore.peers.value.find(p => p.id === state.activeFriendId)

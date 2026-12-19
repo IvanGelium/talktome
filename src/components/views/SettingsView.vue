@@ -63,21 +63,27 @@ function handleAvatarFileChange(event: Event) {
   input.value = ''
 }
 
-const inputDevices = ref<SelectOption[]>([])
-const outputDevices = ref<SelectOption[]>([])
+const inputDevices = ref<Array<{ value: string, label: string }>>([])
+const outputDevices = ref<Array<{ value: string, label: string }>>([])
 const inputOptions = computed<SelectOption[]>(() => [
   {
     value: 'default',
     label: t('settings.audio.defaultDevice'),
   },
-  ...inputDevices.value,
+  ...inputDevices.value.map((device, index) => ({
+    value: device.value,
+    label: device.label || t('settings.audio.microphoneFallback', { number: index + 1 }),
+  })),
 ])
 const outputOptions = computed<SelectOption[]>(() => [
   {
     value: 'default',
     label: t('settings.audio.defaultDevice'),
   },
-  ...outputDevices.value,
+  ...outputDevices.value.map((device, index) => ({
+    value: device.value,
+    label: device.label || t('settings.audio.speakersFallback', { number: index + 1 }),
+  })),
 ])
 const localeOptions = computed(() => getLocaleOptions())
 const customLocales = computed(() => getCustomLocales())
@@ -90,10 +96,10 @@ onMounted(async () => {
     const devices = await navigator.mediaDevices.enumerateDevices()
     const inputs = devices
       .filter(d => d.kind === 'audioinput')
-      .map((d, i) => ({ value: d.deviceId, label: d.label || t('settings.audio.microphoneFallback', { number: i + 1 }) }))
+      .map(d => ({ value: d.deviceId, label: d.label }))
     const outputs = devices
       .filter(d => d.kind === 'audiooutput')
-      .map((d, i) => ({ value: d.deviceId, label: d.label || t('settings.audio.speakersFallback', { number: i + 1 }) }))
+      .map(d => ({ value: d.deviceId, label: d.label }))
 
     if (inputs.length)
       inputDevices.value = inputs

@@ -1,4 +1,6 @@
 <script setup vapor lang="ts" generic="T extends string | number | undefined">
+import { t } from '@/i18n'
+
 export interface SelectOption<V extends string | number = string | number> {
   value: V
   label: string
@@ -24,7 +26,7 @@ const model = defineModel<T>({ required: true })
         :class="{ 'ui-select__field--placeholder': model === undefined }"
       >
         <option v-if="placeholder !== undefined || model === undefined" :value="undefined" disabled>
-          {{ placeholder ?? 'Выберите значение' }}
+          {{ placeholder ?? t('ui.select_value') }}
         </option>
         <option v-for="opt in options" :key="opt.value" :value="opt.value">
           {{ opt.label }}

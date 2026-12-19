@@ -15,6 +15,7 @@ import {
   joinTabletopSession,
   stopTabletopNetworking,
 } from '@/features/tabletop/net/session'
+import { t } from '@/i18n'
 import {
   applySpeakerToElement,
   getProcessedStream,
@@ -68,7 +69,9 @@ export async function connectCallRoom(
   const channel = targetGroup.channels.find(item => item.id === params.roomId)
   state.groupId = targetGroup.id
   state.roomId = params.roomId
-  state.roomName = params.roomName || channel?.name || `Комната #${params.roomId.slice(0, 6)}`
+  state.roomName = params.roomName || channel?.name || t('call.room_number', {
+    id: (params.roomId.slice(0, 6)),
+  })
   state.isMuted = false
   setMuted(false)
 
@@ -102,7 +105,7 @@ export async function connectCallRoom(
           state.peers[peerId] = {
             peerId,
             userId: peerId,
-            nickname: 'Подключение...',
+            nickname: t('call.connection'),
             avatarId: 'dog',
             isSpeaking: false,
             isMuted: false,
@@ -125,7 +128,7 @@ export async function connectCallRoom(
         if (handleTabletopPeerLeave(peerId)) {
           state.tabletop = null
           state.isTabletopMinimized = false
-          toast.show('Мастер покинул стол. Игровая сессия завершена', 'error')
+          toast.show(t('call.the_gm_left_the_table_game_session_ended'), 'error')
         }
       },
       onPeerStateUpdate: (peerId, data) => {
@@ -216,7 +219,7 @@ export async function connectCallRoom(
             sessionId: tabletop.sessionId,
             hostPeerId: tabletop.hostPeerId,
             localPeerId: profile.value?.id ?? state.myPeerId ?? 'local',
-            localNickname: profile.value?.nickname ?? 'Игрок',
+            localNickname: profile.value?.nickname ?? t('call.player'),
             localAvatarId: profile.value?.avatarId ?? 'dog',
           })
         }

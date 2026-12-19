@@ -15,6 +15,7 @@ import {
   unreadCounts,
 } from '@/features/chat/unread'
 import { useGroupSession } from '@/features/groups/session'
+import { t } from '@/i18n'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
@@ -106,7 +107,7 @@ async function handleJoinFromClipboard() {
     text = await navigator.clipboard.readText()
   }
   catch {
-    toast.show('Не удалось прочитать буфер обмена', 'error')
+    toast.show(t('groups.failed_to_read_clipboard'), 'error')
     return
   }
 
@@ -116,11 +117,11 @@ async function handleJoinFromClipboard() {
   }
   catch {}
   if (!group) {
-    toast.show('В буфере нет подходящей ссылки-приглашения', 'error')
+    toast.show(t('groups.there_is_no_suitable_invitation_link_in_the_buffer'), 'error')
     return
   }
 
-  toast.show(`Вы вошли в группу «${group.name}»`, 'success')
+  toast.show(t('groups.joined_group', { name: (group.name) }), 'success')
   const firstText = group.channels.find(channel => channel.kind === 'text')
   if (firstText) {
     await chatStore.openGroupTextChannel(group.id, firstText.id)
@@ -181,7 +182,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
     return {
       id: memberId,
       nickname: isMe
-        ? `${userStore.profile.value?.nickname} (Вы)`
+        ? t('groups.nickname_you', { name: (userStore.profile.value?.nickname) })
         : (onlineInfo?.nickname || savedInfo?.nickname || `User_${memberId.slice(0, 6)}`),
       avatarId: isMe
         ? (userStore.profile.value?.avatarId || 'dog')
@@ -199,13 +200,13 @@ function getGroupMembersDisplay(group: GroupRecord) {
       <div v-if="!sidebarCollapsed" class="sidebar-create-actions">
         <UiButton variant="primary" block @click="openGroupSettings(null)">
           <AppIcon name="plus" size="16" />
-          Новая группа
+          {{ t('groups.new_group') }}
         </UiButton>
         <button
           type="button"
           class="icon-button sidebar-invite-button"
-          title="Войти по ссылке из буфера обмена"
-          aria-label="Войти по ссылке из буфера обмена"
+          :title="t('groups.login_using_the_link_from_the_clipboard')"
+          :aria-label="t('groups.login_using_the_link_from_the_clipboard')"
           @click="handleJoinFromClipboard"
         >
           <AppIcon name="link" size="20" />
@@ -214,8 +215,8 @@ function getGroupMembersDisplay(group: GroupRecord) {
       <button
         type="button"
         class="icon-button sidebar-toggle"
-        :title="sidebarCollapsed ? 'Развернуть сайдбар' : 'Свернуть сайдбар'"
-        :aria-label="sidebarCollapsed ? 'Развернуть сайдбар' : 'Свернуть сайдбар'"
+        :title="sidebarCollapsed ? t('groups.expand_sidebar') : t('groups.collapse_sidebar')"
+        :aria-label="sidebarCollapsed ? t('groups.expand_sidebar') : t('groups.collapse_sidebar')"
         @click="toggleSidebar"
       >
         <AppIcon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="18" />
@@ -245,7 +246,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
 
     <!-- Секция Групп (Аккордеоны) -->
     <div v-if="!sidebarCollapsed && userStore.groups.value.length" class="sidebar-section">
-      <span class="sidebar-section__title">Группы</span>
+      <span class="sidebar-section__title">{{ t('groups.groups') }}</span>
 
       <div v-for="group in userStore.groups.value" :key="group.id" class="group-accordion">
         <div
@@ -292,7 +293,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
         <div v-if="expandedGroups[group.id]" class="group-body">
           <!-- Подраздел: Чаты -->
           <div class="group-sub">
-            <span class="group-sub__label">Чаты</span>
+            <span class="group-sub__label">{{ t('groups.chats') }}</span>
             <div
               v-for="ch in group.channels.filter(c => c.kind === 'text')"
               :key="ch.id"
@@ -315,7 +316,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
 
           <!-- Подраздел: Звонки -->
           <div class="group-sub">
-            <span class="group-sub__label">Звонки</span>
+            <span class="group-sub__label">{{ t('groups.calls') }}</span>
             <div
               v-for="ch in group.channels.filter(c => c.kind === 'voice')"
               :key="ch.id"
@@ -359,7 +360,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
 
           <!-- Подраздел: Участники группы -->
           <div class="group-sub">
-            <span class="group-sub__label">Участники</span>
+            <span class="group-sub__label">{{ t('groups.participants') }}</span>
             <div
               v-for="member in getGroupMembersDisplay(group)"
               :key="member.id"
@@ -396,7 +397,7 @@ function getGroupMembersDisplay(group: GroupRecord) {
 
     <!-- Библиотека сохраненных пиров -->
     <div v-if="!sidebarCollapsed && userStore.peers.value.length" class="sidebar-section">
-      <span class="sidebar-section__title">Библиотека пиров</span>
+      <span class="sidebar-section__title">{{ t('groups.peer_library') }}</span>
       <div
         v-for="friend in userStore.peers.value"
         :key="friend.id"

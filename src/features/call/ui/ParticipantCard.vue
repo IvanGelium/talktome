@@ -2,6 +2,7 @@
 import type { CallParticipant } from '@/types/call'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
+import { t } from '@/i18n'
 
 const props = defineProps<{
   participant: CallParticipant
@@ -35,7 +36,7 @@ function onRightClick(e: MouseEvent) {
     <div class="participant-card__badge">
       <span class="participant-card__name">
         {{ participant.nickname }}
-        <span v-if="participant.isLocal" class="participant-card__you">(Вы)</span>
+        <span v-if="participant.isLocal" class="participant-card__you">{{ t('call.you_2') }}</span>
       </span>
       <AppIcon v-if="participant.isMuted" class="participant-card__muted-icon" name="MicOff" size="14" />
     </div>

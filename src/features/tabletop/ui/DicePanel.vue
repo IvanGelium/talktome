@@ -5,6 +5,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
+import { t } from '@/i18n'
 
 const isOpen = ref(false)
 const pool = ref<DiceGroup[]>([])
@@ -83,7 +84,7 @@ function handleSaveAsPreset() {
     <div class="dice-header-bar">
       <button class="toggle-btn" @click="isOpen = !isOpen">
         <AppIcon name="dices" />
-        <span>Кубики</span>
+        <span>{{ t('tabletop.dice') }}</span>
       </button>
 
       <div v-if="latestRoll && !isOpen" class="last-roll-pill" @click="isOpen = true">
@@ -96,7 +97,7 @@ function handleSaveAsPreset() {
     <div v-if="isOpen" class="dice-popover">
       <!-- 1. Быстрые пресеты стола -->
       <div v-if="presets.length > 0" class="section">
-        <span class="section-title">Пресеты бросков</span>
+        <span class="section-title">{{ t('tabletop.roll_presets') }}</span>
         <div class="presets-list">
           <div v-for="pr in presets" :key="pr.id" class="preset-chip">
             <button class="preset-run-btn" @click="handleRollPreset(pr)">
@@ -111,7 +112,7 @@ function handleSaveAsPreset() {
 
       <!-- 2. Выбор кубиков -->
       <div class="section">
-        <span class="section-title">Добавить кубик</span>
+        <span class="section-title">{{ t('tabletop.add_die') }}</span>
         <div class="dice-grid">
           <button
             v-for="die in STANDARD_DICE_TYPES"
@@ -130,7 +131,7 @@ function handleSaveAsPreset() {
               v-for="g in pool"
               :key="String(g.die)"
               class="pool-tag"
-              title="Нажмите, чтобы убрать 1 кубик"
+              :title="t('tabletop.click_to_remove_1_die')"
               @click="decrementDieInPool(g.die)"
             >
               {{ g.count }}d{{ g.die }}
@@ -139,15 +140,15 @@ function handleSaveAsPreset() {
 
           <div class="pool-controls">
             <label class="mod-label">
-              <span>Мод:</span>
+              <span>{{ t('tabletop.mod') }}</span>
               <input v-model.number="modifier" type="number" class="mod-input">
             </label>
 
             <button class="text-btn" @click="showSavePreset = !showSavePreset">
-              + Пресет
+              {{ t('tabletop.preset') }}
             </button>
             <button class="text-btn danger" @click="clearPool">
-              Очистить
+              {{ t('tabletop.clear') }}
             </button>
           </div>
 
@@ -156,25 +157,25 @@ function handleSaveAsPreset() {
               v-model="presetNameInput"
               type="text"
               class="preset-input"
-              placeholder="Название пресета (напр. 5d6)"
+              :placeholder="t('tabletop.preset_name_eg_5d6')"
             >
             <UiButton theme="tabletop" @click="handleSaveAsPreset">
-              ОК
+              {{ t('tabletop.ok') }}
             </UiButton>
           </div>
 
           <UiButton theme="tabletop" class="roll-submit-btn" @click="handleRollPool">
-            Бросить ({{ formatFormula(pool, modifier) }})
+            {{ t('tabletop.roll') }}{{ formatFormula(pool, modifier) }})
           </UiButton>
         </div>
       </div>
 
       <!-- 3. История бросков -->
       <div class="section history-section">
-        <span class="section-title">История ({{ history.length }})</span>
+        <span class="section-title">{{ t('tabletop.history_2') }}{{ history.length }})</span>
 
         <div v-if="history.length === 0" class="empty-hint">
-          Бросков пока не было
+          {{ t('tabletop.no_rolls_yet') }}
         </div>
 
         <div v-else class="history-list">

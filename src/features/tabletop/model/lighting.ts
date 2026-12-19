@@ -1,5 +1,7 @@
 import type { TabletopLightingConfig, TabletopLightSettings } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
+import { computed } from 'vue'
+import { t } from '@/i18n'
 
 export const TABLETOP_MAX_LIGHTS = 5
 export const LIGHT_HEIGHT_MIN = 4
@@ -11,12 +13,24 @@ export const SHADOW_SAMPLES_MIN = 8
 export const SHADOW_SAMPLES_MAX = 160
 export const DEFAULT_SHADOW_SAMPLES = 64
 
-export const LIGHT_FLICKER_OPTIONS: Array<{ label: string, value: TabletopLightSettings['flicker'] }> = [
-  { label: 'Ровный', value: 'steady' },
-  { label: 'Свеча', value: 'candle' },
-  { label: 'Факел', value: 'torch' },
-  { label: 'Старая лампа', value: 'lamp' },
-]
+export const LIGHT_FLICKER_OPTIONS = computed<Array<{ label: string, value: TabletopLightSettings['flicker'] }>>(() => [
+  {
+    label: t('tabletop.steady'),
+    value: 'steady',
+  },
+  {
+    label: t('tabletop.candle'),
+    value: 'candle',
+  },
+  {
+    label: t('tabletop.torch'),
+    value: 'torch',
+  },
+  {
+    label: t('tabletop.old_lamp'),
+    value: 'lamp',
+  },
+])
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))

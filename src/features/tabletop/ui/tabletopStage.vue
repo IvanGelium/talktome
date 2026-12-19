@@ -20,6 +20,7 @@ import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
 import HandTray from '@/features/tabletop/ui/HandTray.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
 import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
+import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { useUserStore } from '@/store/useUserStore'
 
@@ -64,14 +65,14 @@ const singleEntityOptions = computed(() => {
   for (const pack of availablePacks.value) {
     for (const template of pack.fieldTemplates ?? []) {
       options.push({
-        label: `${pack.name} → поле «${template.name}»`,
+        label: t('tabletop.pack_to_field', { pack: (pack.name), field: (template.name) }),
         value: `field|${pack.id}|${template.id}`,
       })
     }
     for (const template of pack.chips ?? []) {
       const kind = template.entityType === 'card'
-        ? 'карта'
-        : 'фишка'
+        ? t('tabletop.card_2')
+        : t('tabletop.chip_2')
       options.push({
         label: `${pack.name} → ${kind} «${template.name}»`,
         value: `chip|${pack.id}|${template.id}`,
@@ -88,7 +89,7 @@ const connectedPlayers = computed(() => {
       ]
     : []
   for (const peer of Object.values(callStore.state.peers)) {
-    if (peer.nickname === 'Подключение...')
+    if (peer.nickname === t('call.connection'))
       continue
     if (!list.some(item => item.peerId === peer.peerId))
       list.push({ peerId: peer.peerId, nickname: peer.nickname, avatarId: peer.avatarId })
@@ -118,7 +119,7 @@ function formatSessionDate(timestamp: number): string {
   const date = new Date(timestamp)
   if (Number.isNaN(date.getTime()))
     return ''
-  return date.toLocaleString('ru-RU', {
+  return date.toLocaleString(localeState.current, {
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
@@ -194,11 +195,11 @@ async function saveCurrentSession() {
     await tabletopDbService.saveSession(session)
     if (showLoadSessions.value)
       savedSessions.value = await tabletopDbService.getAllSessions()
-    toast.show('Сессия сохранена', 'success')
+    toast.show(t('tabletop.session_saved'), 'success')
   }
   catch (error) {
     console.error('[Tabletop] Не удалось сохранить сессию:', error)
-    toast.show('Не удалось сохранить сессию', 'error')
+    toast.show(t('tabletop.failed_to_save_session'), 'error')
   }
   finally {
     sessionBusy.value = false
@@ -219,7 +220,7 @@ async function toggleSessionLoader() {
   }
   catch (error) {
     console.error('[Tabletop] Не удалось прочитать сохранённые сессии:', error)
-    toast.show('Не удалось открыть список сессий', 'error')
+    toast.show(t('tabletop.failed_to_open_session_list'), 'error')
   }
   finally {
     sessionBusy.value = false
@@ -242,10 +243,10 @@ async function confirmSessionLoad() {
   try {
     if (!TtApp.loadSavedSession(
       saved,
-      userStore.profile.value?.nickname ?? 'Мастер',
+      userStore.profile.value?.nickname ?? t('call.gm'),
       userStore.profile.value?.avatarId ?? 'dog',
     )) {
-      throw new Error('Некорректная сохранённая сессия')
+      throw new Error(t('tabletop.incorrect_saved_session'))
     }
     notifyTabletopSessionReloaded()
     selectedFieldId.value = null
@@ -253,11 +254,11 @@ async function confirmSessionLoad() {
     showLoadSessions.value = false
     showSettings.value = false
     pendingSessionLoad.value = null
-    toast.show('Сессия загружена', 'success')
+    toast.show(t('tabletop.session_loaded'), 'success')
   }
   catch (error) {
     console.error('[Tabletop] Не удалось загрузить сессию:', error)
-    toast.show('Не удалось загрузить сессию', 'error')
+    toast.show(t('tabletop.failed_to_load_session'), 'error')
   }
   finally {
     sessionBusy.value = false
@@ -371,23 +372,23 @@ async function handleFramePaste(event: ClipboardEvent) {
     if (file) {
       const applied = await TtApp.pasteFrameImage(frame.instanceId, file)
       if (applied)
-        toast.show('Изображение вставлено во фрейм', 'success')
+        toast.show(t('tabletop.the_image_is_inserted_into_the_frame'), 'success')
       else
-        toast.show('Не удалось вставить изображение', 'error')
+        toast.show(t('tabletop.failed_to_insert_image'), 'error')
     }
     else {
       const applied = await TtApp.pasteFrameText(frame.instanceId, text)
       if (applied)
-        toast.show('Текст вставлен во фрейм', 'success')
+        toast.show(t('tabletop.text_inserted_into_frame'), 'success')
       else
-        toast.show('Не удалось вставить текст', 'error')
+        toast.show(t('tabletop.failed_to_paste_text'), 'error')
     }
   }
   catch (error) {
     console.error('[Tabletop] Не удалось вставить содержимое во фрейм:', error)
     toast.show(error instanceof Error
       ? error.message
-      : 'Не удалось вставить содержимое', 'error')
+      : t('tabletop.failed_to_paste_content'), 'error')
   }
   finally {
     framePasteBusy.value = false
@@ -553,7 +554,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       :class="{ 'tabletop-canvas--paint': TtApp.state.activeTool === 'paint' }"
     />
     <div v-if="!TtApp.state.session" class="tabletop-waiting">
-      Ожидание состояния стола…
+      {{ t('tabletop.waiting_for_table_status') }}
     </div>
 
     <div v-if="TtApp.state.session && gameInterfaceVisible" class="tabletop-topbar">
@@ -564,13 +565,13 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
         :aria-expanded="showSettings"
         @click="toggleSettings"
       >
-        Мастер
+        {{ t('call.gm') }}
       </button>
       <button
         type="button"
         class="fullscreen-icon-button"
-        title="На весь экран"
-        aria-label="На весь экран"
+        :title="t('tabletop.full_screen')"
+        :aria-label="t('tabletop.full_screen')"
         @click="TtApp.toggleFullscreen"
       >
         <AppIcon name="maximize" :size="19" />
@@ -583,86 +584,85 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     >
       <aside class="artist-dock artist-dock--left" @pointerdown.stop>
         <div class="artist-dock__head">
-          <strong>Художник</strong>
+          <strong>{{ t('tabletop.artist') }}</strong>
           <button
             type="button"
             class="artist-exit"
-            title="К игровому столу (1)"
+            :title="t('tabletop.to_the_game_table_1')"
             @click="TtApp.setActiveTool('hand')"
           >
-            К столу
+            {{ t('tabletop.to_the_table') }}
           </button>
         </div>
 
         <div class="artist-section-label">
-          Инструмент
+          {{ t('tabletop.tool') }}
         </div>
-        <div class="artist-tool-grid" role="group" aria-label="Инструменты рисования">
+        <div class="artist-tool-grid" role="group" :aria-label="t('tabletop.drawing_tools')">
           <button
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'pencil' }"
-            title="Карандаш — B"
+            :title="t('tabletop.pencil_b')"
             @click="TtApp.setDrawingTool('pencil')"
           >
-            Карандаш
+            {{ t('tabletop.pencil') }}
           </button>
           <button
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'eraser' }"
-            title="Ластик — E"
+            :title="t('tabletop.eraser_e')"
             @click="TtApp.setDrawingTool('eraser')"
           >
-            Ластик
+            {{ t('tabletop.eraser') }}
           </button>
           <button
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'smudge' }"
-            title="Smudge — S; смешивает цвета под кистью"
+            :title="t('tabletop.smudge_s_mixes_colors_under_the_brush')"
             @click="TtApp.setDrawingTool('smudge')"
           >
-            Смаз
+            {{ t('tabletop.smudge') }}
           </button>
           <button
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'fill' }"
-            title="Заливка — G; замкнутая область"
+            :title="t('tabletop.fill_g_closed_area')"
             @click="TtApp.setDrawingTool('fill')"
           >
-            Заливка
+            {{ t('tabletop.fill') }}
           </button>
           <button
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'lasso' }"
-            title="Лассо — L"
+            :title="t('tabletop.lasso_l')"
             @click="TtApp.setDrawingTool('lasso')"
           >
-            Лассо
+            {{ t('tabletop.lasso') }}
           </button>
           <button
             type="button"
             class="artist-tool"
             :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'eyedropper' }"
-            title="Пипетка — I; взять цвет с рисунка"
+            :title="t('tabletop.eyedropper_i_pick_a_color_from_the_drawing')"
             @click="TtApp.setDrawingTool('eyedropper')"
           >
-            Пипетка
+            {{ t('tabletop.eyedropper') }}
           </button>
         </div>
         <div class="artist-note">
-          B — карандаш, E — ластик, S — смаз, G — заливка, L — лассо, I — пипетка.
-          [ / ] — размер кисти, Ctrl/Cmd+N — новый слой.
+          {{ t('tabletop.b_pencil_e_eraser_s_smear_g_fill_l_lasso_i_eyedropper_brush') }}
         </div>
 
         <div class="artist-section-label">
-          Цвет и кисть
+          {{ t('tabletop.color_and_brush') }}
         </div>
         <label class="artist-field artist-field--color">
-          <span>Цвет</span>
+          <span>{{ t('tabletop.color') }}</span>
           <span class="artist-color-row">
             <input
               type="color"
@@ -674,7 +674,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           </span>
         </label>
         <label class="artist-field">
-          <span>Размер <b>{{ Math.round(TtApp.state.drawingBrush.size) }}</b></span>
+          <span>{{ t('tabletop.size') }} <b>{{ Math.round(TtApp.state.drawingBrush.size) }}</b></span>
           <input
             type="range"
             :min="MIN_DRAWING_BRUSH_SIZE"
@@ -686,7 +686,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           >
         </label>
         <label class="artist-field">
-          <span>Жёсткость <b>{{ Math.round(TtApp.state.drawingBrush.hardness * 100) }}%</b></span>
+          <span>{{ t('tabletop.hardness') }} <b>{{ Math.round(TtApp.state.drawingBrush.hardness * 100) }}%</b></span>
           <input
             type="range"
             min="0"
@@ -698,7 +698,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           >
         </label>
         <label class="artist-field">
-          <span>Непрозрачность <b>{{ Math.round(TtApp.state.drawingBrush.opacity * 100) }}%</b></span>
+          <span>{{ t('tabletop.opacity') }} <b>{{ Math.round(TtApp.state.drawingBrush.opacity * 100) }}%</b></span>
           <input
             type="range"
             min="0.05"
@@ -710,7 +710,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           >
         </label>
         <label class="artist-field">
-          <span>Стабилизация <b>{{ Math.round((TtApp.state.drawingBrush.stabilization ?? 0) * 100) }}%</b></span>
+          <span>{{ t('tabletop.stabilization') }} <b>{{ Math.round((TtApp.state.drawingBrush.stabilization ?? 0) * 100) }}%</b></span>
           <input
             type="range"
             min="0"
@@ -723,7 +723,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
         </label>
 
         <label v-if="TtApp.state.drawingTool === 'fill'" class="artist-field">
-          <span>Допуск заливки <b>{{ Math.round(TtApp.state.drawingFillTolerance * 100) }}%</b></span>
+          <span>{{ t('tabletop.fill_tolerance') }} <b>{{ Math.round(TtApp.state.drawingFillTolerance * 100) }}%</b></span>
           <input
             type="range"
             min="0"
@@ -734,39 +734,37 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           >
         </label>
         <div v-if="TtApp.state.drawingTool === 'smudge'" class="artist-hint">
-          Смаз смешивает цвета существующего рисунка. Непрозрачность управляет силой смешивания.
+          {{ t('tabletop.the_smear_blends_the_colors_of_the_existing_design_opacity') }}
         </div>
         <div v-if="TtApp.state.drawingTool === 'lasso'" class="artist-hint">
-          Обведите область. Затем тяните внутри — перемещение, за угловые ручки — масштаб,
-          за оранжевую ручку — поворот. После обводки выделение остаётся активной областью:
-          кисти рисуют только внутри неё. Esc снимает выделение.
+          {{ t('tabletop.circle_the_area_then_pull_inside_move_on_the_corner_handles') }}
         </div>
         <button
           type="button"
           class="artist-action artist-clear-selection"
-          title="Снять выделение (Esc)"
+          :title="t('tabletop.deselect_esc')"
           @click="TtApp.clearDrawingSelection()"
         >
-          Снять выделение
+          {{ t('tabletop.deselect') }}
         </button>
       </aside>
 
       <aside class="artist-dock artist-dock--right" @pointerdown.stop>
         <div class="artist-section-label">
-          История
+          {{ t('tabletop.history') }}
         </div>
         <div class="artist-history">
-          <button type="button" class="artist-action" title="Отменить (Ctrl/Cmd+Z)" @click="TtApp.undo()">
-            Отменить
+          <button type="button" class="artist-action" :title="t('tabletop.undo_ctrl_cmd_z')" @click="TtApp.undo()">
+            {{ t('tabletop.undo') }}
           </button>
-          <button type="button" class="artist-action" title="Повторить (Ctrl/Cmd+Shift+Z)" @click="TtApp.redo()">
-            Повторить
+          <button type="button" class="artist-action" :title="t('tabletop.redo_ctrl_cmd_shift_z')" @click="TtApp.redo()">
+            {{ t('chat.redo') }}
           </button>
         </div>
 
         <div class="artist-layers-head">
           <div class="artist-section-label">
-            Слои
+            {{ t('tabletop.layers') }}
           </div>
           <span class="artist-layers-count">
             {{ TtApp.state.session.drawing.layers.length }} / {{ TtApp.state.session.drawing.maxLayers }}
@@ -775,7 +773,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             type="button"
             class="artist-plus"
             :disabled="TtApp.state.session.drawing.layers.length >= TtApp.state.session.drawing.maxLayers"
-            title="Новый слой — Ctrl/Cmd+N (добавится выше активного)"
+            :title="t('tabletop.new_layer_ctrl_cmd_n_will_be_added_above_the_active_one')"
             @click="TtApp.addDrawingLayer()"
           >
             +
@@ -794,20 +792,20 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 type="checkbox"
                 class="artist-layer__visible"
                 :checked="layer.visible"
-                title="Видимость слоя"
+                :title="t('tabletop.layer_visibility')"
                 @change="onDrawingLayerVisibilityChange(layer.id, $event)"
               >
               <input
                 class="artist-layer__name"
                 :value="layer.name"
                 maxlength="40"
-                aria-label="Имя слоя"
+                :aria-label="t('tabletop.layer_name')"
                 @change="renameDrawingLayer(layer.id, $event)"
               >
               <button
                 type="button"
                 class="artist-layer__icon"
-                title="Переместить слой выше"
+                :title="t('tabletop.move_layer_higher')"
                 :disabled="layerIndex === 0"
                 @click.stop="TtApp.moveDrawingLayer(layer.id, 'up')"
               >
@@ -816,7 +814,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
               <button
                 type="button"
                 class="artist-layer__icon"
-                title="Переместить слой ниже"
+                :title="t('tabletop.move_layer_below')"
                 :disabled="layerIndex === artLayers.length - 1"
                 @click.stop="TtApp.moveDrawingLayer(layer.id, 'down')"
               >
@@ -825,7 +823,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
               <button
                 type="button"
                 class="artist-layer__icon artist-layer__delete"
-                title="Удалить слой (базовый удалить нельзя)"
+                :title="t('tabletop.delete_a_layer_the_base_layer_cannot_be_deleted')"
                 :disabled="!TtApp.canRemoveDrawingLayer(layer.id)"
                 @click.stop="TtApp.removeDrawingLayer(layer.id)"
               >
@@ -833,7 +831,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
               </button>
             </div>
             <label class="artist-layer__opacity">
-              <span>Прозрачность</span>
+              <span>{{ t('tabletop.transparency') }}</span>
               <input
                 type="range"
                 min="0"
@@ -847,7 +845,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           </div>
         </div>
         <div class="artist-note">
-          Базовый слой остаётся всегда. Остальные слои можно удалить вместе с содержимым.
+          {{ t('tabletop.the_base_layer_always_remains_the_remaining_layers_can_be') }}
         </div>
       </aside>
     </div>
@@ -865,28 +863,28 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             :disabled="!isHost"
           >
             <div v-if="!isHost" class="readonly-hint">
-              Настройки изменяет только мастер стола
+              {{ t('tabletop.settings_can_only_be_changed_by_the_table_gm') }}
             </div>
 
             <details class="drawer-accordion" open>
               <summary class="drawer-accordion__summary">
-                <span class="drawer-accordion__label">Сессия</span>
+                <span class="drawer-accordion__label">{{ t('tabletop.session') }}</span>
                 <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
               </summary>
               <div class="drawer-accordion__body">
                 <div class="session-actions">
                   <UiButton theme="tabletop" :disabled="sessionBusy" @click="saveCurrentSession">
                     <AppIcon name="download" :size="14" />
-                    Сохранить сессию
+                    {{ t('tabletop.save_session') }}
                   </UiButton>
                   <UiButton theme="tabletop" :disabled="sessionBusy" @click="toggleSessionLoader">
                     <AppIcon name="upload" :size="14" />
-                    Загрузить сессию
+                    {{ t('tabletop.load_session') }}
                   </UiButton>
                 </div>
                 <div v-if="showLoadSessions" class="saved-sessions">
                   <div v-if="savedSessions.length === 0" class="empty-hint">
-                    Сохранённых сессий нет
+                    {{ t('tabletop.there_are_no_saved_sessions') }}
                   </div>
                   <button
                     v-for="savedSession in savedSessions"
@@ -904,7 +902,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
             <details class="drawer-accordion">
               <summary class="drawer-accordion__summary">
-                <span class="drawer-accordion__label">Игроки</span>
+                <span class="drawer-accordion__label">{{ t('tabletop.players') }}</span>
                 <span class="players-count">
                   {{ TtApp.state.session.playerSlots.filter(slot => slot.peerId).length }} / 10
                 </span>
@@ -930,7 +928,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                         @change="assignSlot(slot.slotId, $event)"
                       >
                         <option value="">
-                          — свободно —
+                          {{ t('tabletop.free') }}
                         </option>
                         <option
                           v-for="player in connectedPlayers"
@@ -943,7 +941,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                           v-if="slot.peerId && !isPlayerConnected(slot.peerId)"
                           :value="slot.peerId"
                         >
-                          {{ slot.nickname }} (нет на связи)
+                          {{ slot.nickname }} {{ t('tabletop.offline') }}
                         </option>
                       </select>
                       <select
@@ -954,7 +952,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                         @change="setSlotTeam(slot.slotId, $event)"
                       >
                         <option value="">
-                          Без команды
+                          {{ t('tabletop.without_a_team') }}
                         </option>
                         <option
                           v-for="team in TtApp.state.session.teams"
@@ -972,7 +970,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
             <details class="drawer-accordion">
               <summary class="drawer-accordion__summary">
-                <span class="drawer-accordion__label">Стол</span>
+                <span class="drawer-accordion__label">{{ t('tabletop.table') }}</span>
                 <span class="players-count">
                   {{ TtApp.state.session.worldSize.x }}×{{ TtApp.state.session.worldSize.y }}
                 </span>
@@ -981,7 +979,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
               <div class="drawer-accordion__body">
                 <!-- Размеры и цвета стола -->
                 <div class="field-group">
-                  <span class="field-label">Ширина: {{ TtApp.state.session.worldSize.x }}</span>
+                  <span class="field-label">{{ t('tabletop.width_2') }} {{ TtApp.state.session.worldSize.x }}</span>
                   <UiSlider
                     :model-value="TtApp.state.session.worldSize.x"
                     theme="tabletop"
@@ -993,7 +991,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 </div>
 
                 <div class="field-group">
-                  <span class="field-label">Высота: {{ TtApp.state.session.worldSize.y }}</span>
+                  <span class="field-label">{{ t('tabletop.height_2') }} {{ TtApp.state.session.worldSize.y }}</span>
                   <UiSlider
                     :model-value="TtApp.state.session.worldSize.y"
                     theme="tabletop"
@@ -1005,7 +1003,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 </div>
 
                 <div class="color-row">
-                  <span class="field-label">Цвет стола</span>
+                  <span class="field-label">{{ t('tabletop.table_color') }}</span>
                   <input
                     :value="TtApp.state.session.baseColor"
                     type="color"
@@ -1015,7 +1013,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 </div>
 
                 <div class="color-row">
-                  <span class="field-label">Цвет фона (мир)</span>
+                  <span class="field-label">{{ t('tabletop.background_color_world') }}</span>
                   <input
                     :value="TtApp.state.session.outColor"
                     type="color"
@@ -1028,17 +1026,17 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
             <details class="drawer-accordion">
               <summary class="drawer-accordion__summary">
-                <span class="drawer-accordion__label">Освещение</span>
+                <span class="drawer-accordion__label">{{ t('tabletop.lighting') }}</span>
                 <span class="players-count">
                   {{ TtApp.state.session.lighting.enabled
-                    ? `${TtApp.state.session.lighting.lights.filter(light => light.enabled).length} вкл.`
-                    : 'выкл.' }}
+                    ? t('tabletop.lights_on_count', { count: (TtApp.state.session.lighting.lights.filter(light => light.enabled).length) })
+                    : t('tabletop.off_3') }}
                 </span>
                 <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
               </summary>
               <div class="drawer-accordion__body">
                 <div class="color-row">
-                  <span class="field-label">Включить освещение</span>
+                  <span class="field-label">{{ t('tabletop.turn_on_lighting') }}</span>
                   <UiToggle
                     :model-value="TtApp.state.session.lighting.enabled"
                     theme="tabletop"
@@ -1048,7 +1046,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
                 <div class="field-group">
                   <UiSlider
-                    label="Базовая яркость"
+                    :label="t('tabletop.base_brightness')"
                     :model-value="TtApp.state.session.lighting.ambient"
                     theme="tabletop"
                     :min="0"
@@ -1060,7 +1058,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
                 <div class="field-group">
                   <UiSlider
-                    label="Сэмплов на тень"
+                    :label="t('tabletop.samples_on_the_shadow')"
                     :model-value="TtApp.state.session.lighting.shadowSamples ?? 64"
                     theme="tabletop"
                     :min="8"
@@ -1078,7 +1076,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     class="light-card"
                   >
                     <div class="section-header">
-                      <span class="settings-title">Лампа {{ index + 1 }}</span>
+                      <span class="settings-title">{{ t('tabletop.lamp') }} {{ index + 1 }}</span>
                       <UiToggle
                         :model-value="light.enabled"
                         theme="tabletop"
@@ -1116,7 +1114,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     <div class="grid-2">
                       <div class="field-group">
                         <UiSlider
-                          label="Высота"
+                          :label="t('tabletop.height')"
                           :model-value="light.height"
                           theme="tabletop"
                           :min="4"
@@ -1128,7 +1126,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                       </div>
                       <div class="field-group">
                         <UiSlider
-                          label="Сила света"
+                          :label="t('tabletop.the_power_of_light')"
                           :model-value="light.power"
                           theme="tabletop"
                           :min="0"
@@ -1140,7 +1138,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     </div>
 
                     <div class="color-row">
-                      <span class="field-label">Цвет света</span>
+                      <span class="field-label">{{ t('tabletop.color_of_light') }}</span>
                       <input
                         :value="light.color"
                         type="color"
@@ -1150,7 +1148,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     </div>
 
                     <div class="field-group">
-                      <span class="field-label">Мерцание</span>
+                      <span class="field-label">{{ t('tabletop.flicker') }}</span>
                       <UiSelect
                         :model-value="light.flicker"
                         theme="tabletop"
@@ -1161,7 +1159,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
                     <div v-if="light.flicker !== 'steady'" class="field-group">
                       <UiSlider
-                        label="Скорость мерцания"
+                        :label="t('tabletop.flicker_speed')"
                         :model-value="light.flickerSpeed"
                         theme="tabletop"
                         :min="0"
@@ -1178,20 +1176,20 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
             <details class="drawer-accordion">
               <summary class="drawer-accordion__summary">
-                <span class="drawer-accordion__label">Поля и паки</span>
-                <span class="players-count">{{ TtApp.state.session.fields.length }} пол.</span>
+                <span class="drawer-accordion__label">{{ t('tabletop.fields_and_packs') }}</span>
+                <span class="players-count">{{ TtApp.state.session.fields.length }} {{ t('tabletop.fields_short') }}</span>
                 <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
               </summary>
               <div class="drawer-accordion__body">
                 <!-- Секция игровых полей -->
                 <div class="section-header">
-                  <span class="settings-title">Игровые поля</span>
+                  <span class="settings-title">{{ t('tabletop.playing_fields') }}</span>
                   <div class="section-actions">
                     <UiButton theme="tabletop" @click="openEntityPicker">
-                      Показать сущность
+                      {{ t('tabletop.show_entity') }}
                     </UiButton>
                     <UiButton theme="tabletop" @click="openPackPicker">
-                      + Пак
+                      {{ t('tabletop.pack') }}
                     </UiButton>
                   </div>
                 </div>
@@ -1202,21 +1200,21 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     v-model="singleEntityChoice"
                     theme="tabletop"
                     :options="singleEntityOptions"
-                    placeholder="Выберите сущность"
+                    :placeholder="t('tabletop.select_entity')"
                   />
                   <UiButton
                     theme="tabletop"
                     :disabled="!singleEntityChoice"
                     @click="handleSpawnSingleEntity"
                   >
-                    Вывести
+                    {{ t('tabletop.place') }}
                   </UiButton>
                 </div>
 
                 <!-- Выпадающий список сохраненных паков -->
                 <div v-if="showPackPicker" class="pack-picker">
                   <div v-if="availablePacks.length === 0" class="empty-hint">
-                    Нет сохраненных паков
+                    {{ t('tabletop.no_saved_packs') }}
                   </div>
                   <button
                     v-for="pack in availablePacks"
@@ -1224,7 +1222,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     class="list-item"
                     @click="handleSpawnPack(pack)"
                   >
-                    {{ pack.name }} ({{ pack.sceneFields?.length ?? 0 }} полей, {{ pack.sceneChips?.length ?? 0 }} фишек)
+                    {{ pack.name }} ({{ pack.sceneFields?.length ?? 0 }} {{ t('tabletop.fields') }} {{ pack.sceneChips?.length ?? 0 }} {{ t('tabletop.chips_2') }}
                   </button>
                 </div>
 
@@ -1247,7 +1245,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 <!-- Параметры выбранного игрового поля -->
                 <div v-if="getSelectedField()" class="selected-field-controls">
                   <div class="color-row">
-                    <span class="field-label">Заблокировать (Lock)</span>
+                    <span class="field-label">{{ t('tabletop.lock') }}</span>
                     <UiToggle
                       :model-value="getSelectedField()?.locked ?? false"
                       theme="tabletop"
@@ -1278,7 +1276,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
                   <div class="grid-2">
                     <label class="field-group">
-                      <span class="field-label">Ширина</span>
+                      <span class="field-label">{{ t('tabletop.width') }}</span>
                       <input
                         :value="getSelectedField()?.size.x ?? 1"
                         type="number"
@@ -1288,7 +1286,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                       >
                     </label>
                     <label class="field-group">
-                      <span class="field-label">Высота</span>
+                      <span class="field-label">{{ t('tabletop.height') }}</span>
                       <input
                         :value="getSelectedField()?.size.y ?? 1"
                         type="number"
@@ -1301,7 +1299,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
                   <div class="grid-2">
                     <label class="field-group">
-                      <span class="field-label">Поворот (°)</span>
+                      <span class="field-label">{{ t('tabletop.rotation') }}</span>
                       <input
                         :value="getSelectedField()?.rotation ?? 0"
                         type="number"
@@ -1311,7 +1309,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                       >
                     </label>
                     <label class="field-group">
-                      <span class="field-label">Z-слой</span>
+                      <span class="field-label">{{ t('tabletop.z_layer') }}</span>
                       <input
                         :value="getSelectedField()?.zIndex ?? 0"
                         type="number"
@@ -1326,20 +1324,19 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
             <details class="drawer-accordion">
               <summary class="drawer-accordion__summary">
-                <span class="drawer-accordion__label">Фреймы</span>
-                <span class="players-count">{{ TtApp.state.session.frames.length }} фр.</span>
+                <span class="drawer-accordion__label">{{ t('tabletop.frames') }}</span>
+                <span class="players-count">{{ TtApp.state.session.frames.length }} {{ t('tabletop.frames_short') }}</span>
                 <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
               </summary>
               <div class="drawer-accordion__body">
                 <div class="section-header">
-                  <span class="settings-title">Текст и изображения на столе</span>
+                  <span class="settings-title">{{ t('tabletop.text_and_images_on_the_table') }}</span>
                   <UiButton theme="tabletop" @click="handleCreateFrame">
-                    + Фрейм
+                    {{ t('tabletop.frame') }}
                   </UiButton>
                 </div>
                 <div class="empty-hint">
-                  Создайте фрейм, выберите его на столе и нажмите Ctrl/Cmd+V.
-                  Текст сразу запекается в изображение; заменить содержимое можно только новой вставкой.
+                  {{ t('tabletop.create_a_frame_select_it_on_the_table_and_press_ctrl_cmd_v_the') }}
                 </div>
                 <div v-if="TtApp.state.session.frames.length > 0" class="fields-list">
                   <div
@@ -1351,7 +1348,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                   >
                     <span class="item-name">
                       {{ frame.name }} · {{ frame.size.x }}×{{ frame.size.y }}
-                      {{ frame.contentType === 'text' ? (frame.text ? '· текст' : '· пусто') : '· изображение' }}
+                      {{ frame.contentType === 'text' ? (frame.text ? t('tabletop.text') : t('tabletop.empty')) : t('tabletop.image') }}
                     </span>
                     <button class="delete-btn" @click.stop="TtApp.removeFrame(frame.instanceId)">
                       ×
@@ -1360,7 +1357,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 </div>
                 <div v-if="selectedFrame" class="selected-field-controls">
                   <div class="color-row">
-                    <span class="field-label">Цвет фрейма</span>
+                    <span class="field-label">{{ t('tabletop.frame_color') }}</span>
                     <input
                       type="color"
                       class="color-picker"
@@ -1370,7 +1367,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                   </div>
                   <div class="grid-2">
                     <label class="field-group">
-                      <span class="field-label">Ширина (юниты)</span>
+                      <span class="field-label">{{ t('tabletop.width_units') }}</span>
                       <input
                         type="number"
                         min="1"
@@ -1382,7 +1379,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                       >
                     </label>
                     <label class="field-group">
-                      <span class="field-label">Высота (юниты)</span>
+                      <span class="field-label">{{ t('tabletop.height_units') }}</span>
                       <input
                         type="number"
                         min="1"
@@ -1396,8 +1393,8 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                   </div>
                   <div class="empty-hint">
                     {{ selectedFrame.contentType === 'text'
-                      ? (selectedFrame.text ? 'Текст запечён. Замена — новой вставкой текста.' : 'Пусто. Вставьте изображение или текст через Ctrl/Cmd+V.')
-                      : 'Изображение вставлено. Замена — новой вставкой.' }}
+                      ? (selectedFrame.text ? t('tabletop.the_text_is_baked_replacement_with_new_text_insertion') : t('tabletop.empty_paste_an_image_or_text_via_ctrl_cmd_v'))
+                      : t('tabletop.image_inserted_replacement_with_a_new_insert') }}
                   </div>
                 </div>
               </div>
@@ -1405,15 +1402,15 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
             <details class="drawer-accordion">
               <summary class="drawer-accordion__summary">
-                <span class="drawer-accordion__label">Сетка</span>
+                <span class="drawer-accordion__label">{{ t('tabletop.grid') }}</span>
                 <span class="players-count">
-                  {{ TtApp.state.session.grid.enabled ? 'вкл' : 'выкл' }}
+                  {{ TtApp.state.session.grid.enabled ? t('tabletop.on') : t('tabletop.off_2') }}
                 </span>
                 <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
               </summary>
               <div class="drawer-accordion__body">
                 <div class="color-row">
-                  <span class="field-label">Показывать сетку</span>
+                  <span class="field-label">{{ t('tabletop.show_grid') }}</span>
                   <UiToggle
                     :model-value="TtApp.state.session.grid.enabled"
                     theme="tabletop"
@@ -1424,27 +1421,27 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 <template v-if="TtApp.state.session.grid.enabled">
                   <div class="grid-2">
                     <div class="field-group">
-                      <span class="field-label">Форма</span>
+                      <span class="field-label">{{ t('tabletop.form') }}</span>
                       <UiSelect
                         :model-value="TtApp.state.session.grid.gridType"
                         theme="tabletop"
                         :options="[
-                          { label: 'Квадраты', value: 'quad' },
-                          { label: 'Гексы', value: 'hex' },
+                          { label: t('tabletop.squares'), value: 'quad' },
+                          { label: t('tabletop.hexes'), value: 'hex' },
                         ]"
                         @update:model-value="setGridType"
                       />
                     </div>
 
                     <div class="field-group">
-                      <span class="field-label">Масштаб (юниты)</span>
+                      <span class="field-label">{{ t('tabletop.scale_units') }}</span>
                       <UiSelect
                         :model-value="TtApp.state.session.grid.cellUnits"
                         theme="tabletop"
                         :options="[
-                          { label: '1x (1 юнит)', value: 1 },
-                          { label: '2x (2 юнита)', value: 2 },
-                          { label: '4x (4 юнита)', value: 4 },
+                          { label: t('tabletop.1x_1_unit'), value: 1 },
+                          { label: t('tabletop.2x_2_units'), value: 2 },
+                          { label: t('tabletop.4x_4_units'), value: 4 },
                         ]"
                         @update:model-value="(value: number) => setGridUnits('cellUnits', value)"
                       />
@@ -1453,21 +1450,21 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
                   <div class="grid-2">
                     <div class="field-group">
-                      <span class="field-label">Вложенная сетка</span>
+                      <span class="field-label">{{ t('tabletop.nested_grid') }}</span>
                       <UiSelect
                         :model-value="TtApp.state.session.grid.subdivisions"
                         theme="tabletop"
                         :options="[
-                          { label: 'Выкл', value: 1 },
-                          { label: '2x (пополам)', value: 2 },
-                          { label: '4x (четверти)', value: 4 },
+                          { label: t('tabletop.off'), value: 1 },
+                          { label: t('tabletop.2x_in_half'), value: 2 },
+                          { label: t('tabletop.4x_quarters'), value: 4 },
                         ]"
                         @update:model-value="(value: number) => setGridUnits('subdivisions', value)"
                       />
                     </div>
 
                     <div class="color-row">
-                      <span class="field-label">Цвет</span>
+                      <span class="field-label">{{ t('tabletop.color') }}</span>
                       <input
                         :value="TtApp.state.session.grid.color"
                         type="color"
@@ -1478,7 +1475,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                   </div>
 
                   <div class="field-group">
-                    <span class="field-label">Толщина линий: {{ TtApp.state.session.grid.lineWidth }}px</span>
+                    <span class="field-label">{{ t('tabletop.line_thickness') }} {{ TtApp.state.session.grid.lineWidth }}px</span>
                     <UiSlider
                       :model-value="TtApp.state.session.grid.lineWidth"
                       theme="tabletop"
@@ -1490,7 +1487,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                   </div>
 
                   <div class="field-group">
-                    <span class="field-label">Прозрачность: {{ TtApp.state.session.grid.opacity }}%</span>
+                    <span class="field-label">{{ t('tabletop.transparency_2') }} {{ TtApp.state.session.grid.opacity }}%</span>
                     <UiSlider
                       :model-value="TtApp.state.session.grid.opacity"
                       theme="tabletop"
@@ -1504,16 +1501,15 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
               </div>
               <details class="drawer-accordion">
                 <summary class="drawer-accordion__summary">
-                  <span class="drawer-accordion__label">Рисование</span>
+                  <span class="drawer-accordion__label">{{ t('tabletop.drawing') }}</span>
                   <span class="players-count">
-                    {{ TtApp.state.session.drawing.layers.length }} / {{ TtApp.state.session.drawing.maxLayers }} слоёв
-                  </span>
+                    {{ TtApp.state.session.drawing.layers.length }} / {{ TtApp.state.session.drawing.maxLayers }} {{ t('tabletop.layers_2') }} </span>
                   <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
                 </summary>
                 <div class="drawer-accordion__body">
                   <div class="field-group">
                     <span class="field-label">
-                      Максимум слоёв (включая базовый): 1–{{ DRAWING_MAX_LAYERS_LIMIT }}
+                      {{ t('tabletop.maximum_layers_including_base_1') }}{{ DRAWING_MAX_LAYERS_LIMIT }}
                     </span>
                     <input
                       type="number"
@@ -1525,8 +1521,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     >
                   </div>
                   <div class="empty-hint">
-                    Базовый слой «Основной» неделимый и не удаляется. Новые слои создаются
-                    кнопкой «+» в панели художника; порядок меняется стрелками.
+                    {{ t('tabletop.the_base_layer_basic_is_indivisible_and_cannot_be_removed_new') }}
                   </div>
                 </div>
               </details>
@@ -1539,19 +1534,18 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <UiDialog
       v-model="loadConfirmOpen"
       theme="tabletop"
-      title="Загрузить сессию?"
+      :title="t('tabletop.load_session_2')"
     >
       <div class="load-confirm">
         <p>
-          Загрузить «{{ pendingSessionLoad?.name || 'Без названия' }}»?
-          Текущее состояние стола будет заменено.
+          {{ t('tabletop.load_2') }}{{ pendingSessionLoad?.name || t('tabletop.untitled') }}{{ t('tabletop.the_current_table_state_will_be_replaced') }}
         </p>
         <div class="load-confirm__actions">
           <UiButton theme="tabletop" @click="loadConfirmOpen = false">
-            Отмена
+            {{ t('settings.footer.cancel') }}
           </UiButton>
           <UiButton theme="tabletop" variant="primary" @click="confirmSessionLoad">
-            Загрузить
+            {{ t('tabletop.load') }}
           </UiButton>
         </div>
       </div>

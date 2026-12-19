@@ -24,6 +24,7 @@ import {
   getPlayerSlotById,
 } from '@/features/tabletop/model/playerSlots'
 import { TABLETOP_PROTOCOL_VERSION } from '@/features/tabletop/net/protocol'
+import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { sendTabletopPacket } from '@/services/rtc'
 
@@ -162,7 +163,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onload = () => resolve(typeof reader.result === 'string'
       ? reader.result
       : '')
-    reader.onerror = () => reject(reader.error ?? new Error('Не удалось прочитать ассет'))
+    reader.onerror = () => reject(reader.error ?? new Error(t('tabletop.failed_to_read_asset')))
     reader.readAsDataURL(blob)
   })
 }
@@ -170,7 +171,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 function dataUrlToBlob(dataUrl: string, fallbackMime: string): Blob {
   const comma = dataUrl.indexOf(',')
   if (comma === -1)
-    throw new Error('Некорректный data URL')
+    throw new Error(t('tabletop.incorrect_data_url'))
   const meta = dataUrl.slice(0, comma)
   const base64 = dataUrl.slice(comma + 1)
   const binary = atob(base64)
@@ -336,11 +337,11 @@ function handlePeekRequest(conn: Connection, peerId: string, message: TabletopPe
   const targetSlot = getPlayerSlotById(session, message.targetSlotId)
   let error: string | undefined
   if (!actorSlot)
-    error = 'Вы не занимаете место за этим столом'
+    error = t('tabletop.you_don_t_have_a_seat_at_this_table')
   else if (!targetSlot || !targetSlot.peerId)
-    error = 'Игрок не найден за столом'
+    error = t('tabletop.player_not_found_at_table')
   else if (actorSlot.slotId === targetSlot.slotId)
-    error = 'Нельзя подсматривать у себя'
+    error = t('tabletop.you_can_t_peek_at_yourself')
 
   if (error) {
     sendTabletopPacket({
@@ -637,7 +638,7 @@ function ensurePeerSlot(conn: Connection, peerId: string, nickname: string, avat
     type: 'assign_slot',
     slotId: free.slotId,
     peerId,
-    nickname: nickname || `Игрок ${free.seatIndex + 1}`,
+    nickname: nickname || t('tabletop.player_number', { number: (free.seatIndex + 1) }),
     avatarId: avatarId || 'dog',
   })
   return true
@@ -755,11 +756,11 @@ function handleReject(conn: Connection, message: TabletopReject): void {
     conn.syncing = false
     conn.syncRequestId = null
     clearSyncTimer(conn)
-    toast.show(message.reason || 'Мастер отклонил подключение к столу', 'error')
+    toast.show(message.reason || t('tabletop.the_gm_rejected_the_connection_to_the_table'), 'error')
     return
   }
   resolvePending(conn, message.requestId, null)
-  toast.show(message.reason || 'Мастер отклонил действие', 'error')
+  toast.show(message.reason || t('tabletop.the_gm_rejected_the_action'), 'error')
   requestSnapshot()
 }
 
@@ -773,7 +774,7 @@ function handleSessionReset(conn: Connection): void {
   clearAssetRequests(conn)
   TtApp.clearSession()
   requestSnapshot()
-  toast.show('Мастер загрузил сохранённую сессию', 'info')
+  toast.show(t('tabletop.the_gm_loaded_the_saved_session'), 'info')
 }
 
 export function handleTabletopNetMessage(peerId: string, message: TabletopNetMessage): void {
@@ -801,7 +802,7 @@ export function handleTabletopNetMessage(peerId: string, message: TabletopNetMes
             kind: 'reject',
             sessionId: conn.sessionId,
             requestId: message.requestId,
-            reason: 'Стол заполнен: максимум 10 игроков',
+            reason: t('tabletop.table_full_maximum_10_players'),
           }, peerId)
           return
         }

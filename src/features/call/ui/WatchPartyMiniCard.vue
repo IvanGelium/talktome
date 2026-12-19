@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { useCallStore } from '@/features/call/store'
+import { t } from '@/i18n'
 
 const {
   state: callState,
@@ -34,7 +35,7 @@ function togglePlayPause() {
     v-if="callState.watchParty"
     class="wp-mini-card"
     :class="{ 'wp-mini-card--playing': callState.watchParty.isPlaying }"
-    title="Нажмите, чтобы развернуть плеер"
+    :title="t('call.click_to_expand_player')"
     @click="toggleWatchPartyMinimized"
   >
     <div class="wp-mini-card__icon-wrap">
@@ -45,7 +46,7 @@ function togglePlayPause() {
       <button
         type="button"
         class="wp-mini-card__btn"
-        :title="callState.watchParty.isPlaying ? 'Пауза' : 'Продолжить'"
+        :title="callState.watchParty.isPlaying ? t('call.pause') : t('call.continue')"
         @click="togglePlayPause"
       >
         <AppIcon :name="callState.watchParty.isPlaying ? 'circle-pause' : 'circle-play'" :size="16" />
@@ -53,7 +54,7 @@ function togglePlayPause() {
       <button
         type="button"
         class="wp-mini-card__btn"
-        title="Развернуть видео"
+        :title="t('call.expand_video')"
         @click="toggleWatchPartyMinimized"
       >
         <AppIcon name="maximize" :size="16" />

@@ -7,6 +7,7 @@ import { renderFill } from '@/features/drawing/model/fill'
 import { rasterizeSelection } from '@/features/drawing/model/lasso'
 import { extractRgbaRegion, renderLassoTransform, unionPixelRects } from '@/features/drawing/model/lassoRaster'
 import createLibMyPaintModule from '@/features/drawing/wasm/libmypaint.mjs'
+import { t } from '@/i18n'
 
 export interface DrawingLayerUpdate {
   layerId: string
@@ -107,7 +108,7 @@ export class TabletopDrawingEngine {
     const module = this.module!
     const surface = module._ttmp_surface_create(DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT)
     if (!surface)
-      throw new Error('Не удалось создать поверхность рисования')
+      throw new Error(t('drawing.failed_to_create_drawing_surface'))
     this.surfaces.set(layerId, surface)
     return surface
   }
@@ -133,7 +134,7 @@ export class TabletopDrawingEngine {
     const module = this.module!
     const brush = module._ttmp_brush_create()
     if (!brush)
-      throw new Error('Не удалось создать кисть')
+      throw new Error(t('drawing.failed_to_create_brush'))
     module._ttmp_brush_from_defaults(brush)
 
     const size = Math.min(MAX_DRAWING_BRUSH_SIZE, Math.max(1, settings.size))
@@ -205,7 +206,7 @@ export class TabletopDrawingEngine {
     }
     const ptr = module._ttmp_alloc(full.length)
     if (!ptr)
-      throw new Error('Не удалось выделить маску выделения')
+      throw new Error(t('drawing.failed_to_highlight_selection_mask'))
     module.HEAPU8.set(full, ptr)
     return ptr
   }
@@ -252,10 +253,10 @@ export class TabletopDrawingEngine {
     const bytes = DRAWING_SURFACE_WIDTH * DRAWING_SURFACE_HEIGHT * 4
     const ptr = module._ttmp_alloc(bytes)
     if (!ptr)
-      throw new Error('Не удалось выделить буфер снимка')
+      throw new Error(t('drawing.failed_to_allocate_snapshot_buffer'))
     try {
       if (!module._ttmp_surface_read_rgba8(surface, 0, 0, DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT, ptr))
-        throw new Error('Не удалось прочитать поверхность рисования')
+        throw new Error(t('drawing.failed_to_read_drawing_surface'))
       return Uint8Array.from(module.HEAPU8.subarray(ptr, ptr + bytes))
     }
     finally {
@@ -280,7 +281,7 @@ export class TabletopDrawingEngine {
     const data = extractRgbaRegion(pixels, rect)
     const ptr = module._ttmp_alloc(data.length)
     if (!ptr)
-      throw new Error('Не удалось выделить буфер для трансформации')
+      throw new Error(t('drawing.failed_to_allocate_buffer_for_transformation'))
     try {
       module.HEAPU8.set(data, ptr)
       return Boolean(module._ttmp_surface_write_rgba8(

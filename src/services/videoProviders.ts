@@ -1,3 +1,5 @@
+import { t } from '@/i18n'
+
 export type VideoPlatform = 'youtube' // В будущем: | 'vk' | 'rutube' | 'direct'
 
 export interface ParsedVideoInfo {
@@ -64,7 +66,7 @@ export async function parseVideoUrl(rawUrl: string): Promise<ParsedVideoInfo | n
   }
 
   if (ytId) {
-    let title = `YouTube видео (${ytId})`
+    let title = t('watchparty.youtube_video_id', { id: (ytId) })
     try {
       const targetVideoUrl = `https://www.youtube.com/watch?v=${ytId}`
       const apiUrl = `https://noembed.com/embed?url=${encodeURIComponent(targetVideoUrl)}`

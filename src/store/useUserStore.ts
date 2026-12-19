@@ -13,6 +13,7 @@ import type {
 import { computed, reactive, readonly } from 'vue'
 import { PacketCodec } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
+import { t } from '@/i18n'
 import { callDbService } from '@/services/db/callDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { normalizeUserProfile } from '@/utils/defaultUser'
@@ -156,7 +157,7 @@ export function useUserStore() {
 
     const newGroup: GroupRecord = {
       id: groupId,
-      name: params.name.trim() || 'Новая группа',
+      name: params.name.trim() || t('groups.new_group'),
       coverKey: params.coverKey,
       secretKeyBase64: rawBase64Url,
       scaleMode: params.scaleMode ?? 'small',
@@ -329,7 +330,9 @@ export function useUserStore() {
 
       group = {
         id: groupId,
-        name: `Группа #${groupId.slice(0, 6)}`,
+        name: t('app.group_number', {
+          id: (groupId.slice(0, 6)),
+        }),
         secretKeyBase64,
         scaleMode: 'small',
         transport,
@@ -387,13 +390,13 @@ export async function deriveDefaultChannels(groupId: string, createdAt: number):
   return [
     {
       id: textId,
-      name: 'Общий чат',
+      name: t('app.general_chat'),
       kind: 'text',
       createdAt,
     },
     {
       id: voiceId,
-      name: 'Голосовая',
+      name: t('app.voice'),
       kind: 'voice',
       createdAt,
     },

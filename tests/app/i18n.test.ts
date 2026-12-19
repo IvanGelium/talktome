@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from 'vue'
+import { LIGHT_FLICKER_OPTIONS } from '@/features/tabletop/model/lighting'
 import { importLocaleFile, localeState, removeCustomLocale, serializeLocaleFile, setLocale, t, tPlural } from '@/i18n'
 import enRaw from '@/i18n/locales/en.json?raw'
 import ruRaw from '@/i18n/locales/ru.json?raw'
@@ -38,6 +39,19 @@ describe('i18n core', () => {
           expect(value).toHaveProperty('other')
       }
     }
+
+    const placeholders = (value: unknown) => {
+      const texts = typeof value === 'string'
+        ? [value]
+        : Object.values(value as Record<string, string>)
+      return [
+        ...new Set(texts.flatMap(text => [
+          ...text.matchAll(/\{(\w+)\}/g),
+        ].map(match => match[1]))),
+      ].sort()
+    }
+    for (const key of Object.keys(ru.messages))
+      expect(placeholders(en.messages[key])).toEqual(placeholders(ru.messages[key]))
   })
 
   it('switches locales and falls back to Russian for missing keys', () => {
@@ -58,6 +72,12 @@ describe('i18n core', () => {
     expect(t('settings.audio.inputDevice')).toBe('Микрофон (ввод)')
     localeState.locales = localeState.locales.filter(item => item.locale !== 'partial')
     setLocale('ru')
+  })
+
+  it('recomputes module-level option labels after a language switch', () => {
+    expect(LIGHT_FLICKER_OPTIONS.value[0]?.label).toBe('Ровный')
+    setLocale('en')
+    expect(LIGHT_FLICKER_OPTIONS.value[0]?.label).toBe('Steady')
   })
 
   it('reactively updates subscribers when the locale changes', () => {

@@ -13,6 +13,7 @@ import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
 import { PackEditorApp } from '@/features/tabletop/engine/packEditor'
 import { createDicePreset } from '@/features/tabletop/model/diceActions'
 import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
+import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 import ChipEditorPanel from './ChipEditorPanel.vue'
@@ -32,11 +33,20 @@ const pendingDeletePackId = ref('')
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
-const patternOptions = [
-  { label: 'Растянуть (Stretch)', value: 'stretch' },
-  { label: 'Замостить (Tile)', value: 'tile' },
-  { label: 'Обрезать (Cover)', value: 'cover' },
-]
+const patternOptions = computed(() => [
+  {
+    label: t('tabletop.stretch'),
+    value: 'stretch',
+  },
+  {
+    label: t('tabletop.tile'),
+    value: 'tile',
+  },
+  {
+    label: t('tabletop.cover'),
+    value: 'cover',
+  },
+])
 
 // Выбранное поле на сцене + его шаблон из библиотеки пака
 const selectedSceneField = computed(() => {
@@ -64,7 +74,10 @@ const selectedSceneChip = computed(() => {
 const teamOptions = computed(() => {
   const teams = PackEditorApp.state.pack?.teams ?? []
   return [
-    { label: 'Общая (без команды)', value: '' },
+    {
+      label: t('tabletop.general_without_command'),
+      value: '',
+    },
     ...teams.map(t => ({ label: t.name, value: t.id })),
   ]
 })
@@ -75,8 +88,8 @@ const chipTemplateOptions = computed(() => {
 })
 
 const packOptions = computed(() => packs.value.map(pack => ({
-  label: `${pack.name || 'Без названия'}${pack.updatedAt
-    ? ` · ${new Date(pack.updatedAt).toLocaleDateString('ru-RU')}`
+  label: `${pack.name || t('tabletop.untitled')}${pack.updatedAt
+    ? ` · ${new Date(pack.updatedAt).toLocaleDateString(localeState.current)}`
     : ''}`,
   value: pack.id,
 })))
@@ -249,11 +262,11 @@ function removeSceneChip(instanceId: string) {
 }
 
 function getChipNameByTplId(tplId: string): string {
-  return PackEditorApp.state.pack?.chips.find(c => c.id === tplId)?.name ?? 'Фишка'
+  return PackEditorApp.state.pack?.chips.find(c => c.id === tplId)?.name ?? t('tabletop.chip')
 }
 
 function getFieldNameByTplId(tplId: string): string {
-  return PackEditorApp.state.pack?.fieldTemplates.find(f => f.id === tplId)?.name ?? 'Поле'
+  return PackEditorApp.state.pack?.fieldTemplates.find(f => f.id === tplId)?.name ?? t('tabletop.field')
 }
 
 function removeTeam(teamId: string) {
@@ -265,7 +278,7 @@ function removeTeam(teamId: string) {
 function handleAddChipTpl() {
   if (!PackEditorApp.state.pack)
     return
-  const chip = createDefaultChipTemplate(`Фишка #${PackEditorApp.state.pack.chips.length + 1}`)
+  const chip = createDefaultChipTemplate(t('tabletop.chip_number', { number: (PackEditorApp.state.pack.chips.length + 1) }))
   PackEditorApp.state.pack.chips.push(chip)
   selectedChipTplId.value = chip.id
 }
@@ -281,7 +294,7 @@ function handleRemoveChipTpl(id: string) {
 function handleAddBackTpl() {
   if (!PackEditorApp.state.pack)
     return
-  const back = createDefaultBackTemplate(`Рубашка #${PackEditorApp.state.pack.chipBacks.length + 1}`)
+  const back = createDefaultBackTemplate(t('tabletop.back_number', { number: (PackEditorApp.state.pack.chipBacks.length + 1) }))
   PackEditorApp.state.pack.chipBacks.push(back)
   selectedBackTplId.value = back.id
 }
@@ -313,7 +326,7 @@ function handleAddDicePreset() {
   if (!pack)
     return
   pack.dicePresets ??= []
-  const preset = createDicePreset(`Пресет #${pack.dicePresets.length + 1}`, [
+  const preset = createDicePreset(t('tabletop.preset_number', { number: (pack.dicePresets.length + 1) }), [
     { count: 1, die: 6 },
   ], 0)
   pack.dicePresets.push(preset)
@@ -354,8 +367,8 @@ function selectDicePreset(preset: DiceRollPreset) {
       <!-- Библиотека сохранённых паков -->
       <div class="sidebar-section">
         <div class="section-header">
-          <span class="section-title">Мои паки</span>
-          <UiButton theme="tabletop" class="icon-button" title="Новый пак" @click="handleNewPack">
+          <span class="section-title">{{ t('tabletop.my_packs') }}</span>
+          <UiButton theme="tabletop" class="icon-button" :title="t('tabletop.new_pack')" @click="handleNewPack">
             <AppIcon name="plus" />
           </UiButton>
         </div>
@@ -364,10 +377,10 @@ function selectDicePreset(preset: DiceRollPreset) {
             :model-value="selectedPackId"
             theme="tabletop"
             :options="packOptions"
-            placeholder="Выберите пак"
+            :placeholder="t('tabletop.select_pack')"
             @update:model-value="(value: string | number) => openPackById(String(value))"
           />
-          <UiButton theme="tabletop" title="Удалить выбранный пак" @click="requestDeletePack">
+          <UiButton theme="tabletop" :title="t('tabletop.delete_selected_pack')" @click="requestDeletePack">
             ×
           </UiButton>
         </div>
@@ -376,27 +389,27 @@ function selectDicePreset(preset: DiceRollPreset) {
       <!-- Шапка: название и сохранение -->
       <div class="sidebar-section">
         <div class="section-header">
-          <span class="section-title">Геймпак</span>
+          <span class="section-title">{{ t('tabletop.gamepack') }}</span>
           <UiButton theme="tabletop" @click="handleSavePack">
-            Сохранить
+            {{ t('tabletop.save') }}
           </UiButton>
         </div>
         <input
           v-model="PackEditorApp.state.pack.name"
           type="text"
           class="text-input"
-          placeholder="Название пака"
+          :placeholder="t('tabletop.pack_name')"
         >
         <input
           v-model="PackEditorApp.state.pack.description"
           type="text"
           class="text-input"
-          placeholder="Краткое описание"
+          :placeholder="t('tabletop.brief_description')"
         >
         <UiToggle
           theme="tabletop"
-          label="Только для команд пака"
-          description="Игроки вне команд не смогут взаимодействовать с сущностями этого пака"
+          :label="t('tabletop.only_for_pack_commands')"
+          :description="t('tabletop.players_outside_of_teams_will_not_be_able_to_interact_with_the')"
           :model-value="Boolean(PackEditorApp.state.pack.restrictToTeams)"
           @update:model-value="setRestrictToTeams"
         />
@@ -405,16 +418,16 @@ function selectDicePreset(preset: DiceRollPreset) {
       <!-- Вкладки редактора -->
       <div class="tabs-bar">
         <button class="tab-btn" :class="{ active: activeTab === 'scene' }" @click="activeTab = 'scene'">
-          Сцена
+          {{ t('tabletop.scene') }}
         </button>
         <button class="tab-btn" :class="{ active: activeTab === 'chips' }" @click="activeTab = 'chips'">
-          Фишки ({{ PackEditorApp.state.pack.chips.length }})
+          {{ t('tabletop.chips') }}{{ PackEditorApp.state.pack.chips.length }})
         </button>
         <button class="tab-btn" :class="{ active: activeTab === 'backs' }" @click="activeTab = 'backs'">
-          Рубашки ({{ PackEditorApp.state.pack.chipBacks.length }})
+          {{ t('tabletop.card_backs') }}{{ PackEditorApp.state.pack.chipBacks.length }})
         </button>
         <button class="tab-btn" :class="{ active: activeTab === 'dice' }" @click="activeTab = 'dice'">
-          Кубики ({{ dicePresets.length }})
+          {{ t('tabletop.dice_2') }}{{ dicePresets.length }})
         </button>
       </div>
 
@@ -423,7 +436,7 @@ function selectDicePreset(preset: DiceRollPreset) {
         <!-- Команды пака -->
         <div class="sidebar-section">
           <div class="section-header">
-            <span class="section-title">Команды ({{ PackEditorApp.state.pack.teams.length }})</span>
+            <span class="section-title">{{ t('tabletop.teams') }}{{ PackEditorApp.state.pack.teams.length }})</span>
             <UiButton theme="tabletop" class="icon-button" @click="PackEditorApp.addTeam()">
               <AppIcon name="plus" />
             </UiButton>
@@ -433,7 +446,7 @@ function selectDicePreset(preset: DiceRollPreset) {
             <div v-for="team in PackEditorApp.state.pack.teams" :key="team.id" class="team-row">
               <input v-model="team.color" type="color" class="color-picker">
               <input v-model="team.name" type="text" class="text-input">
-              <UiToggle v-model="team.canDraw" theme="tabletop" title="Команда может рисовать" />
+              <UiToggle v-model="team.canDraw" theme="tabletop" :title="t('tabletop.the_team_can_draw')" />
               <button class="delete-btn" @click="removeTeam(team.id)">
                 ×
               </button>
@@ -444,7 +457,7 @@ function selectDicePreset(preset: DiceRollPreset) {
         <!-- Поля на сцене -->
         <div class="sidebar-section">
           <div class="section-header">
-            <span class="section-title">Поля сцены ({{ PackEditorApp.state.pack.sceneFields.length }})</span>
+            <span class="section-title">{{ t('tabletop.stage_fields') }}{{ PackEditorApp.state.pack.sceneFields.length }})</span>
             <UiButton theme="tabletop" class="icon-button" @click="triggerFileUpload">
               <AppIcon name="plus" />
             </UiButton>
@@ -486,22 +499,22 @@ function selectDicePreset(preset: DiceRollPreset) {
             </div>
             <div class="grid-2">
               <label class="control-group">
-                <span class="control-label">Ширина</span>
+                <span class="control-label">{{ t('tabletop.width') }}</span>
                 <input v-model.number="selectedSceneField.size.x" type="number" min="1" class="num-input">
               </label>
               <label class="control-group">
-                <span class="control-label">Высота</span>
+                <span class="control-label">{{ t('tabletop.height') }}</span>
                 <input v-model.number="selectedSceneField.size.y" type="number" min="1" class="num-input">
               </label>
             </div>
 
             <div class="grid-2">
               <label class="control-group">
-                <span class="control-label">Поворот (°)</span>
+                <span class="control-label">{{ t('tabletop.rotation') }}</span>
                 <input v-model.number="selectedSceneField.rotation" type="number" step="15" class="num-input">
               </label>
               <label class="control-group">
-                <span class="control-label">Z-слой</span>
+                <span class="control-label">{{ t('tabletop.z_layer') }}</span>
                 <input v-model.number="selectedSceneField.zIndex" type="number" class="num-input">
               </label>
             </div>
@@ -510,10 +523,10 @@ function selectDicePreset(preset: DiceRollPreset) {
 
         <!-- Фишки на сцене -->
         <div class="sidebar-section">
-          <span class="section-title">Фишки на сцене ({{ PackEditorApp.state.pack.sceneChips.length }})</span>
+          <span class="section-title">{{ t('tabletop.chips_on_stage') }}{{ PackEditorApp.state.pack.sceneChips.length }})</span>
 
           <div v-if="chipTemplateOptions.length > 0" class="spawn-row">
-            <UiSelect v-model="chipToSpawnId" theme="tabletop" :options="chipTemplateOptions" placeholder="Выберите фишку" />
+            <UiSelect v-model="chipToSpawnId" theme="tabletop" :options="chipTemplateOptions" :placeholder="t('tabletop.select_a_chip')" />
             <UiButton theme="tabletop" class="icon-button" @click="handleSpawnChipToScene">
               <AppIcon name="plus" />
             </UiButton>
@@ -530,22 +543,22 @@ function selectDicePreset(preset: DiceRollPreset) {
 
             <div class="grid-2">
               <label class="control-group">
-                <span class="control-label">X (юниты)</span>
+                <span class="control-label">{{ t('tabletop.x_units') }}</span>
                 <input v-model.number="selectedSceneChip.worldPos.x" type="number" step="0.5" class="num-input">
               </label>
               <label class="control-group">
-                <span class="control-label">Y (юниты)</span>
+                <span class="control-label">{{ t('tabletop.y_units') }}</span>
                 <input v-model.number="selectedSceneChip.worldPos.y" type="number" step="0.5" class="num-input">
               </label>
             </div>
 
             <div class="control-group">
-              <span class="control-label">Поворот: {{ selectedSceneChip.rotation }}°</span>
+              <span class="control-label">{{ t('tabletop.rotation_2') }} {{ selectedSceneChip.rotation }}°</span>
               <UiSlider v-model="selectedSceneChip.rotation" theme="tabletop" :min="0" :max="360" :step="15" />
             </div>
 
             <div class="control-group">
-              <span class="control-label">Команда владельца</span>
+              <span class="control-label">{{ t('tabletop.owner_s_team') }}</span>
               <UiSelect
                 theme="tabletop"
                 :model-value="selectedSceneChip.teamId ?? ''"
@@ -555,12 +568,12 @@ function selectDicePreset(preset: DiceRollPreset) {
             </div>
 
             <div class="row-between">
-              <span class="control-label">Стартово перевернута</span>
+              <span class="control-label">{{ t('tabletop.starting_upside_down') }}</span>
               <UiToggle v-model="selectedSceneChip.isFlipped" theme="tabletop" />
             </div>
 
             <div class="row-between">
-              <span class="control-label">Только для мастера (GM)</span>
+              <span class="control-label">{{ t('tabletop.gm_only_2') }}</span>
               <UiToggle v-model="selectedSceneChip.gmOnly" theme="tabletop" />
             </div>
           </div>
@@ -571,7 +584,7 @@ function selectDicePreset(preset: DiceRollPreset) {
       <template v-else-if="activeTab === 'chips'">
         <div class="sidebar-section">
           <div class="section-header">
-            <span class="section-title">Шаблоны фишек</span>
+            <span class="section-title">{{ t('tabletop.chip_templates') }}</span>
             <UiButton theme="tabletop" class="icon-button" @click="handleAddChipTpl">
               <AppIcon name="plus" />
             </UiButton>
@@ -598,7 +611,7 @@ function selectDicePreset(preset: DiceRollPreset) {
       <template v-else-if="activeTab === 'backs'">
         <div class="sidebar-section">
           <div class="section-header">
-            <span class="section-title">Шаблоны рубашек</span>
+            <span class="section-title">{{ t('tabletop.card_back_templates') }}</span>
             <UiButton theme="tabletop" class="icon-button" @click="handleAddBackTpl">
               <AppIcon name="plus" />
             </UiButton>
@@ -625,8 +638,8 @@ function selectDicePreset(preset: DiceRollPreset) {
       <template v-else-if="activeTab === 'dice'">
         <div class="sidebar-section">
           <div class="section-header">
-            <span class="section-title">Пресеты кубиков ({{ dicePresets.length }})</span>
-            <UiButton theme="tabletop" class="icon-button" title="Новый пресет" @click="handleAddDicePreset">
+            <span class="section-title">{{ t('tabletop.dice_presets') }}{{ dicePresets.length }})</span>
+            <UiButton theme="tabletop" class="icon-button" :title="t('tabletop.new_preset')" @click="handleAddDicePreset">
               <AppIcon name="plus" />
             </UiButton>
           </div>
@@ -645,23 +658,23 @@ function selectDicePreset(preset: DiceRollPreset) {
             </div>
           </div>
           <div v-else class="empty-stage dice-empty">
-            Добавьте пресет, чтобы игроки могли бросать его на столе.
+            {{ t('tabletop.add_a_preset_so_players_can_roll_it_on_the_table') }}
           </div>
 
           <div v-if="selectedDicePreset" class="sub-box">
             <label class="control-group">
-              <span class="control-label">Название</span>
+              <span class="control-label">{{ t('tabletop.title') }}</span>
               <input v-model="selectedDicePreset.name" type="text" class="text-input">
             </label>
             <label class="control-group">
-              <span class="control-label">Модификатор</span>
+              <span class="control-label">{{ t('tabletop.modifier') }}</span>
               <input v-model.number="selectedDicePreset.modifier" type="number" class="num-input">
             </label>
             <div v-if="selectedDicePreset.groups.length > 0" class="dice-groups">
               <div v-for="(group, index) in selectedDicePreset.groups" :key="`${group.die}:${index}`" class="dice-group-row">
                 <input v-model.number="group.count" type="number" min="1" max="20" class="num-input">
                 <span>d{{ group.die }}</span>
-                <button class="delete-btn" title="Убрать кубик" @click="removeDiceGroup(selectedDicePreset, index)">
+                <button class="delete-btn" :title="t('tabletop.remove_die')" @click="removeDiceGroup(selectedDicePreset, index)">
                   ×
                 </button>
               </div>
@@ -678,7 +691,7 @@ function selectDicePreset(preset: DiceRollPreset) {
               </button>
             </div>
             <div class="control-label">
-              Формула: {{ formatDiceFormula(selectedDicePreset.groups, selectedDicePreset.modifier ?? 0) }}
+              {{ t('tabletop.formula') }} {{ formatDiceFormula(selectedDicePreset.groups, selectedDicePreset.modifier ?? 0) }}
             </div>
           </div>
         </div>
@@ -704,7 +717,7 @@ function selectDicePreset(preset: DiceRollPreset) {
 
       <div v-else-if="activeTab === 'dice'" class="dice-preview-stage">
         <div v-if="dicePresets.length === 0" class="empty-stage">
-          Нет пресетов кубиков
+          {{ t('tabletop.no_dice_presets') }}
         </div>
         <template v-else>
           <div v-for="preset in dicePresets" :key="preset.id" class="dice-preview-card">
@@ -714,25 +727,24 @@ function selectDicePreset(preset: DiceRollPreset) {
         </template>
       </div>
       <div v-else class="empty-stage">
-        Выберите или создайте элемент слева
+        {{ t('tabletop.select_or_create_an_element_on_the_left') }}
       </div>
     </main>
     <UiDialog
       v-model="deleteConfirmOpen"
       theme="tabletop"
-      title="Удалить игровой набор?"
+      :title="t('tabletop.delete_the_game_set')"
     >
       <div class="delete-pack-confirm">
         <p>
-          Удалить «{{ PackEditorApp.state.pack?.name || 'Без названия' }}»?
-          Это действие нельзя отменить.
+          {{ t('tabletop.delete_2') }}{{ PackEditorApp.state.pack?.name || t('tabletop.untitled') }}{{ t('tabletop.this_action_cannot_be_undone') }}
         </p>
         <div class="delete-pack-confirm__actions">
           <UiButton theme="tabletop" @click="deleteConfirmOpen = false">
-            Отмена
+            {{ t('settings.footer.cancel') }}
           </UiButton>
           <UiButton theme="tabletop" variant="primary" @click="confirmDeletePack">
-            Удалить
+            {{ t('tabletop.delete') }}
           </UiButton>
         </div>
       </div>

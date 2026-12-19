@@ -1,3 +1,5 @@
+import { t } from '@/i18n'
+
 const OVERLAY_LABEL_PREFIX = 'screen-annotation-overlay-'
 
 let openingPromise: Promise<void> | null = null
@@ -31,7 +33,7 @@ export async function openScreenAnnotationOverlay(): Promise<void> {
       const label = `${OVERLAY_LABEL_PREFIX}${index}`
       const window = new WebviewWindow(label, {
         url: 'overlay.html',
-        title: 'TalkToMe — экранные аннотации',
+        title: t('call.talktome_screen_annotations'),
         x: position.x,
         y: position.y,
         width: size.width,

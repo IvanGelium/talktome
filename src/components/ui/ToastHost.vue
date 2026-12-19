@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { useToast } from '@/composables/useToast'
+import { t } from '@/i18n'
 
 const { toasts, dismiss } = useToast()
 </script>
@@ -16,7 +17,7 @@ const { toasts, dismiss } = useToast()
     >
       <AppIcon :name="toast.kind === 'success' ? 'check' : 'circle-question-mark'" :size="16" />
       <span class="toast__text">{{ toast.message }}</span>
-      <button class="toast__close" type="button" aria-label="Закрыть уведомление" @click="dismiss(toast.id)">
+      <button class="toast__close" type="button" :aria-label="t('ui.close_notification')" @click="dismiss(toast.id)">
         <AppIcon name="x" :size="14" />
       </button>
     </div>

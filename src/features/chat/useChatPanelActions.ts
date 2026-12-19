@@ -7,6 +7,7 @@ import { sanitizeAndLinkify } from '@/features/chat/messageHtml'
 import { useChatStore } from '@/features/chat/store'
 import { useDirectSession } from '@/features/direct/session'
 import { useGroupSession } from '@/features/groups/session'
+import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { useFileShare } from '@/services/fileShare'
 import { useUserStore } from '@/store/useUserStore'
@@ -75,7 +76,7 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
 
   async function handleShareFile(file: File) {
     const offer = await fileShare.registerSharedFile(file)
-    await chatStore.sendTextMessage(`Файл: ${offer.fileName}`, '', undefined, offer)
+    await chatStore.sendTextMessage(t('chat.file_label', { name: (offer.fileName) }), '', undefined, offer)
   }
 
   function isFileOwnerOnline(ownerId: string): boolean {
@@ -100,7 +101,7 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
 
   function hideMessage(message: ChatMessage) {
     hideMessageState(message.id)
-    toast.show('Сообщение скрыто. Его можно показать через кнопку со скрытым глазом в шапке чата.')
+    toast.show(t('chat.message_hidden_it_can_be_shown_through_the_button_with_a_hidden'))
   }
 
   function showMessage(message: ChatMessage) {
@@ -115,7 +116,7 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
     }
     await mediaDbService.deleteMedia(message.id).catch(() => {})
     deleteMessageLocally(message.id)
-    toast.show('Сообщение удалено')
+    toast.show(t('chat.post_deleted'))
   }
 
   async function clearImageCache(messages: readonly ChatMessage[]) {
@@ -127,7 +128,7 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
       }
       await mediaDbService.deleteMedia(message.id).catch(() => {})
     }
-    toast.show('Кэш изображений этого чата очищен', 'success')
+    toast.show(t('chat.this_chat_s_image_cache_has_been_cleared'), 'success')
   }
 
   function isImageRequestPending(messageId: string): boolean {
@@ -156,7 +157,7 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
     }
 
     if (!sent) {
-      toast.show('Сейчас не у кого скачать это изображение', 'error')
+      toast.show(t('chat.now_there_is_no_one_to_download_this_image'), 'error')
       return
     }
 
@@ -171,7 +172,7 @@ export function useChatPanelActions(options: ChatPanelActionsOptions) {
         message.imageUrl = URL.createObjectURL(cached)
         return
       }
-      toast.show('Не удалось получить изображение: у участников нет его копии', 'error')
+      toast.show(t('chat.failed_to_retrieve_image_participants_do_not_have_a_copy_of_it'), 'error')
     }, 2500)
   }
 

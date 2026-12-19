@@ -1,4 +1,5 @@
 import type { Vec2 } from '@/types/basic'
+import { t } from '@/i18n'
 
 export const FRAME_TEXT_SIZE: Vec2 = { x: 8, y: 11 }
 export const FRAME_IMAGE_MAX_SIDE = 10
@@ -101,7 +102,7 @@ export function renderFrameTextCanvas(text: string): FrameTextRenderResult {
   const measureCanvas = document.createElement('canvas')
   const measureCtx = measureCanvas.getContext('2d')
   if (!measureCtx)
-    throw new Error('Canvas2D недоступен')
+    throw new Error(t('tabletop.canvas2d_is_not_available'))
 
   let fontSize = FRAME_TEXT_BASE_FONT_SIZE
   let lines: string[] = []
@@ -124,14 +125,14 @@ export function renderFrameTextCanvas(text: string): FrameTextRenderResult {
     fontSize = Math.max(FRAME_TEXT_MIN_FONT_SIZE, Math.floor(fontSize * 0.9))
   }
   if (!fitted)
-    throw new Error('Текст слишком длинный для одного фрейма')
+    throw new Error(t('tabletop.the_text_is_too_long_for_one_frame'))
 
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx)
-    throw new Error('Canvas2D недоступен')
+    throw new Error(t('tabletop.canvas2d_is_not_available'))
   ctx.font = `500 ${fontSize}px ${FRAME_TEXT_FONT_FAMILY}`
   ctx.fillStyle = '#ffffff'
   ctx.textBaseline = 'top'

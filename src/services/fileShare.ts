@@ -1,6 +1,7 @@
 import type { Bytes } from '@/core/crypto'
 import type { ChatFileOffer } from '@/types/chat'
 import { reactive, readonly } from 'vue'
+import { t } from '@/i18n'
 import {
   deleteStoredFileTransfer,
   deleteStoredSharedFile,
@@ -117,12 +118,20 @@ const uiState = reactive<{
 
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024)
-    return `${bytes} Б`
-  if (bytes < 1024 * 1024)
-    return `${(bytes / 1024).toFixed(1)} КБ`
-  if (bytes < 1024 * 1024 * 1024)
-    return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`
+    return t('files.size_bytes', { value: (bytes) })
+  if (bytes < 1024 * 1024) {
+    return t('files.size_kb', {
+      value: ((bytes / 1024).toFixed(1)),
+    })
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return t('files.size_mb', {
+      value: ((bytes / (1024 * 1024)).toFixed(1)),
+    })
+  }
+  return t('files.size_gb', {
+    value: ((bytes / (1024 * 1024 * 1024)).toFixed(2)),
+  })
 }
 
 export function useFileShare() {
@@ -446,7 +455,7 @@ export function useFileShare() {
       task.inFlight.delete(requestId)
 
       if (chunk.attempts >= FILE_CHUNK_MAX_ATTEMPTS) {
-        failDownload(task, 'error', `Не удалось получить часть файла (offset ${chunk.offset}). Раздающий недоступен.`)
+        failDownload(task, 'error', t('files.chunk_unavailable', { offset: (chunk.offset) }))
         return
       }
 
@@ -536,7 +545,7 @@ export function useFileShare() {
         }
       }
       catch {
-        failDownload(task, 'error', 'Не удалось записать полученный фрагмент файла')
+        failDownload(task, 'error', t('files.failed_to_write_received_file_fragment'))
         return
       }
       if (task.finished)
@@ -565,7 +574,7 @@ export function useFileShare() {
           await checkpointProgress(task)
         }
         catch {
-          failDownload(task, 'error', 'Не удалось сохранить промежуточный прогресс файла')
+          failDownload(task, 'error', t('files.failed_to_save_intermediate_file_progress'))
           return
         }
       }
@@ -631,7 +640,7 @@ export function useFileShare() {
     catch {
       if (dlState) {
         dlState.status = 'error'
-        dlState.errorText = 'Не удалось завершить сохранение файла'
+        dlState.errorText = t('files.failed_to_complete_saving_file')
         dlState.speedBytesPerSec = 0
       }
     }
@@ -655,7 +664,7 @@ export function useFileShare() {
       ...activeDownloads.values(),
     ]) {
       if (task.ownerPeerId === peerId) {
-        failDownload(task, 'error', 'Раздающий вышел из сети. Попробуйте скачать файл позже.')
+        failDownload(task, 'error', t('files.the_sender_has_gone_offline_try_downloading_the_file_later'))
       }
     }
   }
@@ -666,7 +675,7 @@ export function useFileShare() {
 
     const task = activeDownloads.get(fileId)
     if (task) {
-      failDownload(task, 'stopped', 'Раздача остановлена отправителем', true)
+      failDownload(task, 'stopped', t('files.sharing_stopped_by_the_sender'), true)
     }
   }
 

@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import { ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import { t } from '@/i18n'
 
 const imageUrl = defineModel<string | null>({ required: true })
 
@@ -106,14 +107,14 @@ function onPointerUp() {
           :href="imageUrl"
           download="talktome-image.webp"
           class="lightbox__btn"
-          title="Скачать картинку"
+          :title="t('chat.download_picture')"
         >
           <AppIcon name="download" :size="18" />
         </a>
         <button
           type="button"
           class="lightbox__btn"
-          title="Закрыть (Esc)"
+          :title="t('chat.close_esc')"
           @click="close"
         >
           <AppIcon name="x" :size="20" />

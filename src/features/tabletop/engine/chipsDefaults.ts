@@ -1,5 +1,6 @@
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { GamepackChipBackTemplate, GamepackChipTemplate } from '@/features/tabletop/types/gamepack'
+import { t } from '@/i18n'
 
 export function createDefaultSideConfig(shapeId = 'circle'): ChipSideConfig {
   return {
@@ -38,7 +39,7 @@ export function createDefaultSideConfig(shapeId = 'circle'): ChipSideConfig {
   }
 }
 
-export function createDefaultChipTemplate(name = 'Новая фишка'): GamepackChipTemplate {
+export function createDefaultChipTemplate(name = t('tabletop.new_chip')): GamepackChipTemplate {
   return {
     id: crypto.randomUUID(),
     name,
@@ -55,7 +56,7 @@ export function createDefaultChipTemplate(name = 'Новая фишка'): Gamep
   }
 }
 
-export function createDefaultBackTemplate(name = 'Новая рубашка'): GamepackChipBackTemplate {
+export function createDefaultBackTemplate(name = t('tabletop.new_card_back')): GamepackChipBackTemplate {
   return {
     id: crypto.randomUUID(),
     name,

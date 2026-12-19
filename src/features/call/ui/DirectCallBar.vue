@@ -4,6 +4,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useChatStore } from '@/features/chat/store'
 import { useDirectSession } from '@/features/direct/session'
+import { t } from '@/i18n'
 import { useNavigationStore } from '@/store/useNavigationStore'
 import { useUserStore } from '@/store/useUserStore'
 
@@ -17,12 +18,12 @@ const state = directSession.state
 const peerName = computed(() => {
   const friendId = state.activeFriendId
   if (!friendId)
-    return 'Участник'
+    return t('call.member')
   return userStore.peers.value.find(peer => peer.id === friendId)?.nickname
     ?? `User_${friendId.slice(0, 6)}`
 })
 
-const incomingName = computed(() => state.incomingCallFrom?.nickname ?? 'Участник')
+const incomingName = computed(() => state.incomingCallFrom?.nickname ?? t('call.member'))
 
 async function acceptIncomingCall() {
   await directSession.acceptDirectCall()
@@ -52,7 +53,7 @@ async function openCurrentChat() {
         <AppIcon name="phone" :size="18" />
       </span>
       <div>
-        <strong>Входящий звонок</strong>
+        <strong>{{ t('call.incoming_call') }}</strong>
         <span>{{ incomingName }}</span>
       </div>
     </div>
@@ -62,7 +63,7 @@ async function openCurrentChat() {
         <AppIcon name="phone" :size="17" />
       </span>
       <div>
-        <strong>{{ state.callStatus === 'calling' ? 'Звоним…' : 'Личный звонок' }}</strong>
+        <strong>{{ state.callStatus === 'calling' ? t('call.we_re_calling') : t('call.personal_call') }}</strong>
         <span>{{ peerName }}</span>
       </div>
     </div>
@@ -74,10 +75,10 @@ async function openCurrentChat() {
     <div class="direct-call-bar__actions">
       <template v-if="state.callStatus === 'ringing'">
         <UiButton variant="primary" size="sm" @click="acceptIncomingCall">
-          Принять
+          {{ t('call.accept') }}
         </UiButton>
         <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
-          Отклонить
+          {{ t('call.reject') }}
         </UiButton>
       </template>
       <template v-else-if="state.callStatus === 'calling' || state.callStatus === 'in-call'">
@@ -87,10 +88,10 @@ async function openCurrentChat() {
           size="sm"
           @click="openCurrentChat"
         >
-          Открыть чат
+          {{ t('call.open_chat') }}
         </UiButton>
         <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
-          Завершить
+          {{ t('call.complete') }}
         </UiButton>
       </template>
     </div>

@@ -8,6 +8,7 @@ import {
   planShuffleStack,
 } from '@/features/tabletop/model/stackActions'
 import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
+import { t } from '@/i18n'
 
 export function isHostRandomRequest(cmd: TabletopCommand): boolean {
   return cmd.type === 'request_dice_roll'
@@ -22,20 +23,20 @@ function resolveDiceRequest(
   cmd: Extract<TabletopCommand, { type: 'request_dice_roll' }>,
 ): TabletopCommand | string {
   if (!Array.isArray(cmd.groups) || cmd.groups.length === 0)
-    return 'Пустой набор кубиков'
+    return t('tabletop.empty_dice_set')
 
   let totalDice = 0
   for (const group of cmd.groups) {
     if (!STANDARD_DICE_TYPES.includes(group.die))
-      return 'Неизвестный тип кубика'
+      return t('tabletop.unknown_die_type')
     if (!Number.isInteger(group.count) || group.count < 1 || group.count > 100)
-      return 'Некорректное число кубиков'
+      return t('tabletop.invalid_dice_count')
     totalDice += group.count
   }
   if (totalDice > 200)
-    return 'Слишком много кубиков за один бросок'
+    return t('tabletop.too_many_dice_in_one_roll')
   if (!Number.isFinite(cmd.modifier) || Math.abs(cmd.modifier) > 100000)
-    return 'Некорректный модификатор броска'
+    return t('tabletop.invalid_roll_modifier')
 
   const slot = getPlayerSlot(session, actorPeerId)
   return {
@@ -62,28 +63,28 @@ export function resolveHostRandomRequest(
       return resolveDiceRequest(session, actorPeerId, cmd)
 
     case 'request_shuffle_stack':
-      return planShuffleStack(session, cmd.stackId) ?? 'Стопка не найдена'
+      return planShuffleStack(session, cmd.stackId) ?? t('tabletop.stack_not_found')
 
     case 'request_draw_from_stack': {
       if (!Number.isInteger(cmd.count) || cmd.count < 1)
-        return 'Некорректное число карт'
+        return t('tabletop.incorrect_number_of_cards')
       if (cmd.from !== 'top' && cmd.from !== 'bottom' && cmd.from !== 'random')
-        return 'Неизвестный способ вытягивания'
+        return t('tabletop.unknown_pulling_method')
       return planDrawFromStack(session, cmd.stackId, cmd.count, cmd.from)?.command
-        ?? 'Стопка пуста или недоступна'
+        ?? t('tabletop.stack_is_empty_or_unavailable')
     }
 
     case 'request_merge_into_stack': {
       if (!Array.isArray(cmd.selectedIds) || cmd.selectedIds.length === 0)
-        return 'Ничего не выбрано'
+        return t('tabletop.nothing_selected')
       if (cmd.mode !== 'top' && cmd.mode !== 'bottom' && cmd.mode !== 'random')
-        return 'Неизвестный способ подмешивания'
+        return t('tabletop.unknown_mixing_method')
       return planMergeSelectedIntoStack(
         session,
         cmd.selectedIds,
         cmd.targetStackId,
         cmd.mode,
-      ) ?? 'Нечего подмешивать в эту стопку'
+      ) ?? t('tabletop.there_s_nothing_to_mix_into_this_pile')
     }
 
     default:

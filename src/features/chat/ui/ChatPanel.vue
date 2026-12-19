@@ -13,6 +13,7 @@ import RichInput from '@/features/chat/ui/RichInput.vue'
 import { useChatPanelActions } from '@/features/chat/useChatPanelActions'
 import { getChatUserColor } from '@/features/chat/userColors'
 import { useDirectSession } from '@/features/direct/session'
+import { localeState, t } from '@/i18n'
 import { formatFileSize } from '@/services/fileShare'
 
 const props = withDefaults(defineProps<{
@@ -91,8 +92,8 @@ const chatColorKey = computed(() => {
 
 const headerTitle = computed<string>(() =>
   isMainMode.value
-    ? (chatStore.chatTitle.value || 'Чат')
-    : 'Чат комнаты',
+    ? (chatStore.chatTitle.value || t('chat.chat'))
+    : t('chat.chat_rooms'),
 )
 
 // Привязка потока экрана собеседника в ЛС-звонке
@@ -106,7 +107,7 @@ watch(
 )
 
 function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return new Date(ts).toLocaleTimeString(localeState.current, { hour: '2-digit', minute: '2-digit' })
 }
 
 function isOwnMessage(message: ChatMessage): boolean {
@@ -190,7 +191,7 @@ function handleMessagesScroll() {
             class="dm-status-badge"
             :class="{ online: directSession.state.isFriendOnline }"
           >
-            {{ directSession.state.isFriendOnline ? 'В сети' : 'Оффлайн' }}
+            {{ directSession.state.isFriendOnline ? t('chat.online') : t('chat.offline') }}
           </span>
         </div>
 
@@ -204,15 +205,15 @@ function handleMessagesScroll() {
             @click="handleStartDmCall"
           >
             <AppIcon name="phone" size="14" />
-            Позвонить
+            {{ t('chat.call') }}
           </UiButton>
 
           <template v-else-if="directSession.state.callStatus === 'ringing'">
             <UiButton variant="primary" size="sm" @click="handleAcceptDmCall">
-              Принять
+              {{ t('call.accept') }}
             </UiButton>
             <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
-              Отклонить
+              {{ t('call.reject') }}
             </UiButton>
           </template>
 
@@ -224,7 +225,7 @@ function handleMessagesScroll() {
               @click="directSession.toggleDirectScreenShare"
             >
               <AppIcon name="monitor" size="14" />
-              Экран
+              {{ t('call.screen') }}
             </UiButton>
             <UiButton variant="danger" size="sm" @click="directSession.endDirectCall(true)">
               <AppIcon name="phone-off" size="14" />
@@ -238,11 +239,11 @@ function handleMessagesScroll() {
             type="button"
             class="chat-tool-button"
             :title="showHiddenMessages
-              ? 'Скрыть скрытые сообщения'
-              : `Показать скрытые сообщения (${hiddenMessagesCount})`"
+              ? t('chat.hide_hidden_messages')
+              : t('chat.show_hidden_messages_count', { count: (hiddenMessagesCount) })"
             :aria-label="showHiddenMessages
-              ? 'Скрыть скрытые сообщения'
-              : `Показать скрытые сообщения (${hiddenMessagesCount})`"
+              ? t('chat.hide_hidden_messages')
+              : t('chat.show_hidden_messages_count', { count: (hiddenMessagesCount) })"
             @click="showHiddenMessages = !showHiddenMessages"
           >
             <AppIcon :name="showHiddenMessages ? 'eye' : 'eye-closed'" :size="15" />
@@ -250,8 +251,8 @@ function handleMessagesScroll() {
           <button
             type="button"
             class="chat-tool-button"
-            title="Очистить кэш изображений этого чата"
-            aria-label="Очистить кэш изображений этого чата"
+            :title="t('chat.clear_the_image_cache_of_this_chat')"
+            :aria-label="t('chat.clear_the_image_cache_of_this_chat')"
             @click="handleClearImageCache"
           >
             <AppIcon name="image-off" :size="15" />
@@ -262,8 +263,8 @@ function handleMessagesScroll() {
         v-if="!isMainMode"
         type="button"
         class="icon-button chat-panel__collapse-button"
-        :title="roomChatCollapsed ? 'Развернуть чат комнаты' : 'Свернуть чат комнаты'"
-        :aria-label="roomChatCollapsed ? 'Развернуть чат комнаты' : 'Свернуть чат комнаты'"
+        :title="roomChatCollapsed ? t('chat.expand_chat_room') : t('chat.collapse_chat_room')"
+        :aria-label="roomChatCollapsed ? t('chat.expand_chat_room') : t('chat.collapse_chat_room')"
         @click="setCallChatCollapsed(!callState.isChatCollapsed)"
       >
         <AppIcon :name="roomChatCollapsed ? 'chevron-left' : 'chevron-right'" :size="17" />
@@ -288,10 +289,10 @@ function handleMessagesScroll() {
         :disabled="loadingOlderMessages"
         @click="handleLoadOlder"
       >
-        {{ loadingOlderMessages ? 'Загружаю…' : 'Загрузить ещё 150' }}
+        {{ loadingOlderMessages ? t('chat.loading') : t('chat.load_150_more') }}
       </button>
       <div v-if="!activeMessages.length" class="chat-panel__empty">
-        Сообщений пока нет. Напиши первым!
+        {{ t('chat.no_messages_yet_write_first') }}
       </div>
 
       <div
@@ -313,7 +314,7 @@ function handleMessagesScroll() {
 
           <div class="chat-msg__meta">
             <span class="chat-msg__author" :style="{ color: authorColor(msg) }">
-              {{ isOwnMessage(msg) ? 'Вы' : msg.authorName }}
+              {{ isOwnMessage(msg) ? t('call.you') : msg.authorName }}
             </span>
             <span class="chat-msg__time">{{ formatTime(msg.timestamp) }}</span>
 
@@ -325,16 +326,16 @@ function handleMessagesScroll() {
             </div>
             <div
               class="icon-button chat-msg__action"
-              :title="isMessageHidden(msg.id) ? 'Показать сообщение' : 'Скрыть сообщение'"
-              :aria-label="isMessageHidden(msg.id) ? 'Показать сообщение' : 'Скрыть сообщение'"
+              :title="isMessageHidden(msg.id) ? t('chat.show_message') : t('chat.hide_message')"
+              :aria-label="isMessageHidden(msg.id) ? t('chat.show_message') : t('chat.hide_message')"
               @click="isMessageHidden(msg.id) ? showMessage(msg) : hideMessage(msg)"
             >
               <AppIcon :name="isMessageHidden(msg.id) ? 'eye' : 'eye-closed'" :size="13" />
             </div>
             <div
               class="icon-button chat-msg__action"
-              title="Удалить сообщение с устройства"
-              aria-label="Удалить сообщение с устройства"
+              :title="t('chat.delete_message_from_device')"
+              :aria-label="t('chat.delete_message_from_device')"
               @click="deleteMessage(msg)"
             >
               <AppIcon name="trash" :size="13" />
@@ -355,14 +356,14 @@ function handleMessagesScroll() {
 
             <div v-if="msg.senderPeerId === userStore.profile.value?.id" class="file-card__actions">
               <template v-if="fileShare.state.sharedIds[msg.fileOffer.fileId]">
-                <span class="file-card__badge file-card__badge--active">Раздаётся с диска</span>
+                <span class="file-card__badge file-card__badge--active">{{ t('chat.sharing_from_disk') }}</span>
                 &nbsp;
                 <UiButton
                   variant="danger"
                   size="sm"
                   @click="groupSession.stopSharingGroupFile(msg.fileOffer.fileId)"
                 >
-                  Остановить раздачу
+                  {{ t('chat.stop_sharing') }}
                 </UiButton>
               </template>
               <span
@@ -373,8 +374,7 @@ function handleMessagesScroll() {
                 "
                 class="file-card__badge"
               >
-                Раздача закрыта
-              </span>
+                {{ t('chat.sharing_is_closed') }} </span>
             </div>
 
             <!-- Если файл раздаёт собеседник -->
@@ -391,8 +391,7 @@ function handleMessagesScroll() {
                 <div class="file-card__meta-row">
                   <span>
                     {{ Math.round((fileShare.state.downloads[msg.fileOffer.fileId]!.bytesReceived / msg.fileOffer.fileSize) * 100) }}%
-                    ({{ formatFileSize(fileShare.state.downloads[msg.fileOffer.fileId]!.speedBytesPerSec) }}/с)
-                  </span>
+                    ({{ formatFileSize(fileShare.state.downloads[msg.fileOffer.fileId]!.speedBytesPerSec) }}{{ t('chat.c') }} </span>
                   <button
                     type="button"
                     class="icon-button"
@@ -405,7 +404,7 @@ function handleMessagesScroll() {
 
               <template v-else-if="fileShare.state.downloads[msg.fileOffer.fileId]?.status === 'error'">
                 <span class="file-card__badge file-card__error">
-                  {{ fileShare.state.downloads[msg.fileOffer.fileId]?.errorText || 'Не удалось скачать файл' }}
+                  {{ fileShare.state.downloads[msg.fileOffer.fileId]?.errorText || t('chat.failed_to_download_file') }}
                 </span>
                 <UiButton
                   variant="primary"
@@ -414,7 +413,7 @@ function handleMessagesScroll() {
                   @click="handleDownloadFile(msg)"
                 >
                   <AppIcon name="download" :size="14" />
-                  Повторить
+                  {{ t('chat.redo') }}
                 </UiButton>
               </template>
 
@@ -425,8 +424,7 @@ function handleMessagesScroll() {
                 "
                 class="file-card__badge file-card__badge--done"
               >
-                Скачано на диск
-              </span>
+                {{ t('chat.downloaded_to_disk') }} </span>
 
               <span
                 v-else-if="
@@ -436,8 +434,7 @@ function handleMessagesScroll() {
                 "
                 class="file-card__badge"
               >
-                Раздача закрыта
-              </span>
+                {{ t('chat.sharing_is_closed') }} </span>
 
               <template v-else>
                 <UiButton
@@ -447,7 +444,7 @@ function handleMessagesScroll() {
                   @click="handleDownloadFile(msg)"
                 >
                   <AppIcon name="download" :size="14" />
-                  {{ isFileOwnerOnline(msg.senderPeerId) ? 'Скачать' : 'Раздающий оффлайн' }}
+                  {{ isFileOwnerOnline(msg.senderPeerId) ? t('chat.download') : t('chat.sender_is_offline') }}
                 </UiButton>
               </template>
             </div>
@@ -465,7 +462,7 @@ function handleMessagesScroll() {
             >
             <div v-else-if="msg.hasImage" class="chat-msg__missing-image">
               <AppIcon name="image-off" :size="15" />
-              <span>Изображение недоступно (не сохранено в локальном кэше)</span>
+              <span>{{ t('chat.image_not_available_not_stored_in_local_cache') }}</span>
               <button
                 type="button"
                 class="chat-msg__request-image"
@@ -473,7 +470,7 @@ function handleMessagesScroll() {
                 @click="requestImage(msg)"
               >
                 <AppIcon name="download" :size="13" />
-                {{ isImageRequestPending(msg.id) ? 'Запрашиваю…' : 'Попросить у участников' }}
+                {{ isImageRequestPending(msg.id) ? t('chat.i_request') : t('chat.ask_participants') }}
               </button>
             </div>
           </div>

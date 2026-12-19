@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import { t } from '@/i18n'
 
 type AppWindow = Awaited<ReturnType<typeof import('@tauri-apps/api/window')['getCurrentWindow']>>
 
@@ -51,8 +52,8 @@ onUnmounted(() => {
     <button
       type="button"
       class="window-control"
-      aria-label="Свернуть"
-      title="Свернуть"
+      :aria-label="t('layout.collapse')"
+      :title="t('layout.collapse')"
       @click="minimizeWindow"
     >
       <AppIcon name="window-minimize" :size="16" />
@@ -60,8 +61,8 @@ onUnmounted(() => {
     <button
       type="button"
       class="window-control"
-      :aria-label="isMaximized ? 'Восстановить окно' : 'Развернуть'"
-      :title="isMaximized ? 'Восстановить окно' : 'Развернуть'"
+      :aria-label="isMaximized ? t('layout.restore_window') : t('layout.expand')"
+      :title="isMaximized ? t('layout.restore_window') : t('layout.expand')"
       @click="toggleMaximizeWindow"
     >
       <AppIcon :name="isMaximized ? 'window-restore' : 'window-maximize'" :size="15" />
@@ -69,8 +70,8 @@ onUnmounted(() => {
     <button
       type="button"
       class="window-control window-control--close"
-      aria-label="Скрыть в трей"
-      title="Скрыть в трей"
+      :aria-label="t('layout.hide_to_tray')"
+      :title="t('layout.hide_to_tray')"
       @click="closeWindow"
     >
       <AppIcon name="x" :size="16" />

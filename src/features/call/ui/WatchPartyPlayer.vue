@@ -4,6 +4,7 @@ import { onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useCallStore } from '@/features/call/store'
+import { t } from '@/i18n'
 import { YouTubePlayerAdapter } from '@/services/videoplayers/youtubeAdapter'
 
 const {
@@ -195,18 +196,17 @@ onUnmounted(() => {
         <span
           v-if="callState.watchParty.bufferingPeerId"
           class="wp-player__buffering"
-          title="Нажмите, чтобы принудительно снять паузу"
+          :title="t('call.click_to_force_unpause')"
           @click="updateWatchPartyState({ ...callState.watchParty, isPlaying: true, bufferingPeerId: undefined, updatedAt: Date.now() })"
         >
-          ⏳ Буферизация... (сбросить)
-        </span>
+          {{ t('call.buffering_reset') }} </span>
       </div>
 
       <div class="wp-player__actions">
         <slot name="controls" />
         <UiButton size="sm" variant="danger" @click="stopWatchParty">
           <AppIcon name="x" :size="14" />
-          Закрыть
+          {{ t('common.close') }}
         </UiButton>
       </div>
     </div>
@@ -216,11 +216,11 @@ onUnmounted(() => {
 
       <!-- Оверлей присоединения для гостей (разблокирует звук в браузере) -->
       <div v-if="!hasJoined" class="wp-player__join-overlay">
-        <h3>Совместный просмотр</h3>
+        <h3>{{ t('call.co_browsing') }}</h3>
         <p>{{ callState.watchParty.title }}</p>
         <UiButton variant="primary" @click="joinWatching">
           <AppIcon name="play" :size="16" />
-          Присоединиться к просмотру
+          {{ t('call.join_viewing') }}
         </UiButton>
       </div>
     </div>

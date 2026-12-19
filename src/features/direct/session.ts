@@ -12,6 +12,7 @@ import { microphoneOptionsFromProfile } from '@/features/call/microphoneOptions'
 import { decodeChatMessage, packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
 import { dmUnreadKey, markChatUnread } from '@/features/chat/unread'
 import { isDirectChatBlockedByCall } from '@/features/direct/chatGuard'
+import { t } from '@/i18n'
 import { PeerMesh } from '@/network/peerMesh'
 import { PublicTrackerSignaling } from '@/network/publicTrackerSignaling'
 import { WsSignaling } from '@/network/wsSignaling'
@@ -146,7 +147,7 @@ export function useDirectSession() {
       return true
     }
     if (isDirectChatBlockedByCall(dmState.callStatus, activeFriendId, friendId)) {
-      dmState.errorMsg = 'Завершите текущий звонок, чтобы открыть другой личный чат'
+      dmState.errorMsg = t('direct.end_the_current_call_to_open_another_private_chat')
       return false
     }
     closeDirectChat()

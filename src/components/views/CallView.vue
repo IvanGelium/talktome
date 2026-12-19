@@ -8,15 +8,16 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import { useCallStore } from '@/features/call/store'
 import { closeScreenAnnotationOverlay, openScreenAnnotationOverlay } from '@/features/call/tauriScreenOverlay'
 import AddVideoModal from '@/features/call/ui/AddVideoModal.vue'
-
 import ParticipantCard from '@/features/call/ui/ParticipantCard.vue'
-import ScreenAnnotationCanvas from '@/features/call/ui/ScreenAnnotationCanvas.vue'
 
+import ScreenAnnotationCanvas from '@/features/call/ui/ScreenAnnotationCanvas.vue'
 import SoundpadModal from '@/features/call/ui/SoundpadModal.vue'
+
 import TableTopMiniCard from '@/features/call/ui/TableTopMiniCard.vue'
 import WatchPartyMiniCard from '@/features/call/ui/WatchPartyMiniCard.vue'
 import WatchPartyPlayer from '@/features/call/ui/WatchPartyPlayer.vue'
 import TabletopStage from '@/features/tabletop/ui/tabletopStage.vue'
+import { t } from '@/i18n'
 import { useUserStore } from '@/store/useUserStore'
 
 const { peers, upsertPeer } = useUserStore()
@@ -169,8 +170,8 @@ watch(
   <div class="call-view">
     <!-- Пустое состояние -->
     <div v-if="!isInCall" class="empty-stage">
-      <h2>Нет активного звонка или чата</h2>
-      <p>Выбери комнату слева или создай группу, чтобы позвать друзей</p>
+      <h2>{{ t('call.no_active_call_or_chat') }}</h2>
+      <p>{{ t('call.select_the_room_on_the_left_or_create_a_group_to_invite_your') }}</p>
     </div>
 
     <!-- Активный звонок -->
@@ -181,7 +182,7 @@ watch(
             {{ callState.roomName }}
           </h3>
           <span class="call-topbar__badge">{{ formattedTime }}</span>
-          <span class="call-topbar__badge">{{ allParticipants.length }} в сети</span>
+          <span class="call-topbar__badge">{{ allParticipants.length }} {{ t('call.online') }}</span>
         </div>
 
         <!-- <UiButton size="sm" @click="copyInviteLink">
@@ -216,15 +217,15 @@ watch(
           <template #controls>
             <UiButton size="sm" variant="ghost" @click="isCarouselCollapsed = !isCarouselCollapsed">
               <AppIcon :name="isCarouselCollapsed ? 'chevron-down' : 'chevron-up'" :size="14" />
-              {{ isCarouselCollapsed ? 'Участники' : 'Свернуть' }}
+              {{ isCarouselCollapsed ? t('groups.participants') : t('layout.collapse') }}
             </UiButton>
             <UiButton size="sm" variant="ghost" @click="toggleWatchPartyMinimized">
               <AppIcon name="minimize" :size="14" />
-              В фон
+              {{ t('call.to_the_background') }}
             </UiButton>
             <UiButton size="sm" variant="secondary" @click="addVideoOpen = true">
               <AppIcon name="repeat" :size="14" />
-              Другое видео
+              {{ t('call.other_video') }}
             </UiButton>
           </template>
         </WatchPartyPlayer>
@@ -244,11 +245,11 @@ watch(
 
           <div ref="screenPlayerRef" class="screen-player">
             <div class="screen-player__bar">
-              <span>Стрим: <strong>{{ activeSharerName }}</strong></span>
+              <span>{{ t('call.stream') }} <strong>{{ activeSharerName }}</strong></span>
               <div class="screen-player__actions">
                 <UiButton size="sm" variant="ghost" @click="isCarouselCollapsed = !isCarouselCollapsed">
                   <AppIcon :name="isCarouselCollapsed ? 'chevron-down' : 'chevron-up'" :size="14" />
-                  {{ isCarouselCollapsed ? 'Показать участников' : 'Свернуть участников' }}
+                  {{ isCarouselCollapsed ? t('call.show_participants') : t('call.collapse_participants') }}
                 </UiButton>
                 <UiButton size="sm" variant="ghost" @click="toggleFullscreen">
                   <AppIcon name="maximize" :size="14" />
@@ -308,7 +309,7 @@ watch(
           <AppIcon v-if="callState.isMuted" name="mic-off" size="18" />
           <AppIcon v-else name="mic" size="18" />
 
-          {{ callState.isMuted ? 'Включить микрофон' : 'Микрофон' }}
+          {{ callState.isMuted ? t('call.turn_on_microphone') : t('call.microphone') }}
         </UiButton>
 
         <UiButton
@@ -316,7 +317,7 @@ watch(
           @click="callState.tabletop ? toggleTabletopMinimized() : startTabletop()"
         >
           <AppIcon name="dices" :size="18" />
-          Виртуальный стол
+          {{ t('settings.tabletop.title') }}
         </UiButton>
 
         <UiButton
@@ -324,7 +325,7 @@ watch(
           @click="addVideoOpen = true"
         >
           <AppIcon name="tv" :size="18" />
-          Видео
+          {{ t('call.video') }}
         </UiButton>
 
         <UiButton
@@ -335,14 +336,14 @@ watch(
           <AppIcon v-if="callState.isSharingScreen" name="monitor-off" size="18" />
           <AppIcon v-else name="monitor" size="18" />
 
-          {{ callState.isSharingScreen ? 'Остановить экран' : 'Экран' }}
+          {{ callState.isSharingScreen ? t('call.freeze_screen') : t('call.screen') }}
         </UiButton>
         <UiButton variant="secondary" @click="soundpadOpen = true">
           <AppIcon name="party-popper" size="18" />
         </UiButton>
         <UiButton variant="danger" @click="leaveCall">
           <AppIcon name="phone-off" size="18" />
-          Выйти
+          {{ t('call.log_out') }}
         </UiButton>
       </footer>
     </template>
@@ -360,7 +361,7 @@ watch(
 
         <UiSlider
           :model-value="selectedPeer.volume"
-          label="Громкость"
+          :label="t('call.volume')"
           :min="0"
           :max="200"
           @update:model-value="onVolumeChange"
@@ -375,7 +376,7 @@ watch(
         >
           <AppIcon v-if="isSelectedPeerSaved" name="check" size="14" />
           <AppIcon v-else name="user-round-plus" size="14" />
-          {{ isSelectedPeerSaved ? 'В списке друзей' : 'Запомнить' }}
+          {{ isSelectedPeerSaved ? t('call.on_the_friends_list') : t('call.remember') }}
         </UiButton>
       </div>
     </UiDialog>

@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { useCallStore } from '@/features/call/store'
+import { t } from '@/i18n'
 
 const { state: callState, toggleTabletopMinimized } = useCallStore()
 </script>
@@ -9,7 +10,7 @@ const { state: callState, toggleTabletopMinimized } = useCallStore()
   <div
     v-if="callState.tabletop"
     class="tt-mini-card"
-    title="Нажмите, чтобы вернуться к игровому столу"
+    :title="t('call.click_to_return_to_the_game_table')"
     @click="toggleTabletopMinimized"
   >
     <div class="tt-mini-card__icon-wrap">

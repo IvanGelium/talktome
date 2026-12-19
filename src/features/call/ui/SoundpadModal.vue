@@ -7,6 +7,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { useCallStore } from '@/features/call/store'
+import { t } from '@/i18n'
 import { getMicMixerDestination } from '@/services/audio'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { soundService } from '@/services/soundService'
@@ -87,30 +88,30 @@ async function deleteCustomSound(key: string) {
 </script>
 
 <template>
-  <UiDialog v-model="isOpen" title="Саундпад">
+  <UiDialog v-model="isOpen" :title="t('call.soundpad')">
     <div class="soundpad">
       <!-- Предупреждение, если микрофон замучен -->
       <div v-if="callState.isMuted" class="soundpad__notice">
         <AppIcon name="micOff" size="14" />
-        <span>Микрофон выключен — звук слышите только вы</span>
+        <span>{{ t('call.microphone_is_muted_only_you_can_hear_the_sound') }}</span>
       </div>
 
       <!-- Верхняя панель: громкость и управление -->
       <div class="soundpad__controls">
-        <UiSlider v-model="volume" label="Громкость мемов" :min="0" :max="100" />
+        <UiSlider v-model="volume" :label="t('call.meme_volume')" :min="0" :max="100" />
 
         <div class="soundpad__actions">
           <input
             v-model="searchQuery"
             type="text"
             class="soundpad__search"
-            placeholder="Поиск звука..."
+            :placeholder="t('call.search_for_sound')"
           >
           <UiButton size="sm" variant="secondary" @click="openAudioPicker()">
             <AppIcon name="plus" size="14" />
-            Свой
+            {{ t('call.your_own') }}
           </UiButton>
-          <UiButton size="sm" variant="danger" title="Остановить все звуки" @click="stopAllSounds">
+          <UiButton size="sm" variant="danger" :title="t('call.stop_all_sounds')" @click="stopAllSounds">
             <AppIcon name="audio-lines-x" size="14" />
           </UiButton>
         </div>
@@ -132,7 +133,7 @@ async function deleteCustomSound(key: string) {
             v-if="!sound.isDefault"
             type="button"
             class="sound-btn__del"
-            title="Удалить звук"
+            :title="t('call.remove_sound')"
             @click.stop="deleteCustomSound(sound.key)"
           >
             <AppIcon name="x" size="12" />

@@ -2,6 +2,7 @@
 import type { ScreenAnnotationPacket } from '@/types/call'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { broadcastLocalScreenAnnotation, subscribeScreenAnnotation } from '@/features/call/screenAnnotations'
+import { t } from '@/i18n'
 import { sendScreenAnnotation } from '@/services/rtc'
 
 const props = defineProps<{
@@ -347,7 +348,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="screen-annotation" :class="{ 'screen-annotation--readonly': readonly }" title="Рисование по экрану. Колесо мыши меняет диаметр карандаша.">
+  <div class="screen-annotation" :class="{ 'screen-annotation--readonly': readonly }" :title="t('call.drawing_on_the_screen_the_mouse_wheel_changes_the_diameter_of')">
     <canvas
       ref="canvasRef"
       class="screen-annotation__canvas"
@@ -359,7 +360,7 @@ onUnmounted(() => {
       @wheel="onWheel"
     />
     <div v-if="sizeBadgeVisible" class="screen-annotation__badge">
-      Карандаш · {{ Math.round(diameter) }} px
+      {{ t('call.pencil') }} {{ Math.round(diameter) }} px
     </div>
   </div>
 </template>

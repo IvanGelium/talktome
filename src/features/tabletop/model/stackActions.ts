@@ -1,6 +1,7 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { ChipStackItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
 import { canGroupSelectedIntoStack } from '@/features/tabletop/model/selectors'
+import { t } from '@/i18n'
 
 export interface DrawStackPlan {
   command: TabletopCommand
@@ -80,7 +81,7 @@ export function planGroupSelectedIntoStack(
   const maxZ = session.stacks.reduce((max, s) => Math.max(max, s.zIndex), -1)
   const stack: PlacedStack = {
     instanceId: crypto.randomUUID(),
-    name: `Стопка ${kind}`,
+    name: t('tabletop.stack_label', { kind }),
     packInstanceId: '',
     entityType: items[0]?.entityType ?? 'chip',
     kind,
@@ -421,7 +422,7 @@ export function planMergeSelectedWithChip(
   const newStack: PlacedStack = {
     instanceId: crypto.randomUUID(),
     entityType: targetChip.entityType,
-    name: `Стопка ${targetChip.kind}`,
+    name: t('tabletop.stack_label', { kind: (targetChip.kind) }),
     packInstanceId: targetChip.packInstanceId,
     kind: targetChip.kind,
     worldPos: { ...targetChip.worldPos },

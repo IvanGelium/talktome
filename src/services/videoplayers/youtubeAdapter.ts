@@ -1,4 +1,5 @@
 import type { IVideoPlayerAdapter, PlayerAdapterCallbacks } from '@/services/videoProviders'
+import { t } from '@/i18n'
 
 declare global {
   interface Window {
@@ -29,7 +30,7 @@ export function preloadYouTubeApi(): Promise<void> {
 
     const timeoutId = window.setTimeout(() => {
       ytApiPromise = null
-      reject(new Error('Таймаут загрузки YouTube API'))
+      reject(new Error(t('watchparty.youtube_api_loading_timeout')))
     }, 10000)
 
     const prevCallback = window.onYouTubeIframeAPIReady
@@ -42,7 +43,7 @@ export function preloadYouTubeApi(): Promise<void> {
     tag.onerror = () => {
       window.clearTimeout(timeoutId)
       ytApiPromise = null
-      reject(new Error('Ошибка загрузки скрипта YouTube API'))
+      reject(new Error(t('watchparty.error_loading_youtube_api_script')))
     }
 
     document.head.appendChild(tag)
