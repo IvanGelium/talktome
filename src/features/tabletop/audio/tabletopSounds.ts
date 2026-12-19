@@ -414,8 +414,10 @@ export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: Ta
         else if (
           cmd.isFlipped === undefined
           && cmd.items.length > 1
+          && !cmd.spawnedHandItems?.length
           && !cmd.removedChipIds?.length
           && !cmd.removedStackIds?.length
+          && !cmd.removedHandItemIds?.length
         ) {
           playShuffleDeckSound(ctx, type)
         }

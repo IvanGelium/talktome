@@ -658,16 +658,28 @@ export class GraphicsContext {
 
       const sortedStacks = [...session.stacks].sort((a, b) => a.zIndex - b.zIndex)
       const sortedChips = [...session.chips].sort((a, b) => a.zIndex - b.zIndex)
+      const movingChips: PlacedChip[] = []
+      const restingChips: PlacedChip[] = []
+      for (const chip of sortedChips) {
+        if (animation?.hiddenIds.has(chip.instanceId))
+          continue
+        if (transforms?.has(chip.instanceId))
+          movingChips.push(chip)
+        else
+          restingChips.push(chip)
+      }
+
+      // Одиночные сущности лежат под стопками.
+      for (const chip of restingChips)
+        this.drawChip(chip)
       for (const stack of sortedStacks) {
         if (animation?.hiddenIds.has(stack.instanceId))
           continue
         this.drawStack(stack, transforms?.get(stack.instanceId), !lightingEnabled)
       }
-      for (const chip of sortedChips) {
-        if (animation?.hiddenIds.has(chip.instanceId))
-          continue
+      // Но летящая карта должна проходить поверх стопок.
+      for (const chip of movingChips)
         this.drawChip(chip, transforms?.get(chip.instanceId))
-      }
       for (const ghost of animation?.ghosts ?? []) {
         if (ghost.kind === 'chip')
           this.drawChip(ghost.entity as PlacedChip, ghost.transform)

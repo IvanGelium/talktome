@@ -4,7 +4,7 @@ import {
   hitTestTopEntity,
   isPointInRotatedRect,
 } from '@/features/tabletop/engine/hitTest'
-import { makeChip, makeSession } from './fixtures'
+import { makeChip, makeSession, makeStack } from './fixtures'
 
 describe('hit testing', () => {
   it('includes the border of an unrotated rectangle', () => {
@@ -29,6 +29,13 @@ describe('hit testing', () => {
       excludeIds: new Set(['top']),
     })?.id)
       .toBe('bottom')
+  })
+
+  it('returns an overlapping stack before a single chip regardless of zIndex', () => {
+    const session = makeSession()
+    session.chips.push(makeChip('chip', { zIndex: 100 }))
+    session.stacks.push(makeStack('stack', { zIndex: 0 }))
+    expect(hitTestTopEntity(session, { x: 0, y: 0 })?.id).toBe('stack')
   })
 
   it('finds entities by their center in a selection box', () => {

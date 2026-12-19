@@ -401,7 +401,7 @@ describe('tabletop input controller', () => {
     controller.unbind()
   })
 
-  it('draws a card to hand on Alt+click over a deck and splits a deck on Ctrl/Cmd+click', () => {
+  it('draws a card to hand on Alt+click over a deck and shuffles it on Ctrl/Cmd+click', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)
     vi.stubGlobal('HTMLElement', class {})
@@ -432,12 +432,13 @@ describe('tabletop input controller', () => {
       ...createPointerEvent(0, 50, 50),
       ctrlKey: true,
     })
-    expect(host.splitStackInHalf).toHaveBeenCalledWith('deck')
+    expect(host.shuffleStackById).toHaveBeenCalledWith('deck')
     canvas.dispatch('pointerdown', {
       ...createPointerEvent(0, 50, 50),
       metaKey: true,
     })
-    expect(host.splitStackInHalf).toHaveBeenCalledTimes(2)
+    expect(host.shuffleStackById).toHaveBeenCalledTimes(2)
+    expect(host.splitStackInHalf).not.toHaveBeenCalled()
     controller.unbind()
   })
 

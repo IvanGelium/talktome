@@ -424,7 +424,7 @@ export class TabletopInputController {
       if (alt)
         this.host.drawStackTopToHand(hit.id)
       else
-        this.host.splitStackInHalf(hit.id)
+        this.host.shuffleStackById(hit.id)
     }
     else if (hit.kind === 'chip') {
       this.host.takeChipToHand(hit.id, ctrl && !alt)

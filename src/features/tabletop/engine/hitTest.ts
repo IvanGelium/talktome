@@ -30,7 +30,7 @@ export function isPointInRotatedRect(
 }
 
 /**
- * Поиск самой верхней сущности под курсором (с учетом слоев: фишки -> стопки -> поля)
+ * Поиск самой верхней сущности под курсором (с учетом слоев: стопки -> фишки -> поля)
  */
 export function hitTestTopEntity(
   session: TabletopSession,
@@ -38,19 +38,7 @@ export function hitTestTopEntity(
   options?: { ignoreLockedFields?: boolean, excludeIds?: Set<string> },
 
 ): HitTarget | null {
-  // 1. Проверяем одиночные фишки сверху вниз по zIndex
-  const sortedChips = [...session.chips].sort((a, b) => b.zIndex - a.zIndex)
-  for (const chip of sortedChips) {
-    if (options?.excludeIds?.has(chip.instanceId))
-      continue
-    const w = chip.config.aspectW * chip.config.scale
-    const h = chip.config.aspectH * chip.config.scale
-    if (isPointInRotatedRect(worldPoint, chip.worldPos, w, h, chip.rotation)) {
-      return { kind: 'chip', id: chip.instanceId, item: chip }
-    }
-  }
-
-  // 2. Проверяем стопки сверху вниз по zIndex
+  // 2. Проверяем одиночные фишки сверху вниз по zIndex
   const sortedStacks = [...session.stacks].sort((a, b) => b.zIndex - a.zIndex)
   for (const stack of sortedStacks) {
     if (options?.excludeIds?.has(stack.instanceId))
@@ -59,6 +47,18 @@ export function hitTestTopEntity(
     const h = stack.aspectH * stack.scale
     if (isPointInRotatedRect(worldPoint, stack.worldPos, w, h, stack.rotation)) {
       return { kind: 'stack', id: stack.instanceId, item: stack }
+    }
+  }
+
+  // 1. Проверяем стопки: они визуально лежат выше одиночных фишек
+  const sortedChips = [...session.chips].sort((a, b) => b.zIndex - a.zIndex)
+  for (const chip of sortedChips) {
+    if (options?.excludeIds?.has(chip.instanceId))
+      continue
+    const w = chip.config.aspectW * chip.config.scale
+    const h = chip.config.aspectH * chip.config.scale
+    if (isPointInRotatedRect(worldPoint, chip.worldPos, w, h, chip.rotation)) {
+      return { kind: 'chip', id: chip.instanceId, item: chip }
     }
   }
 

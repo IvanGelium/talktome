@@ -70,4 +70,51 @@ describe('stack movement animation', () => {
     expect(director.getFrame(1221).ghosts).toHaveLength(0)
     now.mockRestore()
   })
+
+  it('does not play shuffle animation for a draw-to-hand stack update', () => {
+    const director = new TabletopAnimationDirector()
+    const session = makeSession()
+    session.stacks.push(makeStack('deck', { entityType: 'card' }))
+    const applied = director.enqueueCommand({
+      type: 'update_stack_items',
+      stackId: 'deck',
+      items: [
+        {
+          name: 'a',
+          entityType: 'card',
+          config: { aspectW: 1, aspectH: 1, scale: 1 } as never,
+          flippable: true,
+          canTakeToHand: true,
+          gmOnly: false,
+          teamId: null,
+        },
+        {
+          name: 'b',
+          entityType: 'card',
+          config: { aspectW: 1, aspectH: 1, scale: 1 } as never,
+          flippable: true,
+          canTakeToHand: true,
+          gmOnly: false,
+          teamId: null,
+        },
+      ],
+      spawnedHandItems: [
+        {
+          slotId: 'host',
+          item: {
+            id: 'hand-item',
+            name: 'c',
+            entityType: 'card',
+            config: { aspectW: 1, aspectH: 1, scale: 1 } as never,
+            flippable: true,
+            canTakeToHand: true,
+            gmOnly: false,
+            teamId: null,
+          },
+        },
+      ],
+    }, session)
+    expect(applied).toBe(false)
+    expect(director.hasActive()).toBe(false)
+  })
 })
