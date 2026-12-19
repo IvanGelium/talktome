@@ -198,6 +198,389 @@ const BUILTIN_SHAPES: BaseShapeDef[] = [
     name: 'Монета',
     innerSvg: '<path fill-rule="evenodd" d="M100 12a88 88 0 1 0 0 176a88 88 0 1 0 0-176ZM100 42a58 58 0 1 1 0 116a58 58 0 0 1 0-116Z" />',
   },
+
+  // Контекстные штампы: фэнтези, элементы, предметы, пули, сёги и современные символы
+  {
+    id: 'dagger',
+    name: 'Кинжал',
+    innerSvg: '<path d="M100 10L119 48V102H132V118H110V154H90V118H68V102H81V48Z" />',
+  },
+  {
+    id: 'battle_axe',
+    name: 'Боевой топор',
+    innerSvg: '<path d="M95 20H111V172H89V20ZM111 48C138 38 178 45 184 78C178 111 138 118 111 108Z" />',
+  },
+  {
+    id: 'bow',
+    name: 'Лук',
+    innerSvg: '<path d="M32 18C132 46 170 70 170 100C170 130 132 154 32 182C76 145 92 122 92 100C92 78 76 55 32 18Z" /><rect x="30" y="98" width="148" height="4" />',
+  },
+  {
+    id: 'arrow',
+    name: 'Стрела',
+    innerSvg: '<g transform="rotate(45 100 100)"><polygon points="82,188 82,88 40,88 100,10 160,88 118,88 118,188" /><polygon points="66,154 82,170 82,188 66,172" /><polygon points="134,154 118,170 118,188 134,172" /></g>',
+  },
+  {
+    id: 'spear',
+    name: 'Копьё',
+    innerSvg: '<path d="M96 188H104V64H96ZM100 10L126 62H74Z" />',
+  },
+  {
+    id: 'halberd',
+    name: 'Алебарда',
+    innerSvg: '<path d="M96 188H104V72H96ZM100 10L120 56H80ZM104 68L154 58L162 94L104 86ZM96 68L62 84L96 98Z" />',
+  },
+  {
+    id: 'mace',
+    name: 'Булава',
+    innerSvg: '<rect x="94" y="90" width="12" height="94" rx="4" /><circle cx="100" cy="62" r="32" /><rect x="94" y="14" width="12" height="32" rx="4" /><rect x="52" y="56" width="32" height="12" rx="4" /><rect x="116" y="56" width="32" height="12" rx="4" />',
+  },
+  {
+    id: 'warhammer',
+    name: 'Боевой молот',
+    innerSvg: '<rect x="93" y="64" width="14" height="116" rx="4" /><path d="M44 24H156V74H44ZM30 30H44V68H30ZM156 30H170V68H156Z" />',
+  },
+  {
+    id: 'staff',
+    name: 'Посох',
+    innerSvg: '<rect x="95" y="42" width="10" height="142" rx="5" /><circle cx="100" cy="30" r="22" /><circle cx="100" cy="88" r="9" />',
+  },
+  {
+    id: 'wand',
+    name: 'Волшебная палочка',
+    innerSvg: '<g transform="rotate(35 100 100)"><rect x="96" y="52" width="8" height="130" rx="4" /><polygon points="100,8 111,38 143,38 117,58 127,90 100,70 73,90 83,58 57,38 89,38" /></g>',
+  },
+  {
+    id: 'quiver',
+    name: 'Колчан',
+    innerSvg: '<path d="M55 80L145 64V154L125 182H70L55 80Z" /><path d="M90 70L94 18L106 18L108 66ZM120 66L130 22L142 28L134 64ZM63 70L60 24L72 22L77 70Z" />',
+  },
+  {
+    id: 'd20',
+    name: 'Дайс d20',
+    innerSvg: '<path fill-rule="evenodd" d="M100 10L188 60V140L100 190L12 140V60ZM100 42L50 70V130L100 158L150 130V70Z" /><path d="M100 42L72 100L100 158L128 100Z" />',
+  },
+  {
+    id: 'water_wave',
+    name: 'Волна',
+    innerSvg: '<path d="M10 58C40 32 70 32 100 58C130 84 160 84 190 58V96C160 122 130 122 100 96C70 70 40 70 10 96ZM10 118C40 92 70 92 100 118C130 144 160 144 190 118V156C160 182 130 182 100 156C70 130 40 130 10 156Z" />',
+  },
+  {
+    id: 'ice_crystal',
+    name: 'Ледяная снежинка',
+    innerSvg: '<g><rect x="92" y="12" width="16" height="176" rx="7" /><rect x="12" y="92" width="176" height="16" rx="7" /><rect x="92" y="12" width="16" height="176" rx="7" transform="rotate(45 100 100)" /><rect x="12" y="92" width="176" height="16" rx="7" transform="rotate(45 100 100)" /></g>',
+  },
+  {
+    id: 'mountain',
+    name: 'Гора',
+    innerSvg: '<path d="M6 174L72 54L100 94L126 42L194 174ZM72 54L60 82L78 74L86 90L100 70Z" />',
+  },
+  {
+    id: 'wind',
+    name: 'Ветер',
+    innerSvg: '<path d="M18 66H112C138 66 138 28 112 28C94 28 86 42 88 54H108C108 46 121 43 122 52C123 58 118 60 112 60H18ZM18 98H156C184 98 184 136 158 136C140 136 132 122 134 110H154C154 119 167 121 168 113C169 107 164 104 158 104H18ZM18 132H102C120 132 120 164 100 164C86 164 79 154 82 144H100C100 150 111 151 111 145C111 140 106 138 100 138H18Z" />',
+  },
+  {
+    id: 'poison',
+    name: 'Яд',
+    innerSvg: '<path d="M100 12C78 52 42 88 42 126C42 158 68 184 100 184C132 184 158 158 158 126C158 88 122 52 100 12Z" /><circle cx="82" cy="120" r="10" /><circle cx="118" cy="120" r="10" /><path d="M82 144C90 155 110 155 118 144V158C110 168 90 168 82 158Z" />',
+  },
+  {
+    id: 'holy',
+    name: 'Святое знамение',
+    innerSvg: '<g><rect x="90" y="28" width="20" height="144" rx="5" /><rect x="42" y="78" width="116" height="20" rx="5" /><rect x="90" y="28" width="20" height="144" rx="5" transform="rotate(45 100 100)" /><rect x="42" y="78" width="116" height="20" rx="5" transform="rotate(45 100 100)" /></g>',
+  },
+  {
+    id: 'ankh',
+    name: 'Анх',
+    innerSvg: '<path fill-rule="evenodd" d="M100 12A40 40 0 1 0 100 92A40 40 0 1 0 100 12ZM100 28A24 24 0 1 1 100 76A24 24 0 1 1 100 28Z" /><rect x="91" y="76" width="18" height="112" rx="4" /><rect x="58" y="92" width="84" height="14" rx="4" />',
+  },
+  {
+    id: 'infinity',
+    name: 'Бесконечность',
+    innerSvg: '<path fill-rule="evenodd" d="M100 100C78 66 38 58 20 82C0 110 35 146 64 136C84 129 94 114 100 100C106 114 116 129 136 136C165 146 200 110 180 82C162 58 122 66 100 100ZM50 82C70 78 86 88 98 100C86 112 70 122 50 118C29 114 30 86 50 82ZM150 82C171 86 172 114 150 118C130 122 114 112 102 100C114 88 130 78 150 82Z" />',
+  },
+  {
+    id: 'rune_algiz',
+    name: 'Руна Альгиз',
+    innerSvg: '<path d="M96 190V72H42L78 24L100 60L122 24L158 72H104V190Z" />',
+  },
+  {
+    id: 'rune_kenaz',
+    name: 'Руна Кано',
+    innerSvg: '<path d="M58 22L146 100L58 178H90L178 100L90 22Z" />',
+  },
+  {
+    id: 'rune_thurisaz',
+    name: 'Руна Турисаз',
+    innerSvg: '<path d="M70 18H92V182H70ZM92 32L154 64V108L92 128Z" />',
+  },
+  {
+    id: 'rune_ingwaz',
+    name: 'Руна Ингуз',
+    innerSvg: '<path fill-rule="evenodd" d="M100 18L172 100L100 182L28 100ZM100 50L58 100L100 150L142 100Z" />',
+  },
+  {
+    id: 'torch',
+    name: 'Факел',
+    innerSvg: '<rect x="92" y="86" width="16" height="98" rx="4" /><path d="M100 10C118 46 139 60 130 92C124 112 112 120 100 120C87 120 72 111 66 92C58 66 84 49 84 34C90 47 99 53 100 61C102 44 95 27 100 10Z" />',
+  },
+  {
+    id: 'campfire',
+    name: 'Костёр',
+    innerSvg: '<rect x="32" y="140" width="136" height="16" rx="8" transform="rotate(18 100 148)" /><rect x="32" y="140" width="136" height="16" rx="8" transform="rotate(-18 100 148)" /><path d="M100 26C116 56 136 72 128 102C123 122 112 132 100 132C86 132 70 121 66 102C60 80 84 64 86 50C92 66 104 68 100 26Z" />',
+  },
+  {
+    id: 'tent',
+    name: 'Палатка',
+    innerSvg: '<path fill-rule="evenodd" d="M100 18L188 174H12ZM100 70L64 174H136Z" />',
+  },
+  {
+    id: 'compass',
+    name: 'Компас',
+    innerSvg: '<path fill-rule="evenodd" d="M100 8A92 92 0 1 0 100 192A92 92 0 1 0 100 8ZM100 28A72 72 0 1 1 100 172A72 72 0 1 1 100 28Z" /><polygon points="100,40 116,100 100,160 84,100" /><circle cx="100" cy="100" r="10" />',
+  },
+  {
+    id: 'map',
+    name: 'Карта',
+    innerSvg: '<path d="M18 40L66 22V158L18 178ZM74 27L128 45V178L74 160ZM136 46L182 24V160L136 178Z" />',
+  },
+  {
+    id: 'scroll',
+    name: 'Свиток',
+    innerSvg: '<path d="M36 28H164V64H148V158C148 172 138 180 124 180H64C50 180 40 172 40 158V64H36Z" />',
+  },
+  {
+    id: 'book',
+    name: 'Книга',
+    innerSvg: '<path d="M100 42C78 28 50 26 24 34V162C50 154 78 156 100 172ZM100 42C122 28 150 26 176 34V162C150 154 122 156 100 172Z" />',
+  },
+  {
+    id: 'potion',
+    name: 'Зелье',
+    innerSvg: '<circle cx="100" cy="126" r="56" /><rect x="82" y="24" width="36" height="60" rx="8" /><rect x="70" y="16" width="60" height="20" rx="7" />',
+  },
+  {
+    id: 'key',
+    name: 'Ключ',
+    innerSvg: '<path fill-rule="evenodd" d="M60 56a32 32 0 1 0 0 64a32 32 0 1 0 0-64ZM60 72a16 16 0 1 1 0 32a16 16 0 1 1 0-32Z" /><rect x="82" y="82" width="100" height="14" rx="4" /><rect x="138" y="96" width="14" height="28" rx="3" /><rect x="164" y="96" width="14" height="24" rx="3" />',
+  },
+  {
+    id: 'lock',
+    name: 'Замок',
+    innerSvg: '<rect x="46" y="84" width="108" height="96" rx="14" /><path d="M68 88V64C68 28 132 28 132 64V88H116V64C116 46 84 46 84 64V88Z" />',
+  },
+  {
+    id: 'chest',
+    name: 'Сундук',
+    innerSvg: '<rect x="38" y="82" width="124" height="82" rx="8" /><path d="M38 82C38 48 66 34 100 34C134 34 162 48 162 82Z" /><rect x="91" y="94" width="18" height="28" rx="4" />',
+  },
+  {
+    id: 'hourglass',
+    name: 'Песочные часы',
+    innerSvg: '<path d="M46 18H154V42C154 70 134 88 110 100C134 112 154 130 154 158V182H46V158C46 130 66 112 90 100C66 88 46 70 46 42Z" />',
+  },
+  {
+    id: 'anchor',
+    name: 'Якорь',
+    innerSvg: '<circle cx="100" cy="30" r="18" /><rect x="92" y="44" width="16" height="126" rx="6" /><rect x="52" y="74" width="96" height="16" rx="6" /><path d="M28 102C40 150 68 174 100 182C132 174 160 150 172 102H152C144 134 124 150 100 156C76 150 56 134 48 102Z" />',
+  },
+  {
+    id: 'footprint',
+    name: 'След',
+    innerSvg: '<path d="M70 28C92 28 104 46 104 70C104 88 96 99 88 112C82 133 81 154 73 168C61 183 35 177 37 154C40 120 55 101 57 78C58 52 55 28 70 28ZM131 31C150 31 155 53 152 75C150 98 135 113 132 138C129 158 113 176 98 168C83 159 93 138 95 124C100 99 105 85 105 66C108 44 115 31 131 31Z" />',
+  },
+  {
+    id: 'helmet',
+    name: 'Шлем',
+    innerSvg: '<path fill-rule="evenodd" d="M30 111C30 57 61 24 100 24C139 24 170 57 170 111V126H140V154C140 164 132 170 122 170H78C68 170 60 164 60 154V126H30ZM75 96H125V56C108 53 92 53 75 56Z" />',
+  },
+  {
+    id: 'armor',
+    name: 'Броня',
+    innerSvg: '<path d="M60 26L20 48L40 84L60 76V174H140V76L160 84L180 48L140 26L100 50Z" />',
+  },
+  {
+    id: 'feather',
+    name: 'Перо',
+    innerSvg: '<path fill-rule="evenodd" d="M158 20C98 30 62 68 54 130L34 164L47 160L64 182L72 158C102 150 134 112 158 20ZM88 118C99 86 116 63 139 44C118 70 105 98 100 130Z" />',
+  },
+  {
+    id: 'map_pin',
+    name: 'Метка на карте',
+    innerSvg: '<path fill-rule="evenodd" d="M100 12C58 12 34 44 34 77C34 123 100 190 100 190C100 190 166 123 166 77C166 44 142 12 100 12ZM100 50a30 30 0 1 0 0 60a30 30 0 1 0 0-60Z" />',
+  },
+  {
+    id: 'target',
+    name: 'Мишень',
+    innerSvg: '<path fill-rule="evenodd" d="M100 10a90 90 0 1 0 0 180a90 90 0 1 0 0-180ZM100 30a70 70 0 1 1 0 140a70 70 0 1 1 0-140Z" /><circle cx="100" cy="100" r="20" />',
+  },
+  {
+    id: 'bullet',
+    name: 'Пуля',
+    innerSvg: '<path d="M100 24C122 44 128 62 128 80V146H72V80C72 62 78 44 100 24ZM72 146H128V164C128 176 118 184 106 184H94C82 184 72 176 72 164Z" />',
+  },
+  {
+    id: 'bullets',
+    name: 'Пули',
+    innerSvg: '<path d="M40 50C52 64 56 76 56 88V150H24V88C24 76 28 64 40 50ZM24 150H56V168H24ZM95 36C107 50 111 62 111 74V150H79V74C79 62 83 50 95 36ZM79 150H111V168H79ZM150 50C162 64 166 76 166 88V150H134V88C134 76 138 64 150 50ZM134 150H166V168H134Z" />',
+  },
+  {
+    id: 'bomb',
+    name: 'Бомба',
+    innerSvg: '<circle cx="100" cy="122" r="56" /><rect x="122" y="58" width="46" height="18" rx="6" transform="rotate(-35 145 67)" /><path d="M156 42L174 24L184 34L166 52Z" /><rect x="93" y="34" width="14" height="34" rx="5" />',
+  },
+  {
+    id: 'shield_heater',
+    name: 'Щит (каплевидный)',
+    innerSvg: '<path d="M24 26H176V98C176 138 146 170 100 187C54 170 24 138 24 98Z" />',
+  },
+  {
+    id: 'shield_kite',
+    name: 'Щит (воздушный змей)',
+    innerSvg: '<path d="M100 12L168 42C168 95 151 146 100 188C49 146 32 95 32 42Z" />',
+  },
+  {
+    id: 'shield_crest',
+    name: 'Щит с вырезом',
+    innerSvg: '<path fill-rule="evenodd" d="M28 30H172V101C172 146 140 176 100 190C60 176 28 146 28 101ZM100 62A38 38 0 1 0 100 138A38 38 0 1 0 100 62Z" />',
+  },
+  {
+    id: 'heart_cracked',
+    name: 'Разбитое сердце',
+    innerSvg: '<path fill-rule="evenodd" d="M100 165C100 165 30 118 30 72C30 48 48 32 70 32C84 32 95 40 100 50C105 40 116 32 130 32C152 32 170 48 170 72C170 118 100 165 100 165ZM102 52L90 77L103 88L94 104L106 118L96 132L104 148L111 128L103 115L112 102L101 89L112 68Z" />',
+  },
+  {
+    id: 'heart_double',
+    name: 'Два сердца',
+    innerSvg: '<g transform="translate(-38 -10) scale(.78)"><path d="M100 165C100 165 30 118 30 72C30 48 48 32 70 32C84 32 95 40 100 50C105 40 116 32 130 32C152 32 170 48 170 72C170 118 100 165 100 165Z" /></g><g transform="translate(70 28) scale(.62)"><path d="M100 165C100 165 30 118 30 72C30 48 48 32 70 32C84 32 95 40 100 50C105 40 116 32 130 32C152 32 170 48 170 72C170 118 100 165 100 165Z" /></g>',
+  },
+  {
+    id: 'drop_outline',
+    name: 'Капля (контур)',
+    innerSvg: '<path fill-rule="evenodd" d="M100 8C75 55 38 92 38 128C38 162 66 190 100 190C134 190 162 162 162 128C162 92 125 55 100 8ZM100 44C114 73 130 101 130 128C130 149 116 164 100 164C84 164 70 149 70 128C70 101 86 73 100 44Z" />',
+  },
+  {
+    id: 'drop_round',
+    name: 'Капля (круглая)',
+    innerSvg: '<path d="M100 18C90 46 46 86 46 130C46 163 70 186 100 186C130 186 154 163 154 130C154 86 110 46 100 18Z" />',
+  },
+  {
+    id: 'drop_slim',
+    name: 'Капля (узкая)',
+    innerSvg: '<path d="M100 8C88 56 58 98 58 132C58 164 76 186 100 186C124 186 142 164 142 132C142 98 112 56 100 8Z" />',
+  },
+  {
+    id: 'spark4',
+    name: 'Искра',
+    innerSvg: '<path d="M100 10C108 62 138 92 190 100C138 108 108 138 100 190C92 138 62 108 10 100C62 92 92 62 100 10Z" />',
+  },
+  {
+    id: 'cloud',
+    name: 'Облако',
+    innerSvg: '<path d="M42 152C22 152 8 138 8 119C8 100 23 84 43 84C48 55 73 33 105 33C134 33 158 52 166 78C184 84 194 100 194 118C194 138 178 152 158 152Z" />',
+  },
+  {
+    id: 'bubble',
+    name: 'Облачко речи',
+    innerSvg: '<path d="M24 30H176V142H110L66 184V142H24Z" />',
+  },
+  {
+    id: 'flower',
+    name: 'Цветок',
+    innerSvg: '<g><circle cx="100" cy="60" r="28" /><circle cx="140" cy="80" r="28" /><circle cx="140" cy="120" r="28" /><circle cx="100" cy="140" r="28" /><circle cx="60" cy="120" r="28" /><circle cx="60" cy="80" r="28" /><circle cx="100" cy="100" r="22" /></g>',
+  },
+  {
+    id: 'chevron',
+    name: 'Шеврон',
+    innerSvg: '<path d="M24 44L100 120L176 44V92L100 168L24 92Z" />',
+  },
+  {
+    id: 'capsule',
+    name: 'Капсула',
+    innerSvg: '<rect x="20" y="65" width="160" height="70" rx="35" />',
+  },
+  {
+    id: 'shogi_piece',
+    name: 'Сёги: фишка',
+    innerSvg: '<path d="M100 10L172 56L154 186H46L28 56Z" />',
+  },
+  {
+    id: 'shogi_king',
+    name: 'Сёги: король (王)',
+    innerSvg: '<text x="100" y="106" font-family="serif" font-weight="700" font-size="128" text-anchor="middle" dominant-baseline="central">王</text>',
+  },
+  {
+    id: 'shogi_rook',
+    name: 'Сёги: ладья (飛)',
+    innerSvg: '<text x="100" y="106" font-family="serif" font-weight="700" font-size="128" text-anchor="middle" dominant-baseline="central">飛</text>',
+  },
+  {
+    id: 'shogi_bishop',
+    name: 'Сёги: слон (角)',
+    innerSvg: '<text x="100" y="106" font-family="serif" font-weight="700" font-size="128" text-anchor="middle" dominant-baseline="central">角</text>',
+  },
+  {
+    id: 'shogi_gold',
+    name: 'Сёги: золото (金)',
+    innerSvg: '<text x="100" y="106" font-family="serif" font-weight="700" font-size="128" text-anchor="middle" dominant-baseline="central">金</text>',
+  },
+  {
+    id: 'shogi_silver',
+    name: 'Сёги: серебро (銀)',
+    innerSvg: '<text x="100" y="106" font-family="serif" font-weight="700" font-size="128" text-anchor="middle" dominant-baseline="central">銀</text>',
+  },
+  {
+    id: 'shogi_knight',
+    name: 'Сёги: конь (桂)',
+    innerSvg: '<text x="100" y="106" font-family="serif" font-weight="700" font-size="128" text-anchor="middle" dominant-baseline="central">桂</text>',
+  },
+  {
+    id: 'shogi_lance',
+    name: 'Сёги: стрелка (香)',
+    innerSvg: '<text x="100" y="106" font-family="serif" font-weight="700" font-size="128" text-anchor="middle" dominant-baseline="central">香</text>',
+  },
+  {
+    id: 'shogi_pawn',
+    name: 'Сёги: пешка (歩)',
+    innerSvg: '<text x="100" y="106" font-family="serif" font-weight="700" font-size="128" text-anchor="middle" dominant-baseline="central">歩</text>',
+  },
+  {
+    id: 'rocket',
+    name: 'Ракета',
+    innerSvg: '<path fill-rule="evenodd" d="M100 8C128 32 144 62 144 98V150L116 174V150H84V174L56 150V98C56 62 72 32 100 8ZM100 64A24 24 0 1 0 100 112A24 24 0 1 0 100 64ZM84 178L70 192H130L116 178Z" />',
+  },
+  {
+    id: 'planet',
+    name: 'Планета',
+    innerSvg: '<circle cx="100" cy="96" r="56" /><path d="M20 122C42 154 132 174 184 112C155 135 78 136 20 122Z" />',
+  },
+  {
+    id: 'robot',
+    name: 'Робот',
+    innerSvg: '<rect x="50" y="52" width="100" height="80" rx="14" /><circle cx="76" cy="88" r="10" /><circle cx="124" cy="88" r="10" /><rect x="78" y="104" width="44" height="8" rx="4" /><rect x="96" y="18" width="8" height="34" rx="3" /><circle cx="100" cy="16" r="10" /><rect x="28" y="72" width="22" height="38" rx="8" /><rect x="150" y="72" width="22" height="38" rx="8" /><rect x="68" y="132" width="64" height="52" rx="10" />',
+  },
+  {
+    id: 'warning',
+    name: 'Осторожно',
+    innerSvg: '<path fill-rule="evenodd" d="M100 12L192 178H8ZM100 54L46 154H154ZM92 76H108L104 124H96ZM92 134H108V150H92Z" />',
+  },
+  {
+    id: 'radiation',
+    name: 'Радиация',
+    innerSvg: '<g><path d="M100 100L100 10A90 90 0 0 1 178 145Z" /><path d="M100 100L100 10A90 90 0 0 1 178 145Z" transform="rotate(120 100 100)" /><path d="M100 100L100 10A90 90 0 0 1 178 145Z" transform="rotate(240 100 100)" /><circle cx="100" cy="100" r="20" /></g>',
+  },
+  {
+    id: 'arrow_left',
+    name: 'Стрелка влево',
+    innerSvg: '<g transform="rotate(180 100 100)"><polygon points="10,82 112,82 112,40 190,100 112,160 112,118 10,118" /></g>',
+  },
+  {
+    id: 'arrow_down',
+    name: 'Стрелка вниз',
+    innerSvg: '<g transform="rotate(180 100 100)"><polygon points="82,190 82,88 40,88 100,10 160,88 118,88 118,190" /></g>',
+  },
+
 ]
 
 const shapesMap = new Map<string, BaseShapeDef>()
