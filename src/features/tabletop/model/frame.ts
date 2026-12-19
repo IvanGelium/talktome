@@ -6,12 +6,11 @@ export const FRAME_MIN_SIZE = 1
 export const FRAME_MAX_SIZE = 200
 export const FRAME_DEFAULT_COLOR = '#f2ead8'
 export const FRAME_TEXT_MAX_LENGTH = 20000
-const FRAME_TEXT_MAX_HEIGHT_UNITS = 120
 
 const FRAME_TEXT_PX_PER_UNIT = 64
 const FRAME_TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif'
-const FRAME_TEXT_BASE_FONT_SIZE = 32
-const FRAME_TEXT_MIN_FONT_SIZE = 12
+const FRAME_TEXT_BASE_FONT_SIZE = 20
+const FRAME_TEXT_MIN_FONT_SIZE = 4
 
 export function isFrameSize(value: Vec2): boolean {
   return Number.isInteger(value.x) && Number.isInteger(value.y)
@@ -98,6 +97,7 @@ export interface FrameTextRenderResult {
  */
 export function renderFrameTextCanvas(text: string): FrameTextRenderResult {
   const width = FRAME_TEXT_SIZE.x * FRAME_TEXT_PX_PER_UNIT
+  const height = FRAME_TEXT_SIZE.y * FRAME_TEXT_PX_PER_UNIT
   const measureCanvas = document.createElement('canvas')
   const measureCtx = measureCanvas.getContext('2d')
   if (!measureCtx)
@@ -105,32 +105,30 @@ export function renderFrameTextCanvas(text: string): FrameTextRenderResult {
 
   let fontSize = FRAME_TEXT_BASE_FONT_SIZE
   let lines: string[] = []
-  let lineHeight = 42
-  let padding = 32
-  let heightUnits = FRAME_TEXT_SIZE.y
+  let lineHeight = 25
+  let padding = 22
   let fitted = false
-  for (let attempt = 0; attempt < 16; attempt++) {
+  for (let attempt = 0; attempt < 120; attempt++) {
     measureCtx.font = `500 ${fontSize}px ${FRAME_TEXT_FONT_FAMILY}`
+    lineHeight = Math.max(1, Math.ceil(fontSize * 1.3))
+    padding = Math.max(4, Math.round(fontSize * 1.1))
     const maxWidth = width - padding * 2
     lines = wrapFrameTextLines(text, value => measureCtx.measureText(value).width, maxWidth)
     const requiredHeight = padding * 2 + lines.length * lineHeight
-    heightUnits = Math.max(FRAME_TEXT_SIZE.y, Math.ceil(requiredHeight / FRAME_TEXT_PX_PER_UNIT))
-    if (heightUnits <= FRAME_TEXT_MAX_HEIGHT_UNITS) {
+    if (requiredHeight <= height) {
       fitted = true
       break
     }
     if (fontSize <= FRAME_TEXT_MIN_FONT_SIZE)
       break
-    fontSize = Math.max(FRAME_TEXT_MIN_FONT_SIZE, Math.floor(fontSize * 0.85))
-    lineHeight = Math.round(fontSize * 1.3)
-    padding = Math.max(16, Math.round(fontSize))
+    fontSize = Math.max(FRAME_TEXT_MIN_FONT_SIZE, Math.floor(fontSize * 0.9))
   }
   if (!fitted)
     throw new Error('Текст слишком длинный для одного фрейма')
 
   const canvas = document.createElement('canvas')
   canvas.width = width
-  canvas.height = heightUnits * FRAME_TEXT_PX_PER_UNIT
+  canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx)
     throw new Error('Canvas2D недоступен')
@@ -142,7 +140,7 @@ export function renderFrameTextCanvas(text: string): FrameTextRenderResult {
   })
   return {
     canvas,
-    size: { x: FRAME_TEXT_SIZE.x, y: heightUnits },
+    size: { ...FRAME_TEXT_SIZE },
   }
 }
 

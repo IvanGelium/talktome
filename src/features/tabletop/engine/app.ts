@@ -110,6 +110,8 @@ class TabletopApplication {
       hand: null,
       loading: false,
       active: [],
+      mode: 'all',
+      randomIndex: null,
     },
   })
 
@@ -1068,6 +1070,8 @@ class TabletopApplication {
     this.state.peek.targetSlotId = null
     this.state.peek.hand = null
     this.state.peek.loading = false
+    this.state.peek.mode = 'all'
+    this.state.peek.randomIndex = null
   }
 
   private undoDrawing(): void {

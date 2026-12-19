@@ -1,13 +1,16 @@
 <script setup vapor lang="ts">
-import type { FieldPatternType } from '@/features/tabletop/types/gamepack'
+import type { FieldPatternType, TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { createDefaultBackTemplate, createDefaultChipTemplate } from '@/features/tabletop/engine/chipsDefaults.ts'
+import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
 import { PackEditorApp } from '@/features/tabletop/engine/packEditor'
+import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { mediaDbService } from '@/services/db/mediaDb'
 import ChipEditorPanel from './ChipEditorPanel.vue'
 
@@ -17,6 +20,10 @@ const activeTab = ref<EditorTab>('scene')
 const selectedChipTplId = ref<string | null>(null)
 const selectedBackTplId = ref<string | null>(null)
 const chipToSpawnId = ref<string>('')
+const packs = ref<TabletopGamepack[]>([])
+const selectedPackId = ref<string>('')
+const deleteConfirmOpen = ref(false)
+const pendingDeletePackId = ref('')
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -63,6 +70,13 @@ const chipTemplateOptions = computed(() => {
   return chips.map(c => ({ label: c.name, value: c.id }))
 })
 
+const packOptions = computed(() => packs.value.map(pack => ({
+  label: `${pack.name || 'Без названия'}${pack.updatedAt
+    ? ` · ${new Date(pack.updatedAt).toLocaleDateString('ru-RU')}`
+    : ''}`,
+  value: pack.id,
+})))
+
 const selectedChipTpl = computed({
   get: () => PackEditorApp.state.pack?.chips.find(c => c.id === selectedChipTplId.value) ?? null,
   set: () => {},
@@ -85,9 +99,74 @@ watch(activeTab, (tab) => {
   }
 })
 
-onMounted(() => {
+async function refreshPackList() {
+  packs.value = (await tabletopDbService.getAllPacks())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+  selectedPackId.value = PackEditorApp.state.pack?.id ?? ''
+}
+
+function resetEditorSelection() {
+  selectedChipTplId.value = null
+  selectedBackTplId.value = null
+  chipToSpawnId.value = ''
+}
+
+function handleNewPack() {
+  PackEditorApp.openNew()
+  selectedPackId.value = PackEditorApp.state.pack?.id ?? ''
+  resetEditorSelection()
+  activeTab.value = 'scene'
+}
+
+function openPackById(id: string) {
+  const pack = packs.value.find(item => item.id === id)
+  if (!pack)
+    return
+  PackEditorApp.openExisting(pack)
+  selectedPackId.value = pack.id
+  resetEditorSelection()
+  activeTab.value = 'scene'
+}
+
+async function handleSavePack() {
+  await PackEditorApp.saveCurrentPack()
+  await refreshPackList()
+}
+
+function requestDeletePack() {
+  const pack = PackEditorApp.state.pack
+  if (!pack)
+    return
+  pendingDeletePackId.value = pack.id
+  deleteConfirmOpen.value = true
+}
+
+async function confirmDeletePack() {
+  const id = pendingDeletePackId.value
+  deleteConfirmOpen.value = false
+  pendingDeletePackId.value = ''
+  if (!id)
+    return
+  await tabletopDbService.deletePack(id)
+  await refreshPackList()
+  resetEditorSelection()
+  if (packs.value[0])
+    openPackById(packs.value[0].id)
+  else
+    handleNewPack()
+}
+
+onMounted(async () => {
+  await ensureDefaultGamepacks()
+  await refreshPackList()
   if (!PackEditorApp.state.pack) {
-    PackEditorApp.openNew()
+    if (packs.value[0])
+      openPackById(packs.value[0].id)
+    else
+      handleNewPack()
+  }
+  else {
+    selectedPackId.value = PackEditorApp.state.pack.id
   }
   if (canvasRef.value && activeTab.value === 'scene') {
     PackEditorApp.mount(canvasRef.value)
@@ -214,11 +293,33 @@ function setRestrictToTeams(value: boolean) {
 <template>
   <div class="editor-layout">
     <aside v-if="PackEditorApp.state.pack" class="editor-sidebar">
+      <!-- Библиотека сохранённых паков -->
+      <div class="sidebar-section">
+        <div class="section-header">
+          <span class="section-title">Мои паки</span>
+          <UiButton theme="tabletop" class="icon-button" title="Новый пак" @click="handleNewPack">
+            <AppIcon name="plus" />
+          </UiButton>
+        </div>
+        <div class="pack-picker-row">
+          <UiSelect
+            :model-value="selectedPackId"
+            theme="tabletop"
+            :options="packOptions"
+            placeholder="Выберите пак"
+            @update:model-value="(value: string | number) => openPackById(String(value))"
+          />
+          <UiButton theme="tabletop" title="Удалить выбранный пак" @click="requestDeletePack">
+            ×
+          </UiButton>
+        </div>
+      </div>
+
       <!-- Шапка: название и сохранение -->
       <div class="sidebar-section">
         <div class="section-header">
           <span class="section-title">Геймпак</span>
-          <UiButton theme="tabletop" @click="PackEditorApp.saveCurrentPack()">
+          <UiButton theme="tabletop" @click="handleSavePack">
             Сохранить
           </UiButton>
         </div>
@@ -271,6 +372,7 @@ function setRestrictToTeams(value: boolean) {
             <div v-for="team in PackEditorApp.state.pack.teams" :key="team.id" class="team-row">
               <input v-model="team.color" type="color" class="color-picker">
               <input v-model="team.name" type="text" class="text-input">
+              <UiToggle v-model="team.canDraw" theme="tabletop" title="Команда может рисовать" />
               <button class="delete-btn" @click="removeTeam(team.id)">
                 ×
               </button>
@@ -329,6 +431,17 @@ function setRestrictToTeams(value: boolean) {
               <label class="control-group">
                 <span class="control-label">Высота</span>
                 <input v-model.number="selectedSceneField.size.y" type="number" min="1" class="num-input">
+              </label>
+            </div>
+
+            <div class="grid-2">
+              <label class="control-group">
+                <span class="control-label">Поворот (°)</span>
+                <input v-model.number="selectedSceneField.rotation" type="number" step="15" class="num-input">
+              </label>
+              <label class="control-group">
+                <span class="control-label">Z-слой</span>
+                <input v-model.number="selectedSceneField.zIndex" type="number" class="num-input">
               </label>
             </div>
           </div>
@@ -469,6 +582,26 @@ function setRestrictToTeams(value: boolean) {
         Выберите или создайте элемент слева
       </div>
     </main>
+    <UiDialog
+      v-model="deleteConfirmOpen"
+      theme="tabletop"
+      title="Удалить игровой набор?"
+    >
+      <div class="delete-pack-confirm">
+        <p>
+          Удалить «{{ PackEditorApp.state.pack?.name || 'Без названия' }}»?
+          Это действие нельзя отменить.
+        </p>
+        <div class="delete-pack-confirm__actions">
+          <UiButton theme="tabletop" @click="deleteConfirmOpen = false">
+            Отмена
+          </UiButton>
+          <UiButton theme="tabletop" variant="primary" @click="confirmDeletePack">
+            Удалить
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
@@ -559,6 +692,7 @@ function setRestrictToTeams(value: boolean) {
   gap: var(--space-xs);
 }
 
+.pack-picker-row,
 .team-row,
 .spawn-row {
   display: flex;
@@ -655,6 +789,18 @@ function setRestrictToTeams(value: boolean) {
   width: 100%;
   height: 100%;
   cursor: grab;
+}
+
+.delete-pack-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.delete-pack-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-sm);
 }
 
 .empty-stage {

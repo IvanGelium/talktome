@@ -37,6 +37,8 @@ export interface PeekState {
   hand: HandItem[] | null
   loading: boolean
   active: TabletopPeekPair[]
+  mode: 'all' | 'random'
+  randomIndex: number | null
 }
 
 export interface TabletopAppState {

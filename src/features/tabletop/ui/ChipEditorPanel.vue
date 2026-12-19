@@ -39,6 +39,11 @@ const baseShapeOptions = computed(() =>
   getAllShapes().map(s => ({ label: s.name, value: s.id })),
 )
 
+const entityTypeOptions = [
+  { label: 'Фишка', value: 'chip' },
+  { label: 'Карта', value: 'card' },
+]
+
 const patternOptions = [
   { label: 'Сплошной', value: 'solid' },
   { label: 'Полосы', value: 'striped' },
@@ -111,6 +116,11 @@ function onBaseShapeChange(val: string) {
   if (props.mode === 'back' && back.value) {
     back.value.shapeId = val
   }
+}
+
+function onEntityTypeChange(value: string | number) {
+  if (props.mode === 'chip' && chip.value && (value === 'chip' || value === 'card'))
+    chip.value.entityType = value
 }
 
 function updatePattern(target: { fillType: 'solid' | 'pattern', pattern: ChipPatternType }, val: string) {
@@ -199,6 +209,16 @@ function removeStamp(id: string) {
           </label>
         </div>
 
+        <div v-if="mode === 'chip' && chip" class="control-group">
+          <span class="control-label">Тип сущности</span>
+          <UiSelect
+            :model-value="chip.entityType"
+            theme="tabletop"
+            :options="entityTypeOptions"
+            @update:model-value="onEntityTypeChange"
+          />
+        </div>
+
         <div v-else-if="mode === 'back' && back" class="grid-2">
           <label class="control-group">
             <span class="control-label">Ширина (W)</span>
@@ -225,6 +245,11 @@ function removeStamp(id: string) {
           <div class="row-between">
             <span class="control-label">Переворачиваемая</span>
             <UiToggle v-model="chip.flippable" theme="tabletop" />
+          </div>
+
+          <div class="row-between">
+            <span class="control-label">Можно брать в руку</span>
+            <UiToggle v-model="chip.canTakeToHand" theme="tabletop" />
           </div>
 
           <div v-if="chip.flippable" class="control-group">

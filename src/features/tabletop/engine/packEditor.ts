@@ -63,9 +63,32 @@ class PackEditorController {
   }
 
   openExisting(pack: TabletopGamepack) {
-    this.state.pack = JSON.parse(JSON.stringify(pack))
-    this.state.selectedSceneFieldId = this.state.pack?.sceneFields[0]?.instanceId ?? null
+    const loaded = JSON.parse(JSON.stringify(pack)) as TabletopGamepack
+    loaded.fieldTemplates ??= []
+    loaded.chipBacks ??= []
+    loaded.chips ??= []
+    loaded.teams ??= []
+    loaded.sceneFields ??= []
+    loaded.sceneChips ??= []
+    this.state.pack = loaded
+    this.state.selectedSceneFieldId = loaded.sceneFields[0]?.instanceId ?? null
     this.state.selectedSceneChipId = null
+
+    let maxX = 24
+    let maxY = 24
+    for (const field of loaded.sceneFields) {
+      maxX = Math.max(maxX, field.worldPos.x + field.size.x)
+      maxY = Math.max(maxY, field.worldPos.y + field.size.y)
+    }
+    for (const chip of loaded.sceneChips) {
+      const template = loaded.chips.find(item => item.id === chip.templateId)
+      if (!template)
+        continue
+      maxX = Math.max(maxX, chip.worldPos.x + template.config.aspectW * template.config.scale * 0.5)
+      maxY = Math.max(maxY, chip.worldPos.y + template.config.aspectH * template.config.scale * 0.5)
+    }
+    this.camera.x = this.camera.targetX = Math.round(maxX / 2)
+    this.camera.y = this.camera.targetY = Math.round(maxY / 2)
   }
 
   async saveCurrentPack() {

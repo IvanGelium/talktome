@@ -62,6 +62,8 @@ function makeState(): TabletopAppState {
       hand: null,
       loading: false,
       active: [],
+      mode: 'all',
+      randomIndex: null,
     },
   }
 }

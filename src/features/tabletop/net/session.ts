@@ -13,7 +13,7 @@ import type {
   TabletopSnapshot,
   TabletopSyncRequest,
 } from '@/features/tabletop/net/protocol'
-import type { TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
+import type { HandItem, TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
 import { useToast } from '@/composables/useToast'
 import { playTabletopAttentionSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TtApp } from '@/features/tabletop/engine/app'
@@ -247,7 +247,21 @@ async function handleAssetData(conn: Connection, message: TabletopAssetData): Pr
   }
 }
 
-export function requestTabletopPeek(targetSlotId: string): void {
+function pickRandomCardIndex(hand: HandItem[]): number | null {
+  if (hand.length === 0)
+    return null
+  const cardIndexes = hand
+    .map((item, index) => item.entityType === 'card'
+      ? index
+      : -1)
+    .filter(index => index >= 0)
+  const pool = cardIndexes.length > 0
+    ? cardIndexes
+    : hand.map((_, index) => index)
+  return pool[Math.floor(Math.random() * pool.length)] ?? null
+}
+
+export function requestTabletopPeek(targetSlotId: string, mode: 'all' | 'random' = 'all'): void {
   const conn = connection
   const session = TtApp.state.session
   if (!conn || !session)
@@ -259,9 +273,14 @@ export function requestTabletopPeek(targetSlotId: string): void {
 
   if (conn.isHost) {
     hostPeeks.set(actorSlot.slotId, targetSlotId)
+    const hand = JSON.parse(JSON.stringify(session.hands[targetSlotId] ?? [])) as HandItem[]
     TtApp.state.peek.targetSlotId = targetSlotId
-    TtApp.state.peek.hand = JSON.parse(JSON.stringify(session.hands[targetSlotId] ?? []))
+    TtApp.state.peek.hand = hand
     TtApp.state.peek.loading = false
+    TtApp.state.peek.mode = mode
+    TtApp.state.peek.randomIndex = mode === 'random'
+      ? pickRandomCardIndex(hand)
+      : null
     conn.latestPeekRequestId = null
     broadcastPeekState()
     return
@@ -272,6 +291,8 @@ export function requestTabletopPeek(targetSlotId: string): void {
   TtApp.state.peek.targetSlotId = targetSlotId
   TtApp.state.peek.hand = null
   TtApp.state.peek.loading = true
+  TtApp.state.peek.mode = mode
+  TtApp.state.peek.randomIndex = null
   sendTabletopPacket({
     v: TABLETOP_PROTOCOL_VERSION,
     kind: 'peek_request',
@@ -293,6 +314,8 @@ export function stopTabletopPeek(): void {
   TtApp.state.peek.targetSlotId = null
   TtApp.state.peek.hand = null
   TtApp.state.peek.loading = false
+  TtApp.state.peek.mode = 'all'
+  TtApp.state.peek.randomIndex = null
   if (conn.isHost) {
     if (actorSlot && hostPeeks.delete(actorSlot.slotId))
       broadcastPeekState()
@@ -361,12 +384,17 @@ function handlePeekResult(conn: Connection, message: TabletopPeekResult): void {
   if (message.error) {
     TtApp.state.peek.targetSlotId = null
     TtApp.state.peek.hand = null
+    TtApp.state.peek.mode = 'all'
+    TtApp.state.peek.randomIndex = null
     toast.show(message.error, 'error')
     return
   }
   if (TtApp.state.peek.targetSlotId !== message.targetSlotId)
     return
   TtApp.state.peek.hand = message.hand
+  TtApp.state.peek.randomIndex = TtApp.state.peek.mode === 'random'
+    ? pickRandomCardIndex(message.hand)
+    : null
 }
 
 function handlePeekState(conn: Connection, message: TabletopPeekStateMessage): void {
