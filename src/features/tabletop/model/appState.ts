@@ -79,6 +79,7 @@ export interface TabletopAppState {
   stackPopup: StackPopupState
   isHoveringHandZone: boolean
   editingChipId: string | null
+  editingFrameId: string | null
   ruler: RulerState
   peek: PeekState
 }

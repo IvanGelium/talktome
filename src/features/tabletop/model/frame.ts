@@ -1,3 +1,4 @@
+import type { TabletopFrame, TabletopFrameSide, TabletopFrameTextStyle } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { t } from '@/i18n'
 
@@ -6,12 +7,132 @@ export const FRAME_IMAGE_MAX_SIDE = 10
 export const FRAME_MIN_SIZE = 1
 export const FRAME_MAX_SIZE = 200
 export const FRAME_DEFAULT_COLOR = '#f2ead8'
-export const FRAME_TEXT_MAX_LENGTH = 20000
+export const FRAME_TEXT_MAX_LENGTH = 1000
 
 const FRAME_TEXT_PX_PER_UNIT = 64
-const FRAME_TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif'
-const FRAME_TEXT_BASE_FONT_SIZE = 20
 const FRAME_TEXT_MIN_FONT_SIZE = 4
+const FRAME_TEXT_MAX_FONT_SIZE = 96
+
+export const FRAME_FONT_FAMILIES = [
+  { id: 'sans', family: 'system-ui, -apple-system, "Segoe UI", sans-serif' },
+  { id: 'serif', family: 'Georgia, "Times New Roman", serif' },
+  { id: 'mono', family: 'ui-monospace, "SFMono-Regular", Consolas, monospace' },
+  { id: 'hand', family: '"Marker Felt", "Bradley Hand", "Comic Sans MS", cursive' },
+] as const
+
+export const DEFAULT_FRAME_TEXT_STYLE: TabletopFrameTextStyle = {
+  fontFamily: FRAME_FONT_FAMILIES[0].family,
+  fontSize: 20,
+  color: '#2b2418',
+  align: 'left',
+}
+
+export function normalizeFrameTextStyle(
+  style: Partial<TabletopFrameTextStyle> | null | undefined,
+): TabletopFrameTextStyle {
+  const fontSize = Number(style?.fontSize)
+  const family = style?.fontFamily
+  return {
+    fontFamily: typeof family === 'string' && family.trim().length > 0 && family.length <= 200
+      ? family
+      : DEFAULT_FRAME_TEXT_STYLE.fontFamily,
+    fontSize: Number.isFinite(fontSize)
+      ? Math.max(FRAME_TEXT_MIN_FONT_SIZE, Math.min(FRAME_TEXT_MAX_FONT_SIZE, Math.round(fontSize)))
+      : DEFAULT_FRAME_TEXT_STYLE.fontSize,
+    color: typeof style?.color === 'string' && /^#[0-9a-f]{6}$/i.test(style.color)
+      ? style.color
+      : DEFAULT_FRAME_TEXT_STYLE.color,
+    align: style?.align === 'center' || style?.align === 'right'
+      ? style.align
+      : 'left',
+  }
+}
+
+export function createEmptyFrameSide(): TabletopFrameSide {
+  return {
+    contentType: 'empty',
+    text: '',
+    textStyle: { ...DEFAULT_FRAME_TEXT_STYLE },
+  }
+}
+
+export function normalizeFrameSide(side: Partial<TabletopFrameSide> | null | undefined): TabletopFrameSide {
+  const contentType = side?.contentType === 'text' || side?.contentType === 'image'
+    ? side.contentType
+    : 'empty'
+  return {
+    contentType,
+    text: typeof side?.text === 'string'
+      ? side.text
+      : '',
+    imageAssetKey: typeof side?.imageAssetKey === 'string'
+      ? side.imageAssetKey
+      : undefined,
+    textStyle: normalizeFrameTextStyle(side?.textStyle),
+  }
+}
+
+/** Мигрирует старые односторонние фреймы в формат с front/back. */
+export function normalizeFrame(frame: TabletopFrame): TabletopFrame {
+  const raw = frame as TabletopFrame & {
+    contentType?: string
+    text?: string
+    imageAssetKey?: string
+    textStyle?: Partial<TabletopFrameTextStyle>
+  }
+  const front = normalizeFrameSide(raw.front ?? {
+    contentType: raw.contentType as TabletopFrameSide['contentType'],
+    text: raw.text,
+    imageAssetKey: raw.imageAssetKey,
+    textStyle: raw.textStyle,
+  })
+  const back = normalizeFrameSide(raw.back)
+  const next: TabletopFrame = {
+    ...frame,
+    front,
+    back: raw.back
+      ? back
+      : createEmptyFrameSide(),
+    isFlipped: raw.isFlipped === true,
+  }
+  const mutable = next as TabletopFrame & Record<string, unknown>
+  delete mutable.contentType
+  delete mutable.text
+  delete mutable.imageAssetKey
+  delete mutable.textStyle
+  return next
+}
+
+export function getFrameSide(frame: TabletopFrame): TabletopFrameSide {
+  return frame.isFlipped ? frame.back : frame.front
+}
+
+export function isValidFrameTextStyle(style: unknown): boolean {
+  if (!style || typeof style !== 'object')
+    return false
+  const value = style as Partial<TabletopFrameTextStyle>
+  return typeof value.fontFamily === 'string'
+    && value.fontFamily.trim().length > 0
+    && value.fontFamily.length <= 200
+    && typeof value.fontSize === 'number'
+    && Number.isFinite(value.fontSize)
+    && value.fontSize >= FRAME_TEXT_MIN_FONT_SIZE
+    && value.fontSize <= FRAME_TEXT_MAX_FONT_SIZE
+    && typeof value.color === 'string'
+    && /^#[0-9a-f]{6}$/i.test(value.color)
+    && (value.align === 'left' || value.align === 'center' || value.align === 'right')
+}
+
+export function isValidFrameSide(side: unknown): boolean {
+  if (!side || typeof side !== 'object')
+    return false
+  const value = side as Partial<TabletopFrameSide>
+  return (value.contentType === 'empty' || value.contentType === 'text' || value.contentType === 'image')
+    && typeof value.text === 'string'
+    && value.text.length <= FRAME_TEXT_MAX_LENGTH
+    && (value.imageAssetKey === undefined || (typeof value.imageAssetKey === 'string' && value.imageAssetKey.length <= 200))
+    && isValidFrameTextStyle(value.textStyle)
+}
 
 export function isFrameSize(value: Vec2): boolean {
   return Number.isInteger(value.x) && Number.isInteger(value.y)
@@ -96,7 +217,10 @@ export interface FrameTextRenderResult {
  * Растеризует текст один раз: белая маска на прозрачном фоне.
  * Цвет текста выбирается при отрисовке по контрасту с цветом фрейма.
  */
-export function renderFrameTextCanvas(text: string): FrameTextRenderResult {
+export function renderFrameTextCanvas(
+  text: string,
+  style: TabletopFrameTextStyle = DEFAULT_FRAME_TEXT_STYLE,
+): FrameTextRenderResult {
   const width = FRAME_TEXT_SIZE.x * FRAME_TEXT_PX_PER_UNIT
   const height = FRAME_TEXT_SIZE.y * FRAME_TEXT_PX_PER_UNIT
   const measureCanvas = document.createElement('canvas')
@@ -104,13 +228,14 @@ export function renderFrameTextCanvas(text: string): FrameTextRenderResult {
   if (!measureCtx)
     throw new Error(t('tabletop.canvas2d_is_not_available'))
 
-  let fontSize = FRAME_TEXT_BASE_FONT_SIZE
+  const textStyle = normalizeFrameTextStyle(style)
+  let fontSize = textStyle.fontSize
   let lines: string[] = []
   let lineHeight = 25
   let padding = 22
   let fitted = false
   for (let attempt = 0; attempt < 120; attempt++) {
-    measureCtx.font = `500 ${fontSize}px ${FRAME_TEXT_FONT_FAMILY}`
+    measureCtx.font = `500 ${fontSize}px ${textStyle.fontFamily}`
     lineHeight = Math.max(1, Math.ceil(fontSize * 1.3))
     padding = Math.max(4, Math.round(fontSize * 1.1))
     const maxWidth = width - padding * 2
@@ -133,11 +258,17 @@ export function renderFrameTextCanvas(text: string): FrameTextRenderResult {
   const ctx = canvas.getContext('2d')
   if (!ctx)
     throw new Error(t('tabletop.canvas2d_is_not_available'))
-  ctx.font = `500 ${fontSize}px ${FRAME_TEXT_FONT_FAMILY}`
+  ctx.font = `500 ${fontSize}px ${textStyle.fontFamily}`
   ctx.fillStyle = '#ffffff'
   ctx.textBaseline = 'top'
+  ctx.textAlign = textStyle.align
+  const textX = textStyle.align === 'center'
+    ? width / 2
+    : textStyle.align === 'right'
+      ? width - padding
+      : padding
   lines.forEach((line, index) => {
-    ctx.fillText(line, padding, padding + index * lineHeight)
+    ctx.fillText(line, textX, padding + index * lineHeight)
   })
   return {
     canvas,

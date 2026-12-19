@@ -6,7 +6,7 @@ import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopFrame, TabletopSession } from '@/features/tabletop/types/session'
 import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
-import { frameTextTint } from '@/features/tabletop/model/frame'
+import { getFrameSide } from '@/features/tabletop/model/frame'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
 import { getStagingRect, normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { t } from '@/i18n'
@@ -1587,9 +1587,10 @@ export class GraphicsContext {
     gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(frame.color))
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
-    if (!frame.imageAssetKey)
+    const side = getFrameSide(frame)
+    if (side.contentType === 'empty' || !side.imageAssetKey)
       return
-    const cached = this.getOrRequestTexture(frame.imageAssetKey)
+    const cached = this.getOrRequestTexture(side.imageAssetKey)
     if (!cached)
       return
 
@@ -1609,9 +1610,9 @@ export class GraphicsContext {
     gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
     gl.uniform1f(this.fieldUniforms.u_opacity, 1)
     gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
-    if (frame.contentType === 'text') {
+    if (side.contentType === 'text') {
       gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
-      gl.uniform4fv(this.fieldUniforms.u_tintColor, frameTextTint(frame.color))
+      gl.uniform4fv(this.fieldUniforms.u_tintColor, hexToRgba(side.textStyle.color))
     }
     else {
       gl.uniform1i(this.fieldUniforms.u_tintMode, 0)

@@ -111,7 +111,7 @@ function isMessageForConnection(message: TabletopNetMessage): boolean {
 
 function isTabletopAssetKey(session: TabletopSession, assetKey: string): boolean {
   return session.fields.some(field => field.fieldAssetKey === assetKey)
-    || session.frames.some(frame => frame.imageAssetKey === assetKey)
+    || session.frames.some(frame => frame.front.imageAssetKey === assetKey || frame.back.imageAssetKey === assetKey)
     || session.playerSlots.some(slot => slot.avatarId === assetKey)
 }
 

@@ -5,7 +5,7 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingFill, TabletopDrawingLayer, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopFrame, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingFill, TabletopDrawingLayer, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopFrame, TabletopFrameSide, TabletopFrameSideKey, TabletopFrameTextStyle, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { reactive, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
@@ -23,7 +23,7 @@ import { TabletopInputController } from '@/features/tabletop/engine/inputControl
 import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
-import { fitFrameToImage, FRAME_DEFAULT_COLOR, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
+import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
 import { hasAnimatedLighting, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
@@ -58,6 +58,44 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   })
 }
 
+async function saveFrameTextAsset(frameName: string, text: string, style: TabletopFrameTextStyle): Promise<string> {
+  if (text.length > FRAME_TEXT_MAX_LENGTH)
+    throw new Error(t('tabletop.frame_text_too_long', { count: FRAME_TEXT_MAX_LENGTH }))
+  const { canvas } = renderFrameTextCanvas(text, normalizeFrameTextStyle(style))
+  const blob = await canvasToBlob(canvas)
+  const assetKey = `frame-text-${crypto.randomUUID()}`
+  await mediaDbService.saveAsset(assetKey, t('tabletop.text_label', { name: frameName }), 'app', blob)
+  return assetKey
+}
+
+async function saveFrameImageAsset(frameName: string, file: Blob): Promise<string> {
+  if (!file.type.startsWith('image/'))
+    throw new Error(t('tabletop.buffer_does_not_contain_image'))
+  const bitmap = await createImageBitmap(file)
+  try {
+    let contentBlob = file
+    const maxSide = Math.max(bitmap.width, bitmap.height)
+    if (maxSide > FRAME_IMAGE_MAX_TEXTURE_SIDE) {
+      const ratio = FRAME_IMAGE_MAX_TEXTURE_SIDE / maxSide
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio))
+      canvas.height = Math.max(1, Math.round(bitmap.height * ratio))
+      const ctx = canvas.getContext('2d')
+      if (!ctx)
+        throw new Error(t('tabletop.canvas2d_is_not_available'))
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      contentBlob = await canvasToBlob(canvas)
+    }
+    const assetKey = `frame-image-${crypto.randomUUID()}`
+    await mediaDbService.saveAsset(assetKey, t('tabletop.image_label', { name: frameName }), 'app', contentBlob)
+    return assetKey
+  }
+  finally {
+    bitmap.close()
+  }
+}
+
 class TabletopApplication {
   gfx: GraphicsContext | null = null
 
@@ -67,6 +105,7 @@ class TabletopApplication {
     session: null,
     isHoveringHandZone: false,
     editingChipId: null,
+    editingFrameId: null,
     localPeerId: 'local-host',
     localNickname: '',
     activeTool: 'hand',
@@ -1052,6 +1091,7 @@ class TabletopApplication {
     snapshot.drawing = normalizeDrawingDocument(snapshot.drawing)
     if (!Array.isArray(snapshot.frames))
       snapshot.frames = []
+    snapshot.frames = snapshot.frames.map(normalizeFrame)
     this.undoStack = []
     this.redoStack = []
     this.state.selectedIds = []
@@ -2096,8 +2136,13 @@ class TabletopApplication {
       rotation: 0,
       zIndex: session.frames.reduce((max, item) => Math.max(max, item.zIndex), -1) + 1,
       color: FRAME_DEFAULT_COLOR,
-      contentType: 'text',
-      text: '',
+      front: {
+        contentType: 'text',
+        text: '',
+        textStyle: { ...DEFAULT_FRAME_TEXT_STYLE },
+      },
+      back: createEmptyFrameSide(),
+      isFlipped: false,
     }
     this.state.contextMenu.visible = false
     void this.dispatch({ type: 'add_frame', frame }).then((applied) => {
@@ -2106,7 +2151,7 @@ class TabletopApplication {
     })
   }
 
-  updateFrame(id: string, patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'text' | 'imageAssetKey' | 'contentType'>>): void {
+  updateFrame(id: string, patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'isFlipped' | 'front' | 'back'>>): void {
     const session = this.state.session
     if (!session || session.hostPeerId !== this.state.localPeerId)
       return
@@ -2123,7 +2168,7 @@ class TabletopApplication {
     })
   }
 
-  async pasteFrameText(frameId: string, value: string): Promise<boolean> {
+  async pasteFrameText(frameId: string, value: string, sideKey: TabletopFrameSideKey = 'front'): Promise<boolean> {
     const session = this.state.session
     if (!session || session.hostPeerId !== this.state.localPeerId)
       return false
@@ -2134,71 +2179,105 @@ class TabletopApplication {
     if (!text.trim())
       return false
     if (text.length > FRAME_TEXT_MAX_LENGTH)
-      throw new Error(t('tabletop.frame_text_too_long', { count: (FRAME_TEXT_MAX_LENGTH) }))
-    const { canvas, size } = renderFrameTextCanvas(text)
-    const blob = await canvasToBlob(canvas)
+      throw new Error(t('tabletop.frame_text_too_long', { count: FRAME_TEXT_MAX_LENGTH }))
+    const style = normalizeFrameTextStyle(frame[sideKey].textStyle)
+    const assetKey = await saveFrameTextAsset(frame.name, text, style)
     if (!this.state.session?.frames.some(item => item.instanceId === frameId))
       return false
-    const assetKey = `frame-text-${crypto.randomUUID()}`
-    await mediaDbService.saveAsset(assetKey, t('tabletop.text_label', { name: (frame.name) }), 'app', blob)
+    const side: TabletopFrameSide = {
+      ...normalizeFrameSide(frame[sideKey]),
+      contentType: 'text',
+      text,
+      textStyle: style,
+      imageAssetKey: assetKey,
+    }
     const applied = await this.dispatch({
       type: 'update_frame',
       id: frameId,
-      patch: {
-        contentType: 'text',
-        text,
-        imageAssetKey: assetKey,
-        size,
-      },
+      patch: sideKey === 'front'
+        ? { front: side }
+        : { back: side },
     })
     return Boolean(applied)
   }
 
-  async pasteFrameImage(frameId: string, file: Blob): Promise<boolean> {
+  async pasteFrameImage(frameId: string, file: Blob, sideKey: TabletopFrameSideKey = 'front'): Promise<boolean> {
     const session = this.state.session
     if (!session || session.hostPeerId !== this.state.localPeerId)
       return false
     const frame = session.frames.find(item => item.instanceId === frameId)
     if (!frame)
       return false
-    if (!file.type.startsWith('image/'))
-      throw new Error(t('tabletop.buffer_does_not_contain_image'))
-    const bitmap = await createImageBitmap(file)
-    try {
-      const size = fitFrameToImage(bitmap.width, bitmap.height)
-      let contentBlob = file
-      const maxSide = Math.max(bitmap.width, bitmap.height)
-      if (maxSide > FRAME_IMAGE_MAX_TEXTURE_SIDE) {
-        const ratio = FRAME_IMAGE_MAX_TEXTURE_SIDE / maxSide
-        const canvas = document.createElement('canvas')
-        canvas.width = Math.max(1, Math.round(bitmap.width * ratio))
-        canvas.height = Math.max(1, Math.round(bitmap.height * ratio))
-        const ctx = canvas.getContext('2d')
-        if (!ctx)
-          throw new Error(t('tabletop.canvas2d_is_not_available'))
-        ctx.imageSmoothingQuality = 'high'
-        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-        contentBlob = await canvasToBlob(canvas)
+    const assetKey = await saveFrameImageAsset(frame.name, file)
+    if (!this.state.session?.frames.some(item => item.instanceId === frameId))
+      return false
+    const side: TabletopFrameSide = {
+      ...normalizeFrameSide(frame[sideKey]),
+      contentType: 'image',
+      text: '',
+      imageAssetKey: assetKey,
+    }
+    const applied = await this.dispatch({
+      type: 'update_frame',
+      id: frameId,
+      patch: sideKey === 'front'
+        ? { front: side }
+        : { back: side },
+    })
+    return Boolean(applied)
+  }
+
+  async createFrameImageAsset(file: Blob, frameName = ''): Promise<string> {
+    return saveFrameImageAsset(frameName, file)
+  }
+
+  async saveFrameEdit(
+    frameId: string,
+    front: TabletopFrameSide,
+    back: TabletopFrameSide,
+    size?: Vec2,
+  ): Promise<boolean> {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return false
+    const frame = session.frames.find(item => item.instanceId === frameId)
+    if (!frame)
+      return false
+    if (size && !isFrameSize(size))
+      throw new Error(t('tabletop.frame_size_must_be_an_integer_number_of_units'))
+
+    const prepare = async (source: TabletopFrameSide): Promise<TabletopFrameSide> => {
+      const side = normalizeFrameSide(JSON.parse(JSON.stringify(source)) as TabletopFrameSide)
+      if (side.text.length > FRAME_TEXT_MAX_LENGTH)
+        throw new Error(t('tabletop.frame_text_too_long', { count: FRAME_TEXT_MAX_LENGTH }))
+      if (side.contentType === 'text') {
+        if (side.text.trim())
+          side.imageAssetKey = await saveFrameTextAsset(frame.name, side.text, side.textStyle)
+        else
+          side.imageAssetKey = undefined
       }
-      if (!this.state.session?.frames.some(item => item.instanceId === frameId))
-        return false
-      const assetKey = `frame-image-${crypto.randomUUID()}`
-      await mediaDbService.saveAsset(assetKey, t('tabletop.image_label', { name: (frame.name) }), 'app', contentBlob)
-      const applied = await this.dispatch({
-        type: 'update_frame',
-        id: frameId,
-        patch: {
-          contentType: 'image',
-          text: '',
-          imageAssetKey: assetKey,
-          size,
-        },
-      })
-      return Boolean(applied)
+      else if (side.contentType === 'empty') {
+        side.imageAssetKey = undefined
+      }
+      return side
     }
-    finally {
-      bitmap.close()
-    }
+
+    const nextFront = await prepare(front)
+    const nextBack = await prepare(back)
+    if (!this.state.session?.frames.some(item => item.instanceId === frameId))
+      return false
+    const applied = await this.dispatch({
+      type: 'update_frame',
+      id: frameId,
+      patch: {
+        front: nextFront,
+        back: nextBack,
+        ...(size
+          ? { size }
+          : {}),
+      },
+    })
+    return Boolean(applied)
   }
 
   removeField(instanceId: string) {
@@ -2469,6 +2548,10 @@ class TabletopApplication {
       const command = planFlipStack(session, stackId)
       if (command)
         void this.dispatch(command)
+    }
+    for (const frame of session.frames) {
+      if (this.state.selectedIds.includes(frame.instanceId))
+        this.updateFrame(frame.instanceId, { isFlipped: !frame.isFlipped })
     }
     this.state.contextMenu.visible = false
   }

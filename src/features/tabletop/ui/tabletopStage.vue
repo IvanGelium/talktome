@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedField, TabletopGrid, TabletopLightingConfig, TabletopLightSettings, TabletopSession, TabletopStagingConfig } from '@/features/tabletop/types/session'
+import type { PlacedField, TabletopFrame, TabletopGrid, TabletopLightingConfig, TabletopLightSettings, TabletopSession, TabletopStagingConfig } from '@/features/tabletop/types/session'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -18,6 +18,7 @@ import { LIGHT_FLICKER_OPTIONS } from '@/features/tabletop/model/lighting'
 import { notifyTabletopSessionReloaded } from '@/features/tabletop/net/session'
 import ChipBattleInspector from '@/features/tabletop/ui/ChipBattleInspector.vue'
 import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
+import FrameEditorDialog from '@/features/tabletop/ui/FrameEditorDialog.vue'
 import HandTray from '@/features/tabletop/ui/HandTray.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
 import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
@@ -61,6 +62,18 @@ const selectedFrame = computed(() => {
     return null
   return session.frames.find(frame => frame.instanceId === TtApp.state.selectedIds[0]) ?? null
 })
+function frameSideSummary(frame: TabletopFrame): string {
+  const side = frame.isFlipped ? frame.back : frame.front
+  if (side.contentType === 'text') {
+    return side.text
+      ? t('tabletop.text')
+      : t('tabletop.empty')
+  }
+  if (side.contentType === 'image')
+    return t('tabletop.image')
+  return t('tabletop.empty')
+}
+
 const singleEntityOptions = computed(() => {
   const options: Array<{ label: string, value: string }> = []
   for (const pack of availablePacks.value) {
@@ -367,6 +380,7 @@ async function handleFramePaste(event: ClipboardEvent) {
   const frame = selectedFrame.value
   if (!frame || isTextEditingTarget(event.target))
     return
+  const sideKey: 'front' | 'back' = frame.isFlipped ? 'back' : 'front'
   const data = event.clipboardData
   if (!data)
     return
@@ -382,14 +396,14 @@ async function handleFramePaste(event: ClipboardEvent) {
   framePasteBusy.value = true
   try {
     if (file) {
-      const applied = await TtApp.pasteFrameImage(frame.instanceId, file)
+      const applied = await TtApp.pasteFrameImage(frame.instanceId, file, sideKey)
       if (applied)
         toast.show(t('tabletop.the_image_is_inserted_into_the_frame'), 'success')
       else
         toast.show(t('tabletop.failed_to_insert_image'), 'error')
     }
     else {
-      const applied = await TtApp.pasteFrameText(frame.instanceId, text)
+      const applied = await TtApp.pasteFrameText(frame.instanceId, text, sideKey)
       if (applied)
         toast.show(t('tabletop.text_inserted_into_frame'), 'success')
       else
@@ -1466,7 +1480,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                   >
                     <span class="item-name">
                       {{ frame.name }} · {{ frame.size.x }}×{{ frame.size.y }}
-                      {{ frame.contentType === 'text' ? (frame.text ? t('tabletop.text') : t('tabletop.empty')) : t('tabletop.image') }}
+                      {{ frameSideSummary(frame) }}{{ frame.isFlipped ? ` · ${t('tabletop.back_side')}` : '' }}
                     </span>
                     <button class="delete-btn" @click.stop="TtApp.removeFrame(frame.instanceId)">
                       ×
@@ -1510,9 +1524,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     </label>
                   </div>
                   <div class="empty-hint">
-                    {{ selectedFrame.contentType === 'text'
-                      ? (selectedFrame.text ? t('tabletop.the_text_is_baked_replacement_with_new_text_insertion') : t('tabletop.empty_paste_an_image_or_text_via_ctrl_cmd_v'))
-                      : t('tabletop.image_inserted_replacement_with_a_new_insert') }}
+                    {{ t('tabletop.frame_edit_hint') }}
                   </div>
                 </div>
               </div>
@@ -1671,6 +1683,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <HandTray v-if="gameInterfaceVisible" />
     <DicePanel v-if="gameInterfaceVisible" />
     <ChipBattleInspector v-if="gameInterfaceVisible" />
+    <FrameEditorDialog v-if="TtApp.state.session" />
     <TabletopContextMenu />
   </div>
 </template>

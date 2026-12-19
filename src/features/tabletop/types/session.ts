@@ -183,7 +183,25 @@ export interface PlacedField {
   locked: boolean // защита от случайного сдвига во время игры
 }
 
-export type TabletopFrameContentType = 'text' | 'image'
+export type TabletopFrameContentType = 'empty' | 'text' | 'image'
+export type TabletopFrameTextAlign = 'left' | 'center' | 'right'
+
+export interface TabletopFrameTextStyle {
+  fontFamily: string
+  /** Базовый размер в пикселях текстуры; при нехватке места текст уменьшается. */
+  fontSize: number
+  color: string
+  align: TabletopFrameTextAlign
+}
+
+export interface TabletopFrameSide {
+  contentType: TabletopFrameContentType
+  text: string
+  imageAssetKey?: string
+  textStyle: TabletopFrameTextStyle
+}
+
+export type TabletopFrameSideKey = 'front' | 'back'
 
 export interface TabletopFrame {
   instanceId: string
@@ -195,11 +213,10 @@ export interface TabletopFrame {
   rotation: number
   zIndex: number
   color: string
-  contentType: TabletopFrameContentType
-  /** Исходный текст. Отображается только запечённая в imageAssetKey версия. */
-  text: string
-  /** Запечённая текстура текста или вставленная картинка. */
-  imageAssetKey?: string
+  /** Содержимое видимой сейчас стороны. */
+  front: TabletopFrameSide
+  back: TabletopFrameSide
+  isFlipped: boolean
 }
 
 export interface PlacedChip {

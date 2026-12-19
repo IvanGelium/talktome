@@ -4,7 +4,7 @@ import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
 import { hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
-import { fitFrameToImage, frameTextTint, isFrameSize, wrapFrameTextLines } from '@/features/tabletop/model/frame'
+import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, fitFrameToImage, frameTextTint, isFrameSize, normalizeFrame, wrapFrameTextLines } from '@/features/tabletop/model/frame'
 
 function makeFrame(id = 'frame-1', patch: Partial<TabletopFrame> = {}): TabletopFrame {
   return {
@@ -16,8 +16,13 @@ function makeFrame(id = 'frame-1', patch: Partial<TabletopFrame> = {}): Tabletop
     rotation: 0,
     zIndex: 0,
     color: '#f2ead8',
-    contentType: 'text',
-    text: '',
+    front: {
+      contentType: 'text',
+      text: '',
+      textStyle: { ...DEFAULT_FRAME_TEXT_STYLE },
+    },
+    back: createEmptyFrameSide(),
+    isFlipped: false,
     ...patch,
   }
 }
@@ -47,6 +52,26 @@ describe('frame model', () => {
   it('chooses a contrasting text tint for frame colors', () => {
     expect(frameTextTint('#f2ead8')[0]).toBeLessThan(0.5)
     expect(frameTextTint('#24334d')[0]).toBeGreaterThan(0.5)
+  })
+
+  it('migrates legacy one-sided frame fields into front/back sides', () => {
+    const legacy = {
+      instanceId: 'legacy',
+      entityType: 'frame',
+      name: 'Legacy',
+      worldPos: { x: 0, y: 0 },
+      size: { x: 8, y: 11 },
+      rotation: 0,
+      zIndex: 0,
+      color: '#f2ead8',
+      contentType: 'text',
+      text: 'old note',
+      imageAssetKey: 'old-asset',
+    } as unknown as TabletopFrame
+    const normalized = normalizeFrame(legacy)
+    expect(normalized.front).toMatchObject({ contentType: 'text', text: 'old note', imageAssetKey: 'old-asset' })
+    expect(normalized.back.contentType).toBe('empty')
+    expect(normalized.isFlipped).toBe(false)
   })
 })
 
@@ -78,7 +103,11 @@ describe('frame commands', () => {
       id: frame.instanceId,
       patch: {
         size: { x: 10, y: 5 },
-        text: 'привет',
+        front: {
+          contentType: 'text',
+          text: 'привет',
+          textStyle: { ...DEFAULT_FRAME_TEXT_STYLE },
+        },
       },
     })).toBeNull()
     expect(validateTabletopCommand(session, 'guest', {
@@ -121,9 +150,17 @@ describe('frame commands', () => {
     applyCommandToSession(session, {
       type: 'update_frame',
       id: 'frame-a',
-      patch: { text: 'hello', contentType: 'text' },
+      patch: {
+        front: {
+          contentType: 'text',
+          text: 'hello',
+          textStyle: { ...DEFAULT_FRAME_TEXT_STYLE },
+        },
+      },
     })
-    expect(session.frames[0]).toMatchObject({ text: 'hello', contentType: 'text' })
+    expect(session.frames[0]).toMatchObject({
+      front: { text: 'hello', contentType: 'text' },
+    })
     applyCommandToSession(session, {
       type: 'move_entities',
       updates: [

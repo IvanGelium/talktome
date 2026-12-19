@@ -60,6 +60,7 @@ function makeState(): TabletopAppState {
     },
     isHoveringHandZone: false,
     editingChipId: null,
+    editingFrameId: null,
     ruler: {
       active: false,
       shape: 'line',

@@ -72,7 +72,7 @@ export type TabletopCommand
   | {
     type: 'update_frame'
     id: string
-    patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'text' | 'imageAssetKey' | 'contentType'>>
+    patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'isFlipped' | 'front' | 'back'>>
   }
   | {
     type: 'remove_frame'
@@ -487,6 +487,17 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
       return { type: 'remove_frame', instanceId: cmd.frame.instanceId }
     }
 
+    case 'update_frame': {
+      const frame = session.frames.find(item => item.instanceId === cmd.id)
+      if (!frame)
+        return null
+      const keys = Object.keys(cmd.patch) as Array<keyof typeof cmd.patch>
+      const previous: Record<string, unknown> = {}
+      for (const key of keys)
+        previous[key] = JSON.parse(JSON.stringify((frame as unknown as Record<string, unknown>)[key]))
+      return { type: 'update_frame', id: cmd.id, patch: previous as typeof cmd.patch }
+    }
+
     case 'remove_frame': {
       const frame = session.frames.find(item => item.instanceId === cmd.instanceId)
       return frame
@@ -869,7 +880,13 @@ export function applyCommandToSession(
         Object.assign(session.grid, grid)
       if (staging) {
         session.staging = {
-          ...(session.staging ?? { enabled: false, axis: 'x', cells: 4, borderWidth: 2, borderColor: '#d7a84a' }),
+          ...(session.staging ?? {
+            enabled: false,
+            axis: 'x',
+            cells: 4,
+            borderWidth: 2,
+            borderColor: '#d7a84a',
+          }),
           ...staging,
         }
       }

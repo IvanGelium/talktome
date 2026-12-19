@@ -336,6 +336,20 @@ function selectRulerShape(shape: RulerShape) {
           </div>
         </template>
 
+        <template v-else-if="menu.inspectedTarget.kind === 'frame'">
+          <UiButton
+            v-if="TtApp.state.session?.hostPeerId === TtApp.state.localPeerId"
+            theme="tabletop"
+            class="menu-btn"
+            @click="TtApp.state.editingFrameId = menu.inspectedTarget.id; menu.visible = false"
+          >
+            {{ t('tabletop.edit_frame') }}
+          </UiButton>
+          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.flipSelected()">
+            {{ t('tabletop.flip_frame') }}
+          </UiButton>
+        </template>
+
         <template v-else-if="menu.inspectedTarget.kind === 'stack'">
           <div class="menu-row">
             <span>{{ t('tabletop.cards_in_a_stack') }}</span>

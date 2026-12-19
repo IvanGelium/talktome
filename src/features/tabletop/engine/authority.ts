@@ -2,7 +2,7 @@ import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
 import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
-import { FRAME_TEXT_MAX_LENGTH, isFrameSize } from '@/features/tabletop/model/frame'
+import { isFrameSize, isValidFrameSide } from '@/features/tabletop/model/frame'
 import { getPlayerSlot, getPlayerSlotById } from '@/features/tabletop/model/playerSlots'
 import { t } from '@/i18n'
 
@@ -106,12 +106,10 @@ export function validateTabletopCommand(
         return t('tabletop.incorrect_frame_rotation')
       if (typeof frame.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(frame.color))
         return t('tabletop.incorrect_frame_color')
-      if (frame.contentType !== 'text' && frame.contentType !== 'image')
+      if (!isValidFrameSide(frame.front) || !isValidFrameSide(frame.back))
         return t('tabletop.invalid_frame_content_type')
-      if (typeof frame.text !== 'string' || frame.text.length > FRAME_TEXT_MAX_LENGTH)
-        return t('tabletop.incorrect_frame_text')
-      if (frame.imageAssetKey !== undefined && (typeof frame.imageAssetKey !== 'string' || frame.imageAssetKey.length > 200))
-        return t('tabletop.invalid_frame_asset')
+      if (typeof frame.isFlipped !== 'boolean')
+        return t('tabletop.incorrect_frame_change')
       return null
     }
 
@@ -128,12 +126,12 @@ export function validateTabletopCommand(
         return t('tabletop.incorrect_frame_color')
       if (patch.size !== undefined && !isFrameSize(patch.size))
         return t('tabletop.frame_size_must_be_an_integer_number_of_units')
-      if (patch.contentType !== undefined && patch.contentType !== 'text' && patch.contentType !== 'image')
+      if (patch.front !== undefined && !isValidFrameSide(patch.front))
         return t('tabletop.invalid_frame_content_type')
-      if (patch.text !== undefined && (typeof patch.text !== 'string' || patch.text.length > FRAME_TEXT_MAX_LENGTH))
-        return t('tabletop.incorrect_frame_text')
-      if (patch.imageAssetKey !== undefined && (typeof patch.imageAssetKey !== 'string' || patch.imageAssetKey.length > 200))
-        return t('tabletop.invalid_frame_asset')
+      if (patch.back !== undefined && !isValidFrameSide(patch.back))
+        return t('tabletop.invalid_frame_content_type')
+      if (patch.isFlipped !== undefined && typeof patch.isFlipped !== 'boolean')
+        return t('tabletop.incorrect_frame_change')
       return null
     }
 
