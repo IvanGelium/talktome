@@ -5,7 +5,7 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { PlacedChip, PlacedStack } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_START_MS, stackHoldCount } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_START_MS } from '@/features/tabletop/engine/gestureMath'
 import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
@@ -76,7 +76,6 @@ export class TabletopInputController {
   private isSpacePressed = false
   private holdTimer: number | null = null
   private holdKind: HoldKind | null = null
-  private holdTicker: number | null = null
   private rotatingTarget: RotatingTarget | null = null
   private lineOriginWorld: { x: number, y: number } | null = null
   private isPanning = false
@@ -176,15 +175,7 @@ export class TabletopInputController {
     this.host.invalidateRender()
   }
 
-  private stopStackHoldTicker(): void {
-    if (this.holdTicker !== null) {
-      window.clearInterval(this.holdTicker)
-      this.holdTicker = null
-    }
-  }
-
   private hideStackHold(): void {
-    this.stopStackHoldTicker()
     this.host.state.stackPopup.visible = false
   }
 
@@ -199,21 +190,11 @@ export class TabletopInputController {
       ? 'draw'
       : 'merge'
     popup.targetStackId = act.stackId
-    popup.screenX = act.screenX
-    popup.screenY = act.screenY
+    popup.screenX = act.originScreenX
+    popup.screenY = act.originScreenY
     popup.count = 1
     popup.maxCount = act.maxCount
     popup.direction = 'top'
-    this.stopStackHoldTicker()
-    this.holdTicker = window.setInterval(() => this.tickStackHold(), 40)
-  }
-
-  private tickStackHold(): void {
-    const act = this.stackHoldAction
-    if (!act || act.startedAt === null)
-      return
-    if (act.type === 'draw')
-      this.host.state.stackPopup.count = stackHoldCount(performance.now() - act.startedAt, act.maxCount)
   }
 
   private updateStackHoldPointer(e: PointerEvent): void {
@@ -227,11 +208,7 @@ export class TabletopInputController {
     const sy = e.clientY - rect.top
     act.screenX = sx
     act.screenY = sy
-    const popup = this.host.state.stackPopup
-    popup.screenX = sx
-    popup.screenY = sy
-    popup.direction = resolveStackHoldDirection(this.pointerDownScreen, { x: sx, y: sy })
-    this.tickStackHold()
+    this.host.state.stackPopup.direction = resolveStackHoldDirection(this.pointerDownScreen, { x: sx, y: sy })
   }
 
   private clearHoldTimer(): void {
@@ -244,7 +221,6 @@ export class TabletopInputController {
 
   private cancelActivePointerGesture(): void {
     this.clearHoldTimer()
-    this.stopStackHoldTicker()
     this.stackHoldAction = null
     this.hideStackHold()
     if (this.rotatingTarget && this.host.state.session) {
@@ -411,6 +387,8 @@ export class TabletopInputController {
     const screenX = e.clientX - rect.left
     const screenY = e.clientY - rect.top
     const world = this.host.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
+    this.host.state.pointerScreen = { x: screenX, y: screenY }
+    this.host.state.pointerWorld = world
 
     // 0. Линейка
     if (e.button === 0 && this.host.state.activeTool === 'ruler') {
@@ -625,6 +603,17 @@ export class TabletopInputController {
   private onPointerMove = (e: PointerEvent) => {
     if (!this.canvas)
       return
+
+    const rect = this.canvas.getBoundingClientRect()
+    const pointerScreenX = e.clientX - rect.left
+    const pointerScreenY = e.clientY - rect.top
+    this.host.state.pointerScreen = { x: pointerScreenX, y: pointerScreenY }
+    this.host.state.pointerWorld = this.host.camera.screenToWorld(
+      pointerScreenX,
+      pointerScreenY,
+      rect.width,
+      rect.height,
+    )
 
     if (this.paintPointerId === e.pointerId && this.host.state.activeTool === 'paint' && this.host.state.session) {
       const rect = this.canvas.getBoundingClientRect()
@@ -964,6 +953,17 @@ export class TabletopInputController {
     e.preventDefault()
     if (!this.canvas)
       return
+
+    if (this.host.state.stackPopup.visible) {
+      if (this.host.state.stackPopup.mode === 'draw') {
+        const delta = e.deltaY < 0
+          ? 1
+          : -1
+        const popup = this.host.state.stackPopup
+        popup.count = Math.max(1, Math.min(popup.maxCount, popup.count + delta))
+      }
+      return
+    }
 
     const rect = this.canvas.getBoundingClientRect()
     const zoomFactor = e.deltaY < 0

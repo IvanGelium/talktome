@@ -75,6 +75,8 @@ class TabletopApplication {
     drawingFillTolerance: 0.12,
     selectedIds: [],
     hoveredId: null,
+    pointerWorld: { x: 0, y: 0 },
+    pointerScreen: { x: 0, y: 0 },
     contextMenu: {
       visible: false,
       screenX: 0,
@@ -86,6 +88,7 @@ class TabletopApplication {
     ghostMove: {
       active: false,
       anchorWorld: { x: 0, y: 0 },
+      dragStartWorld: { x: 0, y: 0 },
       currentWorld: { x: 0, y: 0 },
       screenX: 0,
       screenY: 0,
@@ -160,9 +163,9 @@ class TabletopApplication {
     tool_ruler: () => this.setActiveTool('ruler'),
     flip_selected: () => this.flipSelected(),
     move_selected: () => this.startGhostMove(),
-    rotate_cw: modifiers => this.rotateSelected(modifiers?.shift ? 1 : 45),
+    rotate_cw: modifiers => this.rotateSelected(modifiers?.shift ? 15 : 45),
     rotate_ccw: modifiers => this.rotateSelected(modifiers?.shift
-      ? -1
+      ? -15
       : -45),
     take_to_hand: () => this.takeCarriedChipsToHand(),
     group_stack: () => this.groupSelectedIntoStack(),
@@ -1496,8 +1499,8 @@ class TabletopApplication {
         {
           activeIds: new Set(this.state.selectedIds),
           delta: {
-            x: gm.currentWorld.x - gm.anchorWorld.x,
-            y: gm.currentWorld.y - gm.anchorWorld.y,
+            x: gm.currentWorld.x - gm.dragStartWorld.x,
+            y: gm.currentWorld.y - gm.dragStartWorld.y,
           },
           path: gm.line?.active ? null : gm.path,
           placements: gm.line?.active ? gm.line.placements : null,
@@ -2125,13 +2128,23 @@ class TabletopApplication {
       return
     const anchor = { x: sumX / count, y: sumY / count }
 
+    const startScreenX = screenX ?? this.state.pointerScreen.x
+    const startScreenY = screenY ?? this.state.pointerScreen.y
+    const startWorld = screenX !== undefined && screenY !== undefined && this.canvas
+      ? (() => {
+          const rect = this.canvas!.getBoundingClientRect()
+          return this.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
+        })()
+      : this.state.pointerWorld
+
     this.state.contextMenu.visible = false
     this.state.ghostMove = {
       active: true,
       anchorWorld: anchor,
-      currentWorld: { ...anchor },
-      screenX: screenX ?? this.state.contextMenu.screenX,
-      screenY: screenY ?? this.state.contextMenu.screenY,
+      dragStartWorld: { ...startWorld },
+      currentWorld: { ...startWorld },
+      screenX: startScreenX,
+      screenY: startScreenY,
       path: null,
       line: null,
     }
@@ -2143,8 +2156,8 @@ class TabletopApplication {
     if (!session || !gm.active)
       return
 
-    const dx = gm.currentWorld.x - gm.anchorWorld.x
-    const dy = gm.currentWorld.y - gm.anchorWorld.y
+    const dx = gm.currentWorld.x - gm.dragStartWorld.x
+    const dy = gm.currentWorld.y - gm.dragStartWorld.y
 
     // Находим текущие максимальные zIndex по каждому слою
     let maxChipZ = session.chips.reduce((m, c) => Math.max(m, c.zIndex), -1)

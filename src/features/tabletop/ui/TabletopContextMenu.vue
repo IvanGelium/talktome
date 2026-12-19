@@ -30,6 +30,61 @@ const stackHoldTitle = computed(() => {
   return t('tabletop.stack_merge_top')
 })
 
+const stackHoldSectors = computed(() => {
+  const polar = (deg: number, radius: number) => {
+    const rad = deg * Math.PI / 180
+    return { x: 100 + Math.cos(rad) * radius, y: 100 + Math.sin(rad) * radius }
+  }
+  const path = (startDeg: number, endDeg: number) => {
+    const start = polar(startDeg, 96)
+    const end = polar(endDeg, 96)
+    const largeArc = endDeg - startDeg > 180
+      ? 1
+      : 0
+    return `M 100 100 L ${start.x} ${start.y} A 96 96 0 ${largeArc} 1 ${end.x} ${end.y} Z`
+  }
+  const labels = [
+    {
+      direction: 'bottom' as const,
+      start: -180,
+      end: -120,
+      label: t('tabletop.from_below'),
+      labelDeg: -150,
+    },
+    {
+      direction: 'top' as const,
+      start: -120,
+      end: -60,
+      label: t('tabletop.above'),
+      labelDeg: -90,
+    },
+    {
+      direction: 'random' as const,
+      start: -60,
+      end: 0,
+      label: t('tabletop.random'),
+      labelDeg: -30,
+    },
+    {
+      direction: 'cancel' as const,
+      start: 0,
+      end: 180,
+      label: t('common.cancel'),
+      labelDeg: 90,
+    },
+  ]
+  return labels.map(({ direction, start, end, label, labelDeg }) => {
+    const labelPoint = polar(labelDeg, 69)
+    return {
+      direction,
+      path: path(start, end),
+      label,
+      labelX: labelPoint.x,
+      labelY: labelPoint.y,
+    }
+  })
+})
+
 // Единый бейдж дистанции для призрачного перемещения и линейки
 const activeDistanceBadge = computed(() => {
   if (ghost.value.active && ghost.value.path && !TtApp.state.isHoveringHandZone) {
@@ -148,27 +203,44 @@ function selectRulerShape(shape: RulerShape) {
   </div>
 
   <template v-if="menusVisible">
-    <!-- Пассивный HUD удержания стопки: направление меняется движением мыши, кликать не нужно -->
+    <!-- Радиальное колесо выбора режима удержания стопки -->
     <div
       v-if="stackPopup.visible"
-      class="stack-hold-hud"
-      :class="{
-        'stack-hold-hud--bottom': stackPopup.direction === 'bottom',
-        'stack-hold-hud--random': stackPopup.direction === 'random',
-        'stack-hold-hud--cancel': stackPopup.direction === 'cancel',
-      }"
+      class="stack-hold-wheel"
       :style="{ left: `${stackPopup.screenX}px`, top: `${stackPopup.screenY}px` }"
     >
-      <div class="stack-hold-hud__title">
+      <svg class="stack-hold-wheel__svg" viewBox="0 0 200 200" aria-hidden="true">
+        <path
+          v-for="sector in stackHoldSectors"
+          :key="sector.direction"
+          :d="sector.path"
+          class="stack-hold-wheel__sector"
+          :class="{ 'is-active': stackPopup.direction === sector.direction }"
+        />
+        <circle class="stack-hold-wheel__center" cx="100" cy="100" r="31" />
+        <text
+          v-for="sector in stackHoldSectors"
+          :key="`label-${sector.direction}`"
+          :x="sector.labelX"
+          :y="sector.labelY"
+          class="stack-hold-wheel__label"
+          :class="{ 'is-active': stackPopup.direction === sector.direction }"
+          text-anchor="middle"
+          dominant-baseline="middle"
+        >
+          {{ sector.label }}
+        </text>
+        <template v-if="stackPopup.mode === 'draw'">
+          <text x="100" y="101" class="stack-hold-wheel__count" text-anchor="middle" dominant-baseline="middle">
+            {{ stackPopup.count }}
+          </text>
+          <text x="100" y="118" class="stack-hold-wheel__max" text-anchor="middle" dominant-baseline="middle">
+            / {{ stackPopup.maxCount }}
+          </text>
+        </template>
+      </svg>
+      <div class="stack-hold-wheel__caption">
         {{ stackHoldTitle }}
-      </div>
-      <div v-if="stackPopup.mode === 'draw'" class="stack-hold-hud__count">
-        {{ stackPopup.count }} / {{ stackPopup.maxCount }}
-      </div>
-      <div class="stack-hold-hud__hints">
-        <span :class="{ 'is-active': stackPopup.direction === 'bottom' }">← {{ t('tabletop.from_below') }}</span>
-        <span :class="{ 'is-active': stackPopup.direction === 'random' }">{{ t('tabletop.random') }} →</span>
-        <span :class="{ 'is-active': stackPopup.direction === 'cancel' }">↓ {{ t('common.cancel') }}</span>
       </div>
     </div>
 
@@ -389,51 +461,79 @@ function selectRulerShape(shape: RulerShape) {
   font-family: var(--font-mono);
 }
 
-.stack-hold-hud {
+.stack-hold-wheel {
   position: absolute;
   z-index: 45;
-  transform: translate(-50%, calc(-100% - 14px));
+  width: 184px;
+  height: 184px;
+  transform: translate(-50%, -50%);
   pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: var(--space-xs) var(--space-sm);
-  background-color: color-mix(in srgb, var(--tt-surface) 82%, transparent);
-  color: var(--tt-text);
-  border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-md);
-  box-shadow: var(--tt-shadow-md);
-  font-size: var(--text-xs);
-  white-space: nowrap;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.35));
 }
 
-.stack-hold-hud--cancel {
-  opacity: 0.65;
-  border-color: var(--status-danger);
+.stack-hold-wheel__svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
-.stack-hold-hud__title {
+.stack-hold-wheel__sector {
+  fill: rgba(15, 20, 25, 0.78);
+  stroke: var(--tt-border);
+  stroke-width: 1.5;
+  transition:
+    fill 90ms ease,
+    stroke 90ms ease;
+}
+
+.stack-hold-wheel__sector.is-active {
+  fill: color-mix(in srgb, var(--tt-accent) 55%, transparent);
+  stroke: var(--tt-accent);
+  stroke-width: 2.5;
+}
+
+.stack-hold-wheel__center {
+  fill: var(--tt-surface);
+  stroke: var(--tt-border);
+  stroke-width: 1.5;
+}
+
+.stack-hold-wheel__label {
+  fill: var(--tt-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.stack-hold-wheel__label.is-active {
+  fill: var(--tt-text);
   font-weight: 700;
 }
 
-.stack-hold-hud__count {
-  color: var(--tt-accent);
+.stack-hold-wheel__count {
+  fill: var(--tt-accent);
   font-family: var(--font-mono);
-}
-
-.stack-hold-hud__hints {
-  display: flex;
-  gap: var(--space-sm);
-  color: var(--tt-text-secondary);
-  font-size: 10px;
-  opacity: 0.7;
-}
-
-.stack-hold-hud__hints .is-active {
-  color: var(--tt-accent);
+  font-size: 23px;
   font-weight: 700;
-  opacity: 1;
+}
+
+.stack-hold-wheel__max {
+  fill: var(--tt-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.stack-hold-wheel__caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 2px);
+  text-align: center;
+  color: var(--tt-text);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
 }
 
 .context-menu {

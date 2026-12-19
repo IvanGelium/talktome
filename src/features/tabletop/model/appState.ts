@@ -26,6 +26,8 @@ export interface GhostLinePreviewState {
 export interface GhostMoveState {
   active: boolean
   anchorWorld: Vec2
+  /** Точка мира под курсором в момент начала переноса: от неё считается смещение. */
+  dragStartWorld: Vec2
   currentWorld: Vec2
   screenX: number
   screenY: number
@@ -64,6 +66,8 @@ export interface TabletopAppState {
   drawingFillTolerance: number
   selectedIds: string[]
   hoveredId: string | null
+  pointerWorld: Vec2
+  pointerScreen: Vec2
   contextMenu: ContextMenuState
   ghostMove: GhostMoveState
   stackPopup: StackPopupState

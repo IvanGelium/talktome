@@ -34,7 +34,6 @@ export interface LineLayout {
 
 export const GESTURE_DRAG_THRESHOLD_PX = 6
 export const STACK_HOLD_START_MS = 250
-export const STACK_HOLD_RAMP_MS = 1800
 export const STACK_HOLD_DIRECTION_THRESHOLD_PX = 24
 export const LINE_ANGLE_SNAP_DEG = 15
 export const LINE_POSITION_SNAP = 0.1
@@ -49,14 +48,6 @@ export function readInputModifiers(e: Pick<MouseEvent, 'shiftKey' | 'altKey' | '
   }
 }
 
-/** Нелинейная кривая: после начала удержания темп добора постепенно растёт. */
-export function stackHoldCount(elapsedMs: number, maxCount: number): number {
-  if (maxCount <= 1)
-    return 1
-  const progress = Math.max(0, Math.min(1, (elapsedMs - STACK_HOLD_START_MS) / STACK_HOLD_RAMP_MS))
-  return Math.min(maxCount, 1 + Math.floor(progress ** 2.2 * (maxCount - 1)))
-}
-
 /**
  * Направление движения во время удержания стопки.
  * Влево — снизу, вправо — случайно, вниз — отмена, по центру/вверх — сверху.
@@ -66,13 +57,20 @@ export function resolveStackHoldDirection(origin: Vec2, current: Vec2): StackHol
   const dy = current.y - origin.y
   if (Math.hypot(dx, dy) < STACK_HOLD_DIRECTION_THRESHOLD_PX)
     return 'top'
-  if (dy > STACK_HOLD_DIRECTION_THRESHOLD_PX)
+
+  // Нижняя половина колеса — отмена.
+  if (dy >= 0)
     return 'cancel'
-  if (dx < -STACK_HOLD_DIRECTION_THRESHOLD_PX)
+
+  // Верхняя половина делится на три равных сектора:
+  // верхний левый — снизу, центральный верхний — сверху, верхний правый — случайно.
+  const angle = Math.atan2(dy, dx) // от -π до 0
+  const sector = Math.floor((angle + Math.PI) / (Math.PI / 3))
+  if (sector === 0)
     return 'bottom'
-  if (dx > STACK_HOLD_DIRECTION_THRESHOLD_PX)
-    return 'random'
-  return 'top'
+  if (sector === 1)
+    return 'top'
+  return 'random'
 }
 
 export function getLineLayoutItems(session: TabletopSession, selectedIds: readonly string[]): LineLayoutItem[] | null {

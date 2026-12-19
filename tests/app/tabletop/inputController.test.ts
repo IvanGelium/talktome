@@ -24,6 +24,8 @@ function makeState(): TabletopAppState {
     drawingFillTolerance: 0.12,
     selectedIds: [],
     hoveredId: null,
+    pointerWorld: { x: 0, y: 0 },
+    pointerScreen: { x: 0, y: 0 },
     contextMenu: {
       visible: false,
       screenX: 0,
@@ -35,6 +37,7 @@ function makeState(): TabletopAppState {
     ghostMove: {
       active: false,
       anchorWorld: { x: 0, y: 0 },
+      dragStartWorld: { x: 0, y: 0 },
       currentWorld: { x: 0, y: 0 },
       screenX: 0,
       screenY: 0,
@@ -303,7 +306,7 @@ describe('tabletop input controller', () => {
     controller.unbind()
   })
 
-  it('accelerates stack drawing by hold time and chooses direction without wheel', () => {
+  it('opens the radial stack wheel on hold and changes card count with the wheel', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)
     vi.stubGlobal('HTMLElement', class {})
@@ -327,13 +330,23 @@ describe('tabletop input controller', () => {
     vi.advanceTimersByTime(250)
     expect(host.state.stackPopup.visible).toBe(true)
     expect(host.state.stackPopup.count).toBe(1)
-    vi.advanceTimersByTime(1000)
-    const count = host.state.stackPopup.count
-    expect(count).toBeGreaterThan(1)
-    canvas.dispatch('pointermove', createPointerEvent(0, 10, 50))
+    canvas.dispatch('wheel', {
+      deltaY: -100,
+      clientX: 50,
+      clientY: 50,
+      preventDefault: vi.fn(),
+    })
+    canvas.dispatch('wheel', {
+      deltaY: -100,
+      clientX: 50,
+      clientY: 50,
+      preventDefault: vi.fn(),
+    })
+    expect(host.state.stackPopup.count).toBe(3)
+    canvas.dispatch('pointermove', createPointerEvent(0, 10, 10))
     expect(host.state.stackPopup.direction).toBe('bottom')
-    canvas.dispatch('pointerup', createPointerEvent(0, 10, 50))
-    expect(host.drawFromStackToGhost).toHaveBeenCalledWith('deck', count, 'bottom', 10, 50)
+    canvas.dispatch('pointerup', createPointerEvent(0, 10, 10))
+    expect(host.drawFromStackToGhost).toHaveBeenCalledWith('deck', 3, 'bottom', 10, 10)
     expect(host.state.stackPopup.visible).toBe(false)
     controller.unbind()
   })

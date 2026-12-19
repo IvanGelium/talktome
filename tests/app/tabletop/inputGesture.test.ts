@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeLineLayout, resolveStackHoldDirection, stackHoldCount } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, resolveStackHoldDirection } from '@/features/tabletop/engine/gestureMath'
 
 const items = [
   {
@@ -23,21 +23,14 @@ const items = [
 ]
 
 describe('gesture math', () => {
-  it('accelerates a stack hold and clamps to the stack size', () => {
-    expect(stackHoldCount(0, 20)).toBe(1)
-    expect(stackHoldCount(250, 20)).toBe(1)
-    const early = stackHoldCount(700, 20)
-    const later = stackHoldCount(1400, 20)
-    expect(later - early).toBeGreaterThan(early - 1)
-    expect(stackHoldCount(10_000, 20)).toBe(20)
-    expect(stackHoldCount(10_000, 1)).toBe(1)
-  })
-
-  it('maps pointer direction to stack hold modes', () => {
+  it('maps pointer direction to four radial hold-window sectors', () => {
     expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: 5, y: 5 })).toBe('top')
+    expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: 0, y: -40 })).toBe('top')
     expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: -40, y: -40 })).toBe('bottom')
     expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: 40, y: -40 })).toBe('random')
     expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: 0, y: 40 })).toBe('cancel')
+    expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: -40, y: 40 })).toBe('cancel')
+    expect(resolveStackHoldDirection({ x: 0, y: 0 }, { x: 40, y: 40 })).toBe('cancel')
   })
 
   it('lays cards along the line with snapped angle and cap of shortSide + gap', () => {
