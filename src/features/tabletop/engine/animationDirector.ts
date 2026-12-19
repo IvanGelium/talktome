@@ -314,6 +314,8 @@ export class TabletopAnimationDirector {
   private isShuffleCommand(cmd: Extract<TabletopCommand, { type: 'update_stack_items' }>): boolean {
     return !cmd.spawnedChips?.length
       && !cmd.spawnedStacks?.length
+      && !cmd.removedChipIds?.length
+      && !cmd.removedStackIds?.length
       && cmd.isFlipped === undefined
       && cmd.items.length > 1
   }

@@ -1,7 +1,9 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
+import type { ChipStackItem } from '@/features/tabletop/types/session'
 import { describe, expect, it } from 'vitest'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
-import { makeChip, makeSession } from './fixtures'
+import { planDrawFromStack, planMergeSelectedWithChip, planSplitStack } from '@/features/tabletop/model/stackActions'
+import { makeChip, makeSession, makeStack } from './fixtures'
 
 describe('tabletop commands', () => {
   it('builds the inverse of a move before applying it', () => {
@@ -138,5 +140,97 @@ describe('tabletop commands', () => {
     })
 
     expect(session.chips).toEqual([chip])
+  })
+
+  it('undoes drawing from a stack without duplicating collected cards', () => {
+    const session = makeSession()
+    const items: ChipStackItem[] = ['a', 'b', 'c', 'd'].map(name => ({
+      name,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }))
+    session.stacks.push(makeStack('deck', { items }))
+    const plan = planDrawFromStack(session, 'deck', 2, 'top')!
+    const inverse = buildInverseCommand(session, plan.command)!
+
+    applyCommandToSession(session, plan.command)
+    expect(session.stacks[0]?.items).toHaveLength(2)
+    expect(session.chips).toHaveLength(2)
+
+    applyCommandToSession(session, inverse)
+    expect(session.stacks).toHaveLength(1)
+    expect(session.stacks[0]?.items).toHaveLength(4)
+    expect(session.chips).toHaveLength(0)
+
+    applyCommandToSession(session, plan.command)
+    expect(session.stacks[0]?.items).toHaveLength(2)
+    expect(session.chips).toHaveLength(2)
+  })
+
+  it('undoes taking the last card from a two-card stack by reassembling both chips', () => {
+    const session = makeSession()
+    const items: ChipStackItem[] = ['a', 'b'].map(name => ({
+      name,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }))
+    session.stacks.push(makeStack('deck', { items }))
+    const plan = planDrawFromStack(session, 'deck', 1, 'top')!
+    expect(plan.command.type).toBe('ungroup_stack')
+    const inverse = buildInverseCommand(session, plan.command)!
+
+    applyCommandToSession(session, plan.command)
+    expect(session.stacks).toHaveLength(0)
+    expect(session.chips).toHaveLength(2)
+
+    applyCommandToSession(session, inverse)
+    expect(session.stacks).toHaveLength(1)
+    expect(session.stacks[0]?.items).toHaveLength(2)
+    expect(session.chips).toHaveLength(0)
+  })
+
+  it('undoes a stack split and restores its removed source stacks after grouping', () => {
+    const session = makeSession()
+    const items: ChipStackItem[] = ['a', 'b', 'c', 'd'].map(name => ({
+      name,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }))
+    const source = makeStack('deck', { items })
+    session.stacks.push(source)
+    const split = planSplitStack(session, 'deck')!
+    const splitInverse = buildInverseCommand(session, split.command)!
+    applyCommandToSession(session, split.command)
+    expect(session.stacks).toHaveLength(2)
+    applyCommandToSession(session, splitInverse)
+    expect(session.stacks).toHaveLength(1)
+    expect(session.stacks[0]?.items).toHaveLength(4)
+
+    const target = makeChip('target', { kind: 'card' })
+    session.chips.push(target)
+    const merged = planMergeSelectedWithChip(session, ['deck'], target)!
+    expect(merged.removedStackIds).toEqual(['deck'])
+    const mergedInverse = buildInverseCommand(session, merged.command)!
+    applyCommandToSession(session, merged.command)
+    expect(session.stacks).toHaveLength(1)
+    expect(session.stacks[0]?.instanceId).not.toBe('deck')
+    applyCommandToSession(session, mergedInverse)
+    expect(session.stacks).toHaveLength(1)
+    expect(session.stacks[0]?.instanceId).toBe('deck')
+    expect(session.chips).toHaveLength(1)
+    expect(session.chips[0]?.instanceId).toBe('target')
+    expect(session.stacks[0]?.items).toHaveLength(4)
   })
 })

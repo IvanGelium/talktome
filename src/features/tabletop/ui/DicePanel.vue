@@ -1,6 +1,6 @@
 <script setup vapor lang="ts">
 import type { DiceDieType, DiceGroup, DiceRollPreset } from '@/features/tabletop/types/dice'
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
@@ -9,6 +9,7 @@ import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
 import { t } from '@/i18n'
 
 const isOpen = ref(false)
+const diceWidget = ref<HTMLElement | null>(null)
 const pool = ref<DiceGroup[]>([])
 const modifier = ref(0)
 const presetNameInput = ref('')
@@ -36,6 +37,14 @@ watch(isGameMaster, (value) => {
   if (!value)
     hiddenRolls.value = false
 })
+
+function onOutsidePointerDown(e: PointerEvent) {
+  if (isOpen.value && diceWidget.value && !diceWidget.value.contains(e.target as Node))
+    isOpen.value = false
+}
+
+onMounted(() => document.addEventListener('pointerdown', onOutsidePointerDown, true))
+onUnmounted(() => document.removeEventListener('pointerdown', onOutsidePointerDown, true))
 
 function formatDieLabel(die: DiceDieType): string {
   return `d${die}`
@@ -99,7 +108,7 @@ function handleSaveAsPreset() {
 </script>
 
 <template>
-  <div class="dice-widget" @pointerdown.stop>
+  <div ref="diceWidget" class="dice-widget" @pointerdown.stop>
     <!-- Кнопка переключения панели + превью последнего броска -->
     <div class="dice-header-bar">
       <button class="toggle-btn" @click="isOpen = !isOpen">
@@ -121,7 +130,6 @@ function handleSaveAsPreset() {
           v-model="hiddenRolls"
           theme="tabletop"
           :label="t('tabletop.gm_rolls')"
-          :description="t('tabletop.gm_rolls_hint')"
         />
       </div>
 

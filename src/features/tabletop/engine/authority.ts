@@ -192,10 +192,20 @@ export function validateTabletopCommand(
         ? null
         : t('tabletop.no_access_to_this_stack')
 
-    case 'update_stack_items':
-      return canInteractWithStack(session, actorPeerId, cmd.stackId)
-        ? null
-        : t('tabletop.no_access_to_this_stack')
+    case 'update_stack_items': {
+      if (!canInteractWithStack(session, actorPeerId, cmd.stackId))
+        return t('tabletop.no_access_to_this_stack')
+      for (const id of cmd.removedChipIds ?? []) {
+        const chip = session.chips.find(item => item.instanceId === id)
+        if (!chip || !canInteractWithChip(session, actorPeerId, chip))
+          return t('tabletop.no_access_to_transferable_chips')
+      }
+      for (const id of cmd.removedStackIds ?? []) {
+        if (!canInteractWithStack(session, actorPeerId, id))
+          return t('tabletop.no_access_to_portable_stacks')
+      }
+      return null
+    }
 
     case 'merge_into_stack':
     case 'unmerge_from_stack':

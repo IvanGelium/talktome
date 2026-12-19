@@ -411,7 +411,12 @@ export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: Ta
             'down',
           )
         }
-        else if (cmd.isFlipped === undefined && cmd.items.length > 1) {
+        else if (
+          cmd.isFlipped === undefined
+          && cmd.items.length > 1
+          && !cmd.removedChipIds?.length
+          && !cmd.removedStackIds?.length
+        ) {
           playShuffleDeckSound(ctx, type)
         }
         else if (cmd.isFlipped !== undefined) {

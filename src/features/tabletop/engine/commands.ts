@@ -98,6 +98,7 @@ export type TabletopCommand
     stackId: string
     chips: PlacedChip[]
     spawnedChips?: PlacedChip[]
+    restoredStacks?: PlacedStack[]
   }
   | {
     type: 'update_stack_items'
@@ -106,6 +107,9 @@ export type TabletopCommand
     isFlipped?: boolean
     spawnedChips?: PlacedChip[]
     spawnedStacks?: PlacedStack[]
+    /** Для undo: убрать сущности, созданные прямым применением команды. */
+    removedChipIds?: string[]
+    removedStackIds?: string[]
   }
   | {
     type: 'assign_slot'
@@ -357,10 +361,54 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
       const restoredChips = session.chips
         .filter(c => cmd.removedChipIds.includes(c.instanceId))
         .map(c => JSON.parse(JSON.stringify(c)) as PlacedChip)
+      const restoredStacks = session.stacks
+        .filter(s => cmd.removedStackIds?.includes(s.instanceId))
+        .map(s => JSON.parse(JSON.stringify(s)) as PlacedStack)
       return {
         type: 'ungroup_stack',
         stackId: cmd.stack.instanceId,
         chips: restoredChips,
+        ...(restoredStacks.length
+          ? { restoredStacks }
+          : {}),
+      }
+    }
+
+    case 'ungroup_stack': {
+      const stack = session.stacks.find(s => s.instanceId === cmd.stackId)
+      if (!stack)
+        return null
+      return {
+        type: 'group_into_stack',
+        removedChipIds: [
+          ...cmd.chips,
+          ...(cmd.spawnedChips ?? []),
+        ].map(c => c.instanceId),
+        stack: JSON.parse(JSON.stringify(stack)) as PlacedStack,
+      }
+    }
+
+    case 'update_stack_items': {
+      const stack = session.stacks.find(s => s.instanceId === cmd.stackId)
+      if (!stack)
+        return null
+      return {
+        type: 'update_stack_items',
+        stackId: cmd.stackId,
+        items: JSON.parse(JSON.stringify(stack.items)) as ChipStackItem[],
+        ...(cmd.isFlipped !== undefined
+          ? { isFlipped: stack.isFlipped }
+          : {}),
+        ...(cmd.spawnedChips?.length
+          ? {
+              removedChipIds: cmd.spawnedChips.map(c => c.instanceId),
+            }
+          : {}),
+        ...(cmd.spawnedStacks?.length
+          ? {
+              removedStackIds: cmd.spawnedStacks.map(s => s.instanceId),
+            }
+          : {}),
       }
     }
 
@@ -624,10 +672,20 @@ export function applyCommandToSession(
     case 'ungroup_stack': {
       session.stacks = session.stacks.filter(s => s.instanceId !== cmd.stackId)
       session.chips.push(...cmd.chips, ...(cmd.spawnedChips ?? []))
+      if (cmd.restoredStacks?.length)
+        session.stacks.push(...cmd.restoredStacks)
       break
     }
 
     case 'update_stack_items': {
+      if (cmd.removedChipIds?.length) {
+        const remove = new Set(cmd.removedChipIds)
+        session.chips = session.chips.filter(chip => !remove.has(chip.instanceId))
+      }
+      if (cmd.removedStackIds?.length) {
+        const remove = new Set(cmd.removedStackIds)
+        session.stacks = session.stacks.filter(stack => !remove.has(stack.instanceId))
+      }
       const s = session.stacks.find(item => item.instanceId === cmd.stackId)
       if (s) {
         s.items = cmd.items
