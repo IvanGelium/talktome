@@ -1,0 +1,79 @@
+import type { TabletopDrawingStroke } from '@/features/tabletop/types/session'
+import { describe, expect, it } from 'vitest'
+import {
+  canUndoDrawingStroke,
+  DRAWING_UNDO_DEPTH,
+  DRAWING_UNDO_WINDOW,
+  getDrawingUndoCandidate,
+} from '@/features/drawing/model/drawing'
+import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
+import { applyCommandToSession } from '@/features/tabletop/engine/commands'
+import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
+
+function makeStroke(id: string, authorPeerId: string): TabletopDrawingStroke {
+  return {
+    id,
+    authorPeerId,
+    tool: 'pencil',
+    seed: 1,
+    points: [
+      { x: 0.5, y: 0.5, p: 1, dt: 0 },
+    ],
+  }
+}
+
+describe('per-author drawing undo', () => {
+  it('undoes the latest active stroke of the author only', () => {
+    const strokes = [
+      makeStroke('a1', 'alice'),
+      makeStroke('b1', 'bob'),
+      makeStroke('a2', 'alice'),
+    ]
+    expect(getDrawingUndoCandidate(strokes, 'alice')?.id).toBe('a2')
+    expect(getDrawingUndoCandidate(strokes, 'bob')?.id).toBe('b1')
+    strokes[2]!.undone = true
+    expect(getDrawingUndoCandidate(strokes, 'alice')?.id).toBe('a1')
+  })
+
+  it('limits own undo depth to the latest N authored strokes', () => {
+    const strokes: TabletopDrawingStroke[] = []
+    for (let i = 0; i < DRAWING_UNDO_DEPTH + 1; i++)
+      strokes.push(makeStroke(`a${i}`, 'alice'))
+    for (const stroke of strokes.slice(-DRAWING_UNDO_DEPTH))
+      stroke.undone = true
+    expect(getDrawingUndoCandidate(strokes, 'alice')).toBeNull()
+  })
+
+  it('expires a stroke after too many later active strokes', () => {
+    const strokes = [
+      makeStroke('a1', 'alice'),
+    ]
+    for (let i = 0; i < DRAWING_UNDO_WINDOW; i++)
+      strokes.push(makeStroke(`b${i}`, 'bob'))
+    expect(getDrawingUndoCandidate(strokes, 'alice')?.id).toBe('a1')
+    strokes.push(makeStroke('b-extra', 'bob'))
+    expect(getDrawingUndoCandidate(strokes, 'alice')).toBeNull()
+  })
+
+  it('rejects undo of another player stroke or an expired stroke', () => {
+    const session = createDefaultSession('host')
+    const guest = session.playerSlots[1]!
+    guest.peerId = 'guest'
+    const stroke = makeStroke('a1', 'guest')
+    session.drawing.strokes.push(stroke)
+
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'undo_draw_stroke',
+      strokeId: stroke.id,
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'host', {
+      type: 'undo_draw_stroke',
+      strokeId: stroke.id,
+    })).toContain('нельзя отменить')
+
+    expect(canUndoDrawingStroke(session.drawing.strokes, 'guest', stroke.id)).toBe(true)
+    applyCommandToSession(session, { type: 'undo_draw_stroke', strokeId: stroke.id })
+    expect(stroke.undone).toBe(true)
+    expect(canUndoDrawingStroke(session.drawing.strokes, 'guest', stroke.id)).toBe(false)
+  })
+})

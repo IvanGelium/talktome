@@ -1,6 +1,6 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
-import { MAX_DRAWING_STROKE_POINTS } from '@/features/drawing/model/drawing'
+import { canUndoDrawingStroke, MAX_DRAWING_STROKE_POINTS } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
@@ -147,6 +147,10 @@ export function validateTabletopCommand(
       const stroke = cmd.stroke
       if (!stroke || typeof stroke !== 'object' || typeof stroke.id !== 'string' || !stroke.id)
         return 'Некорректный штрих'
+      if (stroke.authorPeerId && stroke.authorPeerId !== actorPeerId)
+        return 'Нельзя приписать штрих другому игроку'
+      if (stroke.undone)
+        return 'Нельзя добавить уже отменённый штрих'
       if (stroke.tool !== 'pencil' && stroke.tool !== 'eraser')
         return 'Неизвестная кисть'
       if (!Number.isInteger(stroke.seed) || stroke.seed < 0 || stroke.seed > 0xFFFFFFFF)
@@ -172,6 +176,14 @@ export function validateTabletopCommand(
           return 'Некорректная точка штриха'
         }
       }
+      return null
+    }
+
+    case 'undo_draw_stroke': {
+      if (!session.drawing.strokes.some(stroke => stroke.id === cmd.strokeId))
+        return 'Штрих не найден'
+      if (!canUndoDrawingStroke(session.drawing.strokes, actorPeerId, cmd.strokeId))
+        return 'Этот штрих уже нельзя отменить'
       return null
     }
 

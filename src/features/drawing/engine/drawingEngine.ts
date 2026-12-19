@@ -208,8 +208,10 @@ export class TabletopDrawingEngine {
       }
       this.appliedIds.clear()
       module._ttmp_surface_clear(this.surface)
-      for (const stroke of copy)
-        this.applyStrokeInternal(stroke)
+      for (const stroke of copy) {
+        if (!stroke.undone)
+          this.applyStrokeInternal(stroke)
+      }
       this.emitUpdate()
     })
   }

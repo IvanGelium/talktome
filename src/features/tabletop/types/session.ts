@@ -71,6 +71,8 @@ export interface TabletopDrawingPoint {
 
 export interface TabletopDrawingStroke {
   id: string
+  authorPeerId?: string
+  undone?: boolean
   tool: TabletopDrawingTool
   seed: number
   points: TabletopDrawingPoint[]

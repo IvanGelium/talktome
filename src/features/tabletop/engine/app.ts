@@ -6,7 +6,7 @@ import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import { reactive, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
-import { createDrawingStrokeSeed, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
+import { createDrawingStrokeSeed, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingUndoCandidate, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
@@ -244,6 +244,10 @@ class TabletopApplication {
   }
 
   private applyDrawingCommand(cmd: TabletopCommand): void {
+    if (cmd.type === 'undo_draw_stroke') {
+      this.syncDrawingDocument()
+      return
+    }
     if (cmd.type !== 'draw_stroke')
       return
     void this.drawing.applyCommittedStroke(cmd.stroke).catch((error) => {
@@ -266,6 +270,7 @@ class TabletopApplication {
     }
     const stroke: TabletopDrawingStroke = {
       id: crypto.randomUUID(),
+      authorPeerId: this.state.localPeerId,
       tool: this.state.drawingTool,
       seed: createDrawingStrokeSeed(),
       points: [point],
@@ -368,6 +373,13 @@ class TabletopApplication {
       return null
     }
 
+    if (action.type === 'draw_stroke') {
+      action = {
+        ...action,
+        stroke: { ...action.stroke, authorPeerId: this.state.localPeerId },
+      }
+    }
+
     const actionInverse = options?.skipUndo
       ? null
       : buildInverseCommand(session, action)
@@ -408,6 +420,13 @@ class TabletopApplication {
     if (validationError) {
       this.network?.rejectIntent?.(requestId, validationError)
       return
+    }
+
+    if (action.type === 'draw_stroke') {
+      action = {
+        ...action,
+        stroke: { ...action.stroke, authorPeerId: actorPeerId },
+      }
     }
 
     this.triggerTabletopEffects(action, session)
@@ -482,7 +501,21 @@ class TabletopApplication {
     this.state.peek.loading = false
   }
 
+  private undoDrawing(): void {
+    const session = this.state.session
+    if (!session)
+      return
+    const candidate = getDrawingUndoCandidate(session.drawing.strokes, this.state.localPeerId)
+    if (!candidate)
+      return
+    void this.dispatch({ type: 'undo_draw_stroke', strokeId: candidate.id })
+  }
+
   undo = () => {
+    if (this.state.activeTool === 'paint') {
+      this.undoDrawing()
+      return
+    }
     const entry = this.undoStack.pop()
     if (!entry)
       return
