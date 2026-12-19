@@ -33,3 +33,17 @@ export interface CallState {
   errorMsg: string
   peers: Record<string, CallParticipant>
 }
+
+export interface ScreenAnnotationPoint {
+  x: number
+  y: number
+}
+
+export interface ScreenAnnotationPacket {
+  kind: 'screen-annotation'
+  sharerId: string
+  strokeId: string
+  points: ScreenAnnotationPoint[]
+  diameter: number
+  startedAt: number
+}

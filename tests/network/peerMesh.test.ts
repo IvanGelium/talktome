@@ -110,3 +110,26 @@ describe('peerMesh recovery', () => {
     expect(onPeerLeave).not.toHaveBeenCalled()
   })
 })
+
+describe('peerMesh screen-share renegotiation', () => {
+  it('lets a polite peer send an offer when a new track is added', async () => {
+    const { mesh, peer } = makePeer()
+    void mesh
+    const sent = vi.mocked(signaling.send)
+    sent.mockClear()
+    peer.pc.setLocalDescription = vi.fn(async function (this: FakePeerConnection) {
+      this.localDescription = { type: 'offer', sdp: 'offer' }
+    })
+
+    peer.pc.onnegotiationneeded?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'offer',
+      from: 'a',
+      to: 'z',
+    }))
+  })
+})

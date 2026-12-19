@@ -279,9 +279,12 @@ export class PeerMesh implements RoomNetwork {
     }
 
     pc.onnegotiationneeded = () => {
-      if (!ctx.polite && !ctx.makingOffer) {
+      // Perfect-negotiation: инициатором может быть любой участник.
+      // Ограничение только на !polite ломало демонстрацию экрана:
+      // если экран включает «вежливый» пир, его новый video-трансивер
+      // никто не анонсировал. Коллизии офферов разрешает polite-сторона.
+      if (!ctx.makingOffer)
         void this.createAndSendOffer(remoteId, ctx)
-      }
     }
 
     pc.ontrack = (event) => {

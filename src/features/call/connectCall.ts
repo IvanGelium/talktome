@@ -7,6 +7,7 @@ import type { ChatMessage } from '@/types/chat'
 import type { GroupRecord, PeerRecord, UserProfile } from '@/types/user'
 import { useToast } from '@/composables/useToast'
 import { CryptoEngine } from '@/core/crypto'
+import { publishScreenAnnotation } from '@/features/call/screenAnnotations'
 import { callUnreadKey, markChatUnread } from '@/features/chat/unread'
 import {
   handleTabletopNetMessage,
@@ -154,6 +155,9 @@ export async function connectCallRoom(
       onScreenStream: (peerId, stream) => {
         state.activeSharerId = stream ? peerId : null
         state.activeScreenStream = stream
+      },
+      onScreenAnnotation: (_peerId, packet) => {
+        publishScreenAnnotation(packet)
       },
       onAudioElementCreated: (_peerId, audioElement) => {
         applySpeakerToElement(audioElement, profile.value?.audio.outputDeviceId)

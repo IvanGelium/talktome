@@ -1,5 +1,10 @@
 <script setup vapor lang="ts">
+import type { ScreenAnnotationPacket } from '@/types/call'
 import { onMounted, onUnmounted, ref } from 'vue'
+import { subscribeScreenAnnotation } from '@/features/call/screenAnnotations'
+import { sendScreenAnnotation } from '@/services/rtc'
+
+const props = defineProps<{ sharerId: string | null }>()
 
 const FADE_DURATION_MS = 6000
 const MIN_DIAMETER = 1
@@ -12,9 +17,11 @@ interface StrokePoint {
 }
 
 interface AnnotationStroke {
-  pointerId: number
+  id: string
+  pointerId: number | null
   points: StrokePoint[]
   startedAt: number
+  startedAtEpoch: number
   diameter: number
 }
 
@@ -31,6 +38,10 @@ let sizeBadgeTimer: number | null = null
 let activePointerId: number | null = null
 let activeStroke: AnnotationStroke | null = null
 const strokes: AnnotationStroke[] = []
+let unsubscribeScreenAnnotation: (() => void) | null = null
+let outgoingStroke: AnnotationStroke | null = null
+let outgoingSentPoints = 0
+let outgoingTimer: number | null = null
 
 function drawFrame(now: number): void {
   const context = ctx
@@ -88,6 +99,64 @@ function ensureAnimationLoop(): void {
   rafId = requestAnimationFrame(tick)
 }
 
+function flushOutgoing(): void {
+  if (outgoingTimer !== null) {
+    clearTimeout(outgoingTimer)
+    outgoingTimer = null
+  }
+  const stroke = outgoingStroke
+  if (!stroke || !props.sharerId)
+    return
+  const points = stroke.points.slice(outgoingSentPoints)
+  if (points.length === 0)
+    return
+  outgoingSentPoints = stroke.points.length
+  sendScreenAnnotation({
+    kind: 'screen-annotation',
+    sharerId: props.sharerId,
+    strokeId: stroke.id,
+    points: points.map(point => ({ x: point.x, y: point.y })),
+    diameter: stroke.diameter,
+    startedAt: stroke.startedAtEpoch,
+  })
+}
+
+function queueOutgoing(stroke: AnnotationStroke): void {
+  if (!props.sharerId)
+    return
+  if (outgoingStroke !== stroke) {
+    if (outgoingTimer !== null) {
+      clearTimeout(outgoingTimer)
+      outgoingTimer = null
+    }
+    outgoingStroke = stroke
+    outgoingSentPoints = 0
+  }
+  if (outgoingTimer !== null)
+    return
+  outgoingTimer = window.setTimeout(flushOutgoing, 50)
+}
+
+function receiveScreenAnnotation(packet: ScreenAnnotationPacket): void {
+  if (!props.sharerId || packet.sharerId !== props.sharerId)
+    return
+  let stroke = strokes.find(item => item.id === packet.strokeId)
+  if (!stroke) {
+    const age = Math.max(0, Date.now() - packet.startedAt)
+    stroke = {
+      id: packet.strokeId,
+      pointerId: null,
+      points: [],
+      startedAt: performance.now() - age,
+      startedAtEpoch: packet.startedAt,
+      diameter: packet.diameter,
+    }
+    strokes.push(stroke)
+  }
+  stroke.points.push(...packet.points)
+  ensureAnimationLoop()
+}
+
 function resizeCanvas(): void {
   const canvas = canvasRef.value
   if (!canvas)
@@ -137,12 +206,15 @@ function onPointerDown(event: PointerEvent): void {
   }
   activePointerId = event.pointerId
   activeStroke = {
+    id: crypto.randomUUID(),
     pointerId: event.pointerId,
     points: [point],
     startedAt: performance.now(),
+    startedAtEpoch: Date.now(),
     diameter: diameter.value,
   }
   strokes.push(activeStroke)
+  queueOutgoing(activeStroke)
   ensureAnimationLoop()
 }
 
@@ -156,6 +228,7 @@ function onPointerMove(event: PointerEvent): void {
   if (last && last.x === point.x && last.y === point.y)
     return
   activeStroke.points.push(point)
+  queueOutgoing(activeStroke)
 }
 
 function finishStroke(event: PointerEvent): void {
@@ -171,6 +244,7 @@ function finishStroke(event: PointerEvent): void {
   }
   activePointerId = null
   activeStroke = null
+  flushOutgoing()
   ensureAnimationLoop()
 }
 
@@ -195,6 +269,7 @@ function onWheel(event: WheelEvent): void {
 }
 
 onMounted(() => {
+  unsubscribeScreenAnnotation = subscribeScreenAnnotation(receiveScreenAnnotation)
   const canvas = canvasRef.value
   if (!canvas)
     return
@@ -209,6 +284,11 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  unsubscribeScreenAnnotation?.()
+  unsubscribeScreenAnnotation = null
+  if (outgoingTimer !== null)
+    clearTimeout(outgoingTimer)
+  outgoingTimer = null
   observer?.disconnect()
   observer = null
   if (rafId !== null)

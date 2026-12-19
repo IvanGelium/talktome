@@ -248,7 +248,10 @@ watch(
                 playsinline
                 :muted="callState.activeSharerId === callState.myPeerId"
               />
-              <ScreenAnnotationCanvas :key="callState.activeSharerId ?? 'screen'" />
+              <ScreenAnnotationCanvas
+                :key="callState.activeSharerId ?? 'screen'"
+                :sharer-id="callState.activeSharerId"
+              />
             </div>
             <!-- :srcObject.prop="callState.activeScreenStream" -->
           </div>

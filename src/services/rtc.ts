@@ -3,6 +3,7 @@ import type { Bytes, UserIdentity } from '@/core/crypto'
 import type { TabletopNetMessage } from '@/features/tabletop/net/protocol'
 // src/services/rtc.ts
 import type { WatchPartySyncState } from '@/services/videoProviders'
+import type { ScreenAnnotationPacket } from '@/types/call'
 import type { ChatMessage } from '@/types/chat'
 import { PacketCodec, PacketType, TlvTag } from '@/core/codec'
 import { CryptoEngine } from '@/core/crypto'
@@ -37,6 +38,7 @@ export interface RtcCallbacks {
   onPeerLeave: (peerId: string) => void
   onPeerStateUpdate: (peerId: string, state: PeerStatePayload) => void
   onScreenStream: (peerId: string, stream: MediaStream | null) => void
+  onScreenAnnotation?: (peerId: string, packet: ScreenAnnotationPacket) => void
   onAudioElementCreated?: (peerId: string, audioEl: HTMLAudioElement) => void
   onAudioStream?: (peerId: string, stream: MediaStream) => void
   onChatMessage?: (message: ChatMessage, fromHistory?: boolean) => void
@@ -385,6 +387,41 @@ export async function connectToRoom(params: {
           catch {}
           break
         }
+        case PacketType.APP_DATA: {
+          const json = PacketCodec.decodeText(decoded.fields.get(TlvTag.TEXT))
+          if (!json)
+            break
+          try {
+            const packet = JSON.parse(json) as Partial<ScreenAnnotationPacket>
+            if (packet.kind === 'screen-annotation'
+              && typeof packet.sharerId === 'string'
+              && typeof packet.strokeId === 'string'
+              && Array.isArray(packet.points)
+              && packet.points.length > 0
+              && typeof packet.diameter === 'number'
+              && Number.isFinite(packet.diameter)
+              && typeof packet.startedAt === 'number'
+              && Number.isFinite(packet.startedAt)) {
+              const points = packet.points
+                .filter((point): point is { x: number, y: number } => Boolean(point)
+                  && Number.isFinite(point.x) && Number.isFinite(point.y)
+                  && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1)
+                .slice(-512)
+              if (points.length > 0) {
+                callbacks.onScreenAnnotation?.(peerId, {
+                  kind: 'screen-annotation',
+                  sharerId: packet.sharerId,
+                  strokeId: packet.strokeId,
+                  points,
+                  diameter: Math.min(64, Math.max(1, packet.diameter)),
+                  startedAt: packet.startedAt,
+                })
+              }
+            }
+          }
+          catch {}
+          break
+        }
         default:
           // Неизвестные типы пакетов молча игнорируем (Forward Compatibility)
           break
@@ -613,6 +650,16 @@ export function sendWatchPartyState(wpState: WatchPartySyncState | null, targetP
   ])
   void sendBinaryEvent(PacketType.WATCH_PARTY, fields, targetPeerId)
 }
+export function sendScreenAnnotation(packet: ScreenAnnotationPacket): void {
+  const fields = new Map<number, Bytes>([
+    [
+      TlvTag.TEXT,
+      PacketCodec.encodeText(JSON.stringify(packet)),
+    ],
+  ])
+  void sendBinaryEvent(PacketType.APP_DATA, fields)
+}
+
 export function sendTabletopState(ttState: TabletopSyncState | null, targetPeerId?: string): void {
   const fields = new Map<number, Bytes>([
     [
