@@ -95,6 +95,10 @@ struct MyPaintTiledSurface {
     gboolean threadsafe_tile_requests;
     /*! The side length of the (square) tiles */
     int tile_size;
+    /*! Optional full-surface binary clip mask (0 means transparent/no paint). */
+    const unsigned char *clip_mask;
+    int clip_mask_width;
+    int clip_mask_height;
 };
 
 /*!
@@ -137,6 +141,9 @@ mypaint_tiled_surface_destroy(MyPaintTiledSurface *self);
  */
 void
 mypaint_tiled_surface_set_symmetry_state(MyPaintTiledSurface *self, gboolean active, float center_x);
+
+/* Sets a temporary per-dab clip mask; NULL clears clipping. */
+void mypaint_tiled_surface_set_clip_mask(MyPaintTiledSurface *self, const unsigned char *mask, int width, int height);
 
 /*!
  * Get the average alpha value of pixels covered by a standard dab.

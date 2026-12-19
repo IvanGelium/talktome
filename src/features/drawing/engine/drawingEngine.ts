@@ -1,12 +1,14 @@
 import type { PixelRect } from '@/features/drawing/model/lassoRaster'
 import type { MyPaintWasmModule } from '@/features/drawing/wasm/libmypaint.mjs'
-import type { TabletopDrawingBrushSettings, TabletopDrawingMove, TabletopDrawingOperation, TabletopDrawingPoint, TabletopDrawingStroke, TabletopDrawingTool } from '@/features/tabletop/types/session'
+import type { TabletopDrawingBrushSettings, TabletopDrawingDocument, TabletopDrawingMove, TabletopDrawingOperation, TabletopDrawingPoint, TabletopDrawingStroke, TabletopDrawingTool } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { DEFAULT_DRAWING_BRUSH, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, hexToHsv } from '@/features/drawing/model/drawing'
+import { DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getOperationLayerId, hexToHsv } from '@/features/drawing/model/drawing'
+import { rasterizeSelection } from '@/features/drawing/model/lasso'
 import { extractRgbaRegion, renderLassoTransform, unionPixelRects } from '@/features/drawing/model/lassoRaster'
 import createLibMyPaintModule from '@/features/drawing/wasm/libmypaint.mjs'
 
 export interface DrawingLayerUpdate {
+  layerId: string
   x: number
   y: number
   width: number
@@ -17,6 +19,9 @@ export interface DrawingLayerUpdate {
 interface ActiveLocalStroke {
   id: string
   brush: number
+  layerId: string
+  surface: number
+  clipPtr: number
 }
 
 const LEGACY_PENCIL_BRUSH: TabletopDrawingBrushSettings = {
@@ -46,24 +51,22 @@ function getStrokeBrush(stroke: TabletopDrawingStroke): TabletopDrawingBrushSett
 }
 
 interface LassoPreviewState {
+  layerId: string
   base: Uint8Array
   selection: Vec2[]
   lastRect: PixelRect | null
 }
 
 /**
- * Local libmypaint surface + deterministic replay of committed strokes.
- *
- * All async work is serialized through `queue`.  This is important because
- * WASM initialization is asynchronous while pointer events arrive in strict
- * order: a stroke may be started, extended and finished before the module is
- * ready, and it must still replay in the same order.
+ * Local libmypaint surfaces + deterministic replay of the committed drawing log.
+ * Every layer has its own surface.  All async work is serialized through `queue`:
+ * pointer events can outrun WASM initialization, and order must be preserved.
  */
 export class TabletopDrawingEngine {
   onUpdate?: (update: DrawingLayerUpdate) => void
 
   private module: MyPaintWasmModule | null = null
-  private surface = 0
+  private surfaces = new Map<string, number>()
   private readyPromise: Promise<void> | null = null
   private queue: Promise<void> = Promise.resolve()
   private appliedIds = new Set<string>()
@@ -71,7 +74,7 @@ export class TabletopDrawingEngine {
   private lassoPreview: LassoPreviewState | null = null
 
   isReady(): boolean {
-    return Boolean(this.module && this.surface)
+    return Boolean(this.module && this.surfaces.size > 0)
   }
 
   ensureReady(): Promise<void> {
@@ -80,11 +83,8 @@ export class TabletopDrawingEngine {
         const wasm = await createLibMyPaintModule()
         if (wasm._ttmp_abi_version() !== 1)
           throw new Error('Unsupported libmypaint WASM ABI')
-        const surface = wasm._ttmp_surface_create(DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT)
-        if (!surface)
-          throw new Error('Не удалось создать поверхность рисования')
         this.module = wasm
-        this.surface = surface
+        this.ensureSurface(DRAWING_BASE_LAYER_ID)
       })()
     }
     return this.readyPromise
@@ -97,6 +97,18 @@ export class TabletopDrawingEngine {
     })
     this.queue = result.then(() => undefined, () => undefined)
     return result
+  }
+
+  private ensureSurface(layerId: string): number {
+    const existing = this.surfaces.get(layerId)
+    if (existing)
+      return existing
+    const module = this.module!
+    const surface = module._ttmp_surface_create(DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT)
+    if (!surface)
+      throw new Error('Не удалось создать поверхность рисования')
+    this.surfaces.set(layerId, surface)
+    return surface
   }
 
   private withCString<T>(text: string, fn: (ptr: number) => T): T {
@@ -148,10 +160,10 @@ export class TabletopDrawingEngine {
     return brush
   }
 
-  private applyPoint(brush: number, point: TabletopDrawingPoint): void {
+  private applyPoint(brush: number, point: TabletopDrawingPoint, surface: number): void {
     this.module!._ttmp_brush_stroke_to(
       brush,
-      this.surface,
+      surface,
       point.x * DRAWING_SURFACE_WIDTH,
       point.y * DRAWING_SURFACE_HEIGHT,
       point.p,
@@ -169,22 +181,73 @@ export class TabletopDrawingEngine {
     return brush
   }
 
-  private applyStrokeInternal(stroke: TabletopDrawingStroke): void {
+  /** Allocate a full-surface binary mask for the polygon.  NULL pointer means unclipped. */
+  private createClipMask(clip?: readonly Vec2[]): number {
+    if (!clip)
+      return 0
     const module = this.module!
-    const brush = this.beginBrushForStroke(stroke)
-    for (const point of stroke.points)
-      this.applyPoint(brush, point)
-    module._ttmp_brush_destroy(brush)
+    const raster = rasterizeSelection(clip, DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT)
+    const full = new Uint8Array(DRAWING_SURFACE_WIDTH * DRAWING_SURFACE_HEIGHT)
+    if (raster) {
+      for (let y = 0; y < raster.bounds.height; y++) {
+        full.set(
+          raster.mask.subarray(y * raster.bounds.width, (y + 1) * raster.bounds.width),
+          (raster.bounds.y + y) * DRAWING_SURFACE_WIDTH + raster.bounds.x,
+        )
+      }
+    }
+    const ptr = module._ttmp_alloc(full.length)
+    if (!ptr)
+      throw new Error('Не удалось выделить маску выделения')
+    module.HEAPU8.set(full, ptr)
+    return ptr
   }
 
-  private readSurfacePixels(): Uint8Array {
+  private clearClipMask(surface: number, ptr: number): void {
+    if (!this.module)
+      return
+    this.module._ttmp_surface_set_clip_mask(surface, 0, 0, 0)
+    if (ptr)
+      this.module._ttmp_free(ptr)
+  }
+
+  private restoreActiveClipMask(surface: number): void {
+    const active = this.activeLocal
+    if (active && active.clipPtr && active.surface === surface) {
+      this.module!._ttmp_surface_set_clip_mask(
+        surface,
+        active.clipPtr,
+        DRAWING_SURFACE_WIDTH,
+        DRAWING_SURFACE_HEIGHT,
+      )
+    }
+  }
+
+  private applyStrokeInternal(stroke: TabletopDrawingStroke, surface: number): void {
+    const module = this.module!
+    const brush = this.beginBrushForStroke(stroke)
+    const clipPtr = this.createClipMask(stroke.clip)
+    if (clipPtr)
+      module._ttmp_surface_set_clip_mask(surface, clipPtr, DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT)
+    try {
+      for (const point of stroke.points)
+        this.applyPoint(brush, point, surface)
+    }
+    finally {
+      this.clearClipMask(surface, clipPtr)
+      this.restoreActiveClipMask(surface)
+      module._ttmp_brush_destroy(brush)
+    }
+  }
+
+  private readSurfacePixels(surface: number): Uint8Array {
     const module = this.module!
     const bytes = DRAWING_SURFACE_WIDTH * DRAWING_SURFACE_HEIGHT * 4
     const ptr = module._ttmp_alloc(bytes)
     if (!ptr)
       throw new Error('Не удалось выделить буфер снимка')
     try {
-      if (!module._ttmp_surface_read_rgba8(this.surface, 0, 0, DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT, ptr))
+      if (!module._ttmp_surface_read_rgba8(surface, 0, 0, DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT, ptr))
         throw new Error('Не удалось прочитать поверхность рисования')
       return Uint8Array.from(module.HEAPU8.subarray(ptr, ptr + bytes))
     }
@@ -193,9 +256,10 @@ export class TabletopDrawingEngine {
     }
   }
 
-  private uploadRgbaRect(pixels: Uint8Array, rect: PixelRect): void {
+  private uploadRgbaRect(layerId: string, pixels: Uint8Array, rect: PixelRect): void {
     const data = extractRgbaRegion(pixels, rect)
     this.onUpdate?.({
+      layerId,
       x: rect.x,
       y: rect.y,
       width: rect.width,
@@ -204,7 +268,7 @@ export class TabletopDrawingEngine {
     })
   }
 
-  private writeSurfaceRect(pixels: Uint8Array, rect: PixelRect): boolean {
+  private writeSurfaceRect(surface: number, pixels: Uint8Array, rect: PixelRect): boolean {
     const module = this.module!
     const data = extractRgbaRegion(pixels, rect)
     const ptr = module._ttmp_alloc(data.length)
@@ -213,7 +277,7 @@ export class TabletopDrawingEngine {
     try {
       module.HEAPU8.set(data, ptr)
       return Boolean(module._ttmp_surface_write_rgba8(
-        this.surface,
+        surface,
         rect.x,
         rect.y,
         rect.width,
@@ -232,15 +296,17 @@ export class TabletopDrawingEngine {
       return
     this.lassoPreview = null
     if (preview.lastRect)
-      this.uploadRgbaRect(preview.base, preview.lastRect)
+      this.uploadRgbaRect(preview.layerId, preview.base, preview.lastRect)
   }
 
-  beginLassoPreview(selection: readonly Vec2[]): Promise<void> {
+  beginLassoPreview(selection: readonly Vec2[], layerId = DRAWING_BASE_LAYER_ID): Promise<void> {
     const copy = selection.map(point => ({ ...point }))
     return this.run(() => {
       this.restoreLassoPreview()
+      const surface = this.ensureSurface(layerId)
       this.lassoPreview = {
-        base: this.readSurfacePixels(),
+        layerId,
+        base: this.readSurfacePixels(surface),
         selection: copy,
         lastRect: null,
       }
@@ -259,7 +325,7 @@ export class TabletopDrawingEngine {
       const uploadRect = unionPixelRects(preview.lastRect, result.rect)
       if (!uploadRect)
         return
-      this.uploadRgbaRect(result.pixels, uploadRect)
+      this.uploadRgbaRect(preview.layerId, result.pixels, uploadRect)
       preview.lastRect = uploadRect
     })
   }
@@ -273,13 +339,13 @@ export class TabletopDrawingEngine {
       this.restoreLassoPreview()
       if (!this.appliedIds.has(operation.id)) {
         this.applyOperationInternal(operation)
-        this.emitUpdate()
+        this.emitUpdate(getOperationLayerId(operation))
       }
     })
   }
 
-  private applyLassoMoveInternal(move: TabletopDrawingMove): void {
-    const base = this.readSurfacePixels()
+  private applyLassoMoveInternal(move: TabletopDrawingMove, surface: number): void {
+    const base = this.readSurfacePixels(surface)
     const result = renderLassoTransform(base, move.points, {
       dx: move.dx,
       dy: move.dy,
@@ -288,26 +354,38 @@ export class TabletopDrawingEngine {
     })
     if (!result.rect)
       return
-    if (!this.writeSurfaceRect(result.pixels, result.rect))
+    if (!this.writeSurfaceRect(surface, result.pixels, result.rect))
       return
     this.appliedIds.add(move.id)
   }
 
   private applyOperationInternal(operation: TabletopDrawingOperation): void {
+    const layerId = getOperationLayerId(operation)
+    const surface = this.ensureSurface(layerId)
     if (operation.kind === 'stroke')
-      this.applyStrokeInternal(operation)
+      this.applyStrokeInternal(operation, surface)
     else
-      this.applyLassoMoveInternal(operation)
+      this.applyLassoMoveInternal(operation, surface)
     this.appliedIds.add(operation.id)
   }
 
-  private emitUpdate(): void {
+  private disposeActiveLocal(): void {
+    const active = this.activeLocal
+    if (!active)
+      return
+    this.clearClipMask(active.surface, active.clipPtr)
+    this.module!._ttmp_brush_destroy(active.brush)
+    this.activeLocal = null
+  }
+
+  private emitUpdate(layerId: string): void {
     const module = this.module
-    if (!module || !this.surface)
+    const surface = this.surfaces.get(layerId)
+    if (!module || !surface)
       return
 
     const rectPtr = module._ttmp_alloc(16)
-    const hasDirty = module._ttmp_surface_take_dirty_rect(this.surface, rectPtr)
+    const hasDirty = module._ttmp_surface_take_dirty_rect(surface, rectPtr)
     if (!hasDirty) {
       module._ttmp_free(rectPtr)
       return
@@ -324,9 +402,10 @@ export class TabletopDrawingEngine {
     const bytes = width * height * 4
     const ptr = module._ttmp_alloc(bytes)
     try {
-      if (!module._ttmp_surface_read_rgba8(this.surface, x, y, width, height, ptr))
+      if (!module._ttmp_surface_read_rgba8(surface, x, y, width, height, ptr))
         return
       this.onUpdate?.({
+        layerId,
         x,
         y,
         width,
@@ -339,24 +418,34 @@ export class TabletopDrawingEngine {
     }
   }
 
-  /** Replace the local surface with the authoritative operation log and replay it. */
-  setDocument(operations: readonly TabletopDrawingOperation[]): Promise<void> {
+  /** Replace all local surfaces with the authoritative layered document and replay it. */
+  setDocument(document: TabletopDrawingDocument): Promise<void> {
     // Snapshot now: the reactive session may change while this task waits.
-    const copy = JSON.parse(JSON.stringify(operations)) as TabletopDrawingOperation[]
+    const copy = JSON.parse(JSON.stringify(document)) as TabletopDrawingDocument
     return this.run(() => {
       const module = this.module!
-      if (this.activeLocal) {
-        module._ttmp_brush_destroy(this.activeLocal.brush)
-        this.activeLocal = null
-      }
+      this.disposeActiveLocal()
       this.appliedIds.clear()
       this.lassoPreview = null
-      module._ttmp_surface_clear(this.surface)
-      for (const operation of copy) {
+
+      const layerIds = new Set(copy.layers.map(layer => layer.id))
+      for (const [layerId, surface] of this.surfaces) {
+        if (!layerIds.has(layerId)) {
+          module._ttmp_surface_destroy(surface)
+          this.surfaces.delete(layerId)
+        }
+      }
+      for (const layerId of layerIds) {
+        const surface = this.ensureSurface(layerId)
+        module._ttmp_surface_clear(surface)
+      }
+
+      for (const operation of copy.operations) {
         if (!operation.undone)
           this.applyOperationInternal(operation)
       }
-      this.emitUpdate()
+      for (const layerId of layerIds)
+        this.emitUpdate(layerId)
     })
   }
 
@@ -366,22 +455,25 @@ export class TabletopDrawingEngine {
       if (this.appliedIds.has(operation.id))
         return
       this.applyOperationInternal(operation)
-      this.emitUpdate()
+      this.emitUpdate(getOperationLayerId(operation))
     })
   }
 
-  pickColor(x: number, y: number): Promise<string | null> {
+  pickColor(x: number, y: number, layerId = DRAWING_BASE_LAYER_ID): Promise<string | null> {
     return this.run(() => {
       if (!this.module || x < 0 || y < 0 || x >= 1 || y >= 1)
         return null
       const module = this.module
+      const surface = this.surfaces.get(layerId)
+      if (!surface)
+        return null
       const px = Math.min(DRAWING_SURFACE_WIDTH - 1, Math.floor(x * DRAWING_SURFACE_WIDTH))
       const py = Math.min(DRAWING_SURFACE_HEIGHT - 1, Math.floor(y * DRAWING_SURFACE_HEIGHT))
       const ptr = module._ttmp_alloc(4)
       if (!ptr)
         return null
       try {
-        if (!module._ttmp_surface_read_rgba8(this.surface, px, py, 1, 1, ptr))
+        if (!module._ttmp_surface_read_rgba8(surface, px, py, 1, 1, ptr))
           return null
         const r = module.HEAPU8[ptr]!
         const g = module.HEAPU8[ptr + 1]!
@@ -403,39 +495,47 @@ export class TabletopDrawingEngine {
     seed: number,
     point: TabletopDrawingPoint,
     settings: TabletopDrawingBrushSettings = DEFAULT_DRAWING_BRUSH,
+    layerId = DRAWING_BASE_LAYER_ID,
+    clip?: readonly Vec2[],
   ): Promise<void> {
     const copy = { ...point }
     return this.run(() => {
       const module = this.module!
-      if (this.activeLocal)
-        module._ttmp_brush_destroy(this.activeLocal.brush)
+      this.disposeActiveLocal()
+      const surface = this.ensureSurface(layerId)
       const brush = this.createBrush(tool, settings)
       module._ttmp_brush_new_stroke(brush)
       module._ttmp_brush_set_rng_seed(brush, seed)
-      this.activeLocal = { id, brush }
-      this.applyPoint(brush, copy)
-      this.emitUpdate()
+      const clipPtr = this.createClipMask(clip)
+      if (clipPtr)
+        module._ttmp_surface_set_clip_mask(surface, clipPtr, DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT)
+      this.activeLocal = { id, brush, layerId, surface, clipPtr }
+      this.applyPoint(brush, copy, surface)
+      this.emitUpdate(layerId)
     })
   }
 
   addLocalPoint(point: TabletopDrawingPoint): Promise<void> {
     const copy = { ...point }
     return this.run(() => {
-      if (!this.activeLocal)
+      const active = this.activeLocal
+      if (!active)
         return
-      this.applyPoint(this.activeLocal.brush, copy)
-      this.emitUpdate()
+      this.applyPoint(active.brush, copy, active.surface)
+      this.emitUpdate(active.layerId)
     })
   }
 
   endLocalStroke(): Promise<void> {
     return this.run(() => {
-      if (!this.activeLocal)
+      const active = this.activeLocal
+      if (!active)
         return
-      this.module!._ttmp_brush_destroy(this.activeLocal.brush)
-      this.appliedIds.add(this.activeLocal.id)
+      this.module!._ttmp_brush_destroy(active.brush)
+      this.clearClipMask(active.surface, active.clipPtr)
+      this.appliedIds.add(active.id)
       this.activeLocal = null
-      this.emitUpdate()
+      this.emitUpdate(active.layerId)
     })
   }
 }

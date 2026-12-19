@@ -1,4 +1,5 @@
 import type { TabletopSession } from '@/features/tabletop/types/session'
+import { createDrawingDocument } from '@/features/drawing/model/drawing'
 import { createDefaultLighting } from '@/features/tabletop/model/lighting'
 import { createPlayerSlots } from '@/features/tabletop/model/playerSlots'
 
@@ -46,7 +47,7 @@ export function createDefaultSession(
       snapChipsToGrid: false,
     },
     lighting: createDefaultLighting({ x: 40, y: 30 }),
-    drawing: { operations: [], redoStacks: {} },
+    drawing: createDrawingDocument(),
     playerSlots: createPlayerSlots(hostPeerId, hostNickname, hostAvatarId),
     teams: [],
     fields: [],

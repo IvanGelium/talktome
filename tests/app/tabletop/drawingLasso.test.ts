@@ -10,6 +10,7 @@ function makeMove(overrides: Partial<TabletopDrawingMove> = {}): TabletopDrawing
   return {
     id: 'move-1',
     kind: 'lasso_move',
+    layerId: 'base',
     authorPeerId: 'guest',
     points: [
       { x: 0.1, y: 0.1 },

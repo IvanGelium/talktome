@@ -395,6 +395,21 @@ TTMP_EXPORT int ttmp_surface_write_rgba8(
   return 1;
 }
 
+TTMP_EXPORT int ttmp_surface_set_clip_mask(
+  void *surface_ptr,
+  const unsigned char *mask,
+  int width,
+  int height
+) {
+  if (!surface_ptr)
+    return 0;
+  TtmpSurface *surface = (TtmpSurface *)surface_ptr;
+  if (mask && (width != surface->width || height != surface->height))
+    return 0;
+  mypaint_tiled_surface_set_clip_mask(ttmp_tiled(surface), mask, width, height);
+  return 1;
+}
+
 TTMP_EXPORT int ttmp_surface_take_dirty_rect(void *surface_ptr, int *out) {
   if (!surface_ptr || !out)
     return 0;

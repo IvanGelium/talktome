@@ -46,6 +46,7 @@ export interface TabletopAppState {
   activeTool: 'hand' | 'paint' | 'ruler'
   drawingTool: 'pencil' | 'eraser' | 'lasso' | 'eyedropper'
   drawingBrush: TabletopDrawingBrushSettings
+  activeDrawingLayerId: string
   selectedIds: string[]
   contextMenu: ContextMenuState
   ghostMove: GhostMoveState

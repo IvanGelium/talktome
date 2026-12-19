@@ -1,6 +1,6 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
-import { canRedoDrawingOperation, canUndoDrawingOperation, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
+import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, layerHasActiveOperations, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
@@ -147,6 +147,8 @@ export function validateTabletopCommand(
       const stroke = cmd.stroke
       if (!stroke || typeof stroke !== 'object' || typeof stroke.id !== 'string' || !stroke.id)
         return 'Некорректный штрих'
+      if (!session.drawing.layers.some(layer => layer.id === getOperationLayerId(stroke)))
+        return 'Слой для штриха не найден'
       if (stroke.authorPeerId && stroke.authorPeerId !== actorPeerId)
         return 'Нельзя приписать штрих другому игроку'
       if (stroke.undone)
@@ -166,6 +168,16 @@ export function validateTabletopCommand(
         if (brush.stabilization !== undefined
           && (!Number.isFinite(brush.stabilization) || brush.stabilization < 0 || brush.stabilization > 1)) {
           return 'Некорректная стабилизация кисти'
+        }
+      }
+      if (stroke.clip !== undefined) {
+        if (!Array.isArray(stroke.clip) || stroke.clip.length < 3 || stroke.clip.length > MAX_DRAWING_LASSO_POINTS)
+          return 'Некорректная область рисования'
+        for (const point of stroke.clip) {
+          if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)
+            || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) {
+            return 'Некорректная точка области рисования'
+          }
         }
       }
       if (!Number.isInteger(stroke.seed) || stroke.seed < 0 || stroke.seed > 0xFFFFFFFF)
@@ -198,6 +210,8 @@ export function validateTabletopCommand(
       const operation = cmd.operation
       if (!operation || typeof operation !== 'object' || operation.kind !== 'lasso_move' || typeof operation.id !== 'string' || !operation.id)
         return 'Некорректное перемещение'
+      if (!session.drawing.layers.some(layer => layer.id === getOperationLayerId(operation)))
+        return 'Слой для перемещения не найден'
       if (operation.authorPeerId && operation.authorPeerId !== actorPeerId)
         return 'Нельзя приписать перемещение другому игроку'
       if (operation.undone)
@@ -234,6 +248,68 @@ export function validateTabletopCommand(
         return 'Действие не найдено'
       if (!canRedoDrawingOperation(session.drawing.operations, session.drawing.redoStacks, actorPeerId, cmd.operationId))
         return 'Это действие уже нельзя повторить'
+      return null
+    }
+
+    case 'add_drawing_layer': {
+      const layer = cmd.layer
+      if (!layer || typeof layer !== 'object' || typeof layer.id !== 'string' || !layer.id)
+        return 'Некорректный слой'
+      if (typeof layer.name !== 'string' || !layer.name.trim() || layer.name.trim().length > 40)
+        return 'Некорректное имя слоя'
+      if (typeof layer.visible !== 'boolean' || !Number.isFinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1)
+        return 'Некорректные свойства слоя'
+      if (session.drawing.layers.some(item => item.id === layer.id))
+        return 'Слой с таким id уже существует'
+      if (session.drawing.layers.length >= session.drawing.maxLayers)
+        return 'Достигнут лимит слоёв'
+      if (cmd.afterId && !session.drawing.layers.some(item => item.id === cmd.afterId))
+        return 'Слой для вставки не найден'
+      return null
+    }
+
+    case 'update_drawing_layer': {
+      if (!session.drawing.layers.some(layer => layer.id === cmd.id))
+        return 'Слой не найден'
+      if (cmd.patch && cmd.patch.name !== undefined
+        && (typeof cmd.patch.name !== 'string' || !cmd.patch.name.trim() || cmd.patch.name.trim().length > 40)) {
+        return 'Некорректное имя слоя'
+      }
+      if (cmd.patch && cmd.patch.visible !== undefined && typeof cmd.patch.visible !== 'boolean')
+        return 'Некорректная видимость слоя'
+      if (cmd.patch && cmd.patch.opacity !== undefined
+        && (!Number.isFinite(cmd.patch.opacity) || cmd.patch.opacity < 0 || cmd.patch.opacity > 1)) {
+        return 'Некорректная прозрачность слоя'
+      }
+      return null
+    }
+
+    case 'move_drawing_layer': {
+      if (!session.drawing.layers.some(layer => layer.id === cmd.id))
+        return 'Слой не найден'
+      if (cmd.direction !== 'up' && cmd.direction !== 'down')
+        return 'Некорректное направление перемещения слоя'
+      return null
+    }
+
+    case 'remove_drawing_layer': {
+      const layer = session.drawing.layers.find(item => item.id === cmd.id)
+      if (!layer)
+        return 'Слой не найден'
+      if (cmd.id === DRAWING_BASE_LAYER_ID)
+        return 'Базовый слой удалить нельзя'
+      if (layerHasActiveOperations(session.drawing.operations, cmd.id))
+        return 'Слой не пуст'
+      return null
+    }
+
+    case 'update_drawing_max_layers': {
+      if (!isHost)
+        return 'Менять лимит слоёв может только мастер'
+      if (!Number.isInteger(cmd.maxLayers) || cmd.maxLayers < 1 || cmd.maxLayers > DRAWING_MAX_LAYERS_LIMIT)
+        return 'Некорректный лимит слоёв'
+      if (cmd.maxLayers < session.drawing.layers.length)
+        return 'Лимит меньше числа существующих слоёв'
       return null
     }
 

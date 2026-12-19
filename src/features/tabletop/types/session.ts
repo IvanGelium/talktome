@@ -82,17 +82,21 @@ export interface TabletopDrawingBrushSettings {
 export interface TabletopDrawingStroke {
   id: string
   kind: 'stroke'
+  layerId?: string
   authorPeerId?: string
   undone?: boolean
   tool: TabletopDrawingTool
   seed: number
   points: TabletopDrawingPoint[]
   brush?: TabletopDrawingBrushSettings
+  /** Замкнутый контур выделения: рисование ограничивается только этой областью. */
+  clip?: Vec2[]
 }
 
 export interface TabletopDrawingMove {
   id: string
   kind: 'lasso_move'
+  layerId?: string
   authorPeerId?: string
   undone?: boolean
   /** Замкнутый контур лассо в нормализованных координатах стола. */
@@ -107,10 +111,22 @@ export interface TabletopDrawingMove {
 
 export type TabletopDrawingOperation = TabletopDrawingStroke | TabletopDrawingMove
 
+export interface TabletopDrawingLayer {
+  id: string
+  name: string
+  visible: boolean
+  /** 0..1 */
+  opacity: number
+}
+
 export interface TabletopDrawingDocument {
   operations: TabletopDrawingOperation[]
   /** Стек redo по автору; новое собственное действие очищает свой стек. */
   redoStacks: Record<string, string[]>
+  /** Слои в порядке снизу вверх (как их рисует композитор). */
+  layers: TabletopDrawingLayer[]
+  /** Максимальное количество слоёв, включая базовый. */
+  maxLayers: number
 }
 
 export const TABLETOP_MAX_PLAYERS = 10

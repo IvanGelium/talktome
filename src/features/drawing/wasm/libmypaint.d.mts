@@ -45,6 +45,7 @@ export interface MyPaintWasmModule {
     data: number,
   ) => number
   _ttmp_surface_take_dirty_rect: (surface: number, out: number) => number
+  _ttmp_surface_set_clip_mask: (surface: number, mask: number, width: number, height: number) => number
 }
 
 declare const createLibMyPaintModule: (moduleArg?: Record<string, unknown>) => Promise<MyPaintWasmModule>

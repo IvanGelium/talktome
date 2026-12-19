@@ -1,4 +1,4 @@
-import type { TabletopDrawingBrushSettings, TabletopDrawingDocument, TabletopDrawingOperation, TabletopDrawingStroke } from '@/features/tabletop/types/session'
+import type { TabletopDrawingBrushSettings, TabletopDrawingDocument, TabletopDrawingLayer, TabletopDrawingOperation, TabletopDrawingStroke } from '@/features/tabletop/types/session'
 
 export const DRAWING_SURFACE_WIDTH = 1280
 export const DRAWING_SURFACE_HEIGHT = 960
@@ -6,6 +6,9 @@ export const MAX_DRAWING_STROKE_POINTS = 4096
 export const MAX_DRAWING_LASSO_POINTS = 512
 export const MIN_DRAWING_BRUSH_SIZE = 1
 export const MAX_DRAWING_BRUSH_SIZE = 80
+export const DRAWING_BASE_LAYER_ID = 'base'
+export const DEFAULT_MAX_DRAWING_LAYERS = 4
+export const DRAWING_MAX_LAYERS_LIMIT = 8
 export const DEFAULT_DRAWING_BRUSH: TabletopDrawingBrushSettings = {
   color: '#1f2937',
   size: 16,
@@ -19,8 +22,33 @@ export const DRAWING_UNDO_DEPTH = 30
 /** Сколько активных чужих/любых штрихов может быть после действия, чтобы undo оставался доступным. */
 export const DRAWING_UNDO_WINDOW = 100
 
+export function createBaseDrawingLayer(): TabletopDrawingLayer {
+  return {
+    id: DRAWING_BASE_LAYER_ID,
+    name: 'Основной',
+    visible: true,
+    opacity: 1,
+  }
+}
+
+export function createDrawingLayer(name: string): TabletopDrawingLayer {
+  return {
+    id: crypto.randomUUID(),
+    name,
+    visible: true,
+    opacity: 1,
+  }
+}
+
 export function createDrawingDocument(): TabletopDrawingDocument {
-  return { operations: [], redoStacks: {} }
+  return {
+    operations: [],
+    redoStacks: {},
+    layers: [
+      createBaseDrawingLayer(),
+    ],
+    maxLayers: DEFAULT_MAX_DRAWING_LAYERS,
+  }
 }
 
 export function normalizeDrawingDocument(
@@ -31,17 +59,67 @@ export function normalizeDrawingDocument(
   if (Array.isArray(document.operations)) {
     if (!document.redoStacks || typeof document.redoStacks !== 'object')
       document.redoStacks = {}
+    if (!Array.isArray(document.layers) || document.layers.length === 0) {
+      document.layers = [
+        createBaseDrawingLayer(),
+      ]
+    }
+    else if (!document.layers.some(layer => layer.id === DRAWING_BASE_LAYER_ID)) {
+      document.layers = [
+        createBaseDrawingLayer(),
+        ...document.layers,
+      ]
+    }
+    if (!Number.isFinite(document.maxLayers))
+      document.maxLayers = DEFAULT_MAX_DRAWING_LAYERS
+    document.maxLayers = Math.min(DRAWING_MAX_LAYERS_LIMIT, Math.max(1, Math.round(document.maxLayers)))
+    if (!document.layers.some(layer => layer.id === DRAWING_BASE_LAYER_ID)) {
+      document.layers = [
+        createBaseDrawingLayer(),
+        ...document.layers,
+      ]
+    }
+    if (document.layers.length > document.maxLayers)
+      document.maxLayers = document.layers.length
+    let changed = false
+    document.operations = document.operations.map((operation) => {
+      if (operation.layerId && document.layers.some(layer => layer.id === operation.layerId))
+        return operation
+      changed = true
+      return { ...operation, layerId: DRAWING_BASE_LAYER_ID }
+    })
+    if (changed)
+      document.operations = [...document.operations]
     return document
   }
   // Совместимость с сессиями, сохранёнными до появления lasso-операций.
   const legacy = document as unknown as { strokes?: Array<TabletopDrawingStroke & { kind?: 'stroke' }> }
   if (Array.isArray(legacy.strokes)) {
     return {
-      operations: legacy.strokes.map(stroke => ({ ...stroke, kind: 'stroke' as const })),
+      operations: legacy.strokes.map(stroke => ({
+        ...stroke,
+        kind: 'stroke' as const,
+        layerId: DRAWING_BASE_LAYER_ID,
+      })),
       redoStacks: {},
+      layers: [
+        createBaseDrawingLayer(),
+      ],
+      maxLayers: DEFAULT_MAX_DRAWING_LAYERS,
     }
   }
   return createDrawingDocument()
+}
+
+export function getOperationLayerId(operation: TabletopDrawingOperation): string {
+  return operation.layerId ?? DRAWING_BASE_LAYER_ID
+}
+
+export function layerHasActiveOperations(
+  operations: readonly TabletopDrawingOperation[],
+  layerId: string,
+): boolean {
+  return operations.some(operation => getOperationLayerId(operation) === layerId && !operation.undone)
 }
 
 export function createDrawingStrokeSeed(): number {

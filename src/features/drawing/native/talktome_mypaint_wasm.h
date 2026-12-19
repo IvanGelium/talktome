@@ -81,6 +81,17 @@ int ttmp_surface_write_rgba8(
  */
 int ttmp_surface_take_dirty_rect(void *surface, int *out);
 
+/*
+ * Sets a full-surface binary clip mask (row-major, width*height bytes) that
+ * multiplies every subsequent dab.  Pass NULL to clear clipping.
+ */
+int ttmp_surface_set_clip_mask(
+  void *surface,
+  const unsigned char *mask,
+  int width,
+  int height
+);
+
 int ttmp_brush_stroke_to(
   void *brush,
   void *surface,

@@ -4,11 +4,11 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingLayer, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { reactive, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
-import { createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, MAX_DRAWING_LASSO_POINTS, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
+import { createDrawingDocument, createDrawingLayer, createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, layerHasActiveOperations, MAX_DRAWING_LASSO_POINTS, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
 import { getLassoCenter, getLassoFramePoints, getTransformedLassoPoints, IDENTITY_LASSO_TRANSFORM, isIdentityLassoTransform, LASSO_ASPECT, normalizeLassoRotation, pointInPolygon, transformLassoPoint } from '@/features/drawing/model/lasso'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
@@ -55,6 +55,7 @@ class TabletopApplication {
     activeTool: 'hand',
     drawingTool: 'pencil',
     drawingBrush: { ...DEFAULT_DRAWING_BRUSH },
+    activeDrawingLayerId: DRAWING_BASE_LAYER_ID,
     selectedIds: [],
     contextMenu: {
       visible: false,
@@ -158,10 +159,10 @@ class TabletopApplication {
         && update.width === DRAWING_SURFACE_WIDTH
         && update.height === DRAWING_SURFACE_HEIGHT
       ) {
-        this.gfx.setDrawingSurface(update.width, update.height, update.pixels)
+        this.gfx.setDrawingSurface(update.layerId, update.width, update.height, update.pixels)
       }
       else {
-        this.gfx.updateDrawingRegion(update.x, update.y, update.width, update.height, update.pixels)
+        this.gfx.updateDrawingRegion(update.layerId, update.x, update.y, update.width, update.height, update.pixels)
       }
       this.invalidateRender()
     }
@@ -262,15 +263,29 @@ class TabletopApplication {
   }
 
   private syncDrawingDocument(): void {
-    const operations = this.state.session?.drawing.operations ?? []
-    void this.drawing.setDocument(operations).catch((error) => {
+    const document = this.state.session?.drawing ?? createDrawingDocument()
+    void this.drawing.setDocument(document).then(() => {
+      this.gfx?.retainDrawingLayers(new Set(document.layers.map(layer => layer.id)))
+      this.invalidateRender()
+    }).catch((error) => {
       console.error('[Drawing] Не удалось загрузить слой рисования:', error)
     })
   }
 
+  private ensureActiveDrawingLayer(): void {
+    const layers = this.state.session?.drawing.layers
+    if (!layers || layers.length === 0)
+      return
+    if (layers.some(layer => layer.id === this.state.activeDrawingLayerId))
+      return
+    this.state.activeDrawingLayerId = layers.some(layer => layer.id === DRAWING_BASE_LAYER_ID)
+      ? DRAWING_BASE_LAYER_ID
+      : layers[0]!.id
+  }
+
   private applyDrawingCommand(cmd: TabletopCommand): void {
+    this.ensureActiveDrawingLayer()
     if (cmd.type === 'undo_drawing_operation' || cmd.type === 'redo_drawing_operation') {
-      this.clearLassoSelection()
       this.syncDrawingDocument()
       return
     }
@@ -284,6 +299,20 @@ class TabletopApplication {
       void this.drawing.applyCommittedOperation(cmd.operation).catch((error) => {
         console.error('[Drawing] Не удалось применить перемещение:', error)
       })
+      return
+    }
+    if (cmd.type === 'add_drawing_layer' || cmd.type === 'remove_drawing_layer') {
+      this.ensureActiveDrawingLayer()
+      this.syncDrawingDocument()
+      return
+    }
+    if (
+      cmd.type === 'update_drawing_layer'
+      || cmd.type === 'move_drawing_layer'
+      || cmd.type === 'update_drawing_max_layers'
+    ) {
+      this.ensureActiveDrawingLayer()
+      this.invalidateRender()
     }
   }
 
@@ -316,7 +345,69 @@ class TabletopApplication {
     if (tool === 'eyedropper' && this.state.drawingTool !== 'eyedropper')
       this.drawingToolBeforeEyedropper = this.state.drawingTool
     this.state.drawingTool = tool
+  }
+
+  clearDrawingSelection(): void {
     this.clearLassoSelection()
+  }
+
+  setActiveDrawingLayer(layerId: string): void {
+    const layers = this.state.session?.drawing.layers
+    if (!layers?.some(layer => layer.id === layerId))
+      return
+    this.state.activeDrawingLayerId = layerId
+  }
+
+  private nextDrawingLayerName(): string {
+    const layers = this.state.session?.drawing.layers ?? []
+    let number = layers.filter(layer => layer.id !== DRAWING_BASE_LAYER_ID).length + 1
+    let name = `Слой ${number}`
+    while (layers.some(layer => layer.name === name)) {
+      number++
+      name = `Слой ${number}`
+    }
+    return name
+  }
+
+  addDrawingLayer(): void {
+    const session = this.state.session
+    if (!session || session.drawing.layers.length >= session.drawing.maxLayers)
+      return
+    const layer: TabletopDrawingLayer = createDrawingLayer(this.nextDrawingLayerName())
+    void this.dispatch({
+      type: 'add_drawing_layer',
+      layer,
+      afterId: this.state.activeDrawingLayerId,
+    }).then((applied) => {
+      if (applied && this.state.session?.drawing.layers.some(item => item.id === layer.id))
+        this.state.activeDrawingLayerId = layer.id
+    })
+  }
+
+  updateDrawingLayer(id: string, patch: { name?: string, visible?: boolean, opacity?: number }): void {
+    void this.dispatch({ type: 'update_drawing_layer', id, patch })
+  }
+
+  moveDrawingLayer(id: string, direction: 'up' | 'down'): void {
+    void this.dispatch({ type: 'move_drawing_layer', id, direction })
+  }
+
+  removeDrawingLayer(id: string): void {
+    void this.dispatch({ type: 'remove_drawing_layer', id })
+  }
+
+  updateDrawingMaxLayers(maxLayers: number): void {
+    if (!Number.isInteger(maxLayers))
+      return
+    const clamped = Math.min(DRAWING_MAX_LAYERS_LIMIT, Math.max(1, maxLayers))
+    void this.dispatch({ type: 'update_drawing_max_layers', maxLayers: clamped })
+  }
+
+  canRemoveDrawingLayer(id: string): boolean {
+    const session = this.state.session
+    if (!session || id === DRAWING_BASE_LAYER_ID)
+      return false
+    return !layerHasActiveOperations(session.drawing.operations, id)
   }
 
   beginDrawingStroke(world: { x: number, y: number }, pressure: number, eventTime: number): void {
@@ -326,7 +417,7 @@ class TabletopApplication {
     if (this.state.drawingTool === 'eyedropper') {
       const normalized = this.normalizeDrawingWorld(world)
       if (normalized) {
-        void this.drawing.pickColor(normalized.x, normalized.y).then((color) => {
+        void this.drawing.pickColor(normalized.x, normalized.y, this.state.activeDrawingLayerId).then((color) => {
           if (!color)
             return
           this.state.drawingBrush.color = color
@@ -345,7 +436,6 @@ class TabletopApplication {
       return
     if (world.x < 0 || world.y < 0 || world.x > session.worldSize.x || world.y > session.worldSize.y)
       return
-    this.clearLassoSelection()
 
     const normalized = {
       x: Math.min(1, Math.max(0, world.x / session.worldSize.x)),
@@ -358,17 +448,31 @@ class TabletopApplication {
       dt: 0,
     }
     const brush = { ...this.state.drawingBrush }
+    const layerId = this.state.activeDrawingLayerId
+    const clip = this.lassoSelection
+      ? getTransformedLassoPoints(this.lassoSelection, this.lassoTransform)
+      : undefined
     const stroke: TabletopDrawingStroke = {
       id: crypto.randomUUID(),
       kind: 'stroke',
+      layerId,
       authorPeerId: this.state.localPeerId,
       tool: this.state.drawingTool,
       seed: createDrawingStrokeSeed(),
       points: [point],
       brush,
+      clip,
     }
     this.drawingStroke = { stroke, lastEventTime: eventTime }
-    void this.drawing.beginLocalStroke(stroke.id, stroke.tool, stroke.seed, point, brush).catch((error) => {
+    void this.drawing.beginLocalStroke(
+      stroke.id,
+      stroke.tool,
+      stroke.seed,
+      point,
+      brush,
+      layerId,
+      clip,
+    ).catch((error) => {
       console.error('[Drawing] Не удалось начать штрих:', error)
     })
   }
@@ -481,7 +585,7 @@ class TabletopApplication {
       startAngle,
       startDistance,
     }
-    void this.drawing.beginLassoPreview(selection).catch((error) => {
+    void this.drawing.beginLassoPreview(selection, this.state.activeDrawingLayerId).catch((error) => {
       console.error('[Drawing] Не удалось начать превью выделения:', error)
     })
     this.invalidateRender()
@@ -617,6 +721,7 @@ class TabletopApplication {
       const operation: TabletopDrawingMove = {
         id: crypto.randomUUID(),
         kind: 'lasso_move',
+        layerId: this.state.activeDrawingLayerId,
         authorPeerId: this.state.localPeerId,
         points: selection.map(point => ({ ...point })),
         dx: transform.dx,
@@ -625,7 +730,10 @@ class TabletopApplication {
         scale: transform.scale,
       }
       const mode = drag.mode
-      this.lassoSelection = null
+      this.lassoSelection = getTransformedLassoPoints(selection, transform).map(point => ({
+        x: Math.min(1, Math.max(0, point.x)),
+        y: Math.min(1, Math.max(0, point.y)),
+      }))
       this.lassoTransform = { ...IDENTITY_LASSO_TRANSFORM }
       this.invalidateRender()
       void (async () => {
@@ -818,6 +926,7 @@ class TabletopApplication {
     this.animations.clear()
     this.clearPeekView()
     this.state.session = snapshot
+    this.state.activeDrawingLayerId = DRAWING_BASE_LAYER_ID
     this.drawingStroke = null
     this.drawingStabilized = null
     this.lassoDraft = null
@@ -849,6 +958,7 @@ class TabletopApplication {
     this.animations.clear()
     this.clearPeekState()
     this.state.session = null
+    this.state.activeDrawingLayerId = DRAWING_BASE_LAYER_ID
     this.drawingStroke = null
     this.drawingStabilized = null
     this.lassoDraft = null
@@ -1050,6 +1160,7 @@ class TabletopApplication {
     this.redoStack = []
     const session = createDefaultSession(hostPeerId, hostNickname, sessionId, hostAvatarId)
     this.state.session = session
+    this.state.activeDrawingLayerId = DRAWING_BASE_LAYER_ID
     this.drawingStroke = null
     this.drawingStabilized = null
     this.lassoDraft = null

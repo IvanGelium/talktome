@@ -6,6 +6,7 @@ import type {
 } from '@/features/tabletop/types/gamepack'
 import type { PlacedChip, PlacedField, TabletopSession } from '@/features/tabletop/types/session'
 import { reactive } from 'vue'
+import { createDrawingDocument } from '@/features/drawing/model/drawing'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { createDefaultLighting } from '@/features/tabletop/model/lighting'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
@@ -250,7 +251,7 @@ class PackEditorController {
         ...createDefaultLighting({ x: worldW, y: worldH }),
         enabled: false,
       },
-      drawing: { operations: [], redoStacks: {} },
+      drawing: createDrawingDocument(),
       playerSlots: [],
       teams: [],
       diceHistory: [],

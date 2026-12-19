@@ -5,6 +5,7 @@ import type {
   PlacedField,
   PlacedStack,
   SpawnedPack,
+  TabletopDrawingLayer,
   TabletopDrawingMove,
   TabletopDrawingStroke,
   TabletopGrid,
@@ -12,6 +13,7 @@ import type {
   TabletopTeam,
 } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
+import { getOperationLayerId } from '@/features/drawing/model/drawing'
 import { normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 
 export type TabletopCommand
@@ -150,6 +152,29 @@ export type TabletopCommand
   | {
     type: 'redo_drawing_operation'
     operationId: string
+  }
+  | {
+    type: 'add_drawing_layer'
+    layer: TabletopDrawingLayer
+    afterId?: string | null
+  }
+  | {
+    type: 'update_drawing_layer'
+    id: string
+    patch: { name?: string, visible?: boolean, opacity?: number }
+  }
+  | {
+    type: 'move_drawing_layer'
+    id: string
+    direction: 'up' | 'down'
+  }
+  | {
+    type: 'remove_drawing_layer'
+    id: string
+  }
+  | {
+    type: 'update_drawing_max_layers'
+    maxLayers: number
   }
   | {
     type: 'merge_into_stack'
@@ -621,6 +646,56 @@ export function applyCommandToSession(
           stack.pop()
         operation.undone = false
       }
+      break
+    }
+
+    case 'add_drawing_layer': {
+      const afterIndex = cmd.afterId
+        ? session.drawing.layers.findIndex(layer => layer.id === cmd.afterId)
+        : -1
+      if (afterIndex >= 0)
+        session.drawing.layers.splice(afterIndex + 1, 0, cmd.layer)
+      else
+        session.drawing.layers.push(cmd.layer)
+      break
+    }
+
+    case 'update_drawing_layer': {
+      const layer = session.drawing.layers.find(item => item.id === cmd.id)
+      if (layer)
+        Object.assign(layer, cmd.patch)
+      break
+    }
+
+    case 'move_drawing_layer': {
+      const index = session.drawing.layers.findIndex(layer => layer.id === cmd.id)
+      const target = index + (cmd.direction === 'up'
+        ? 1
+        : -1)
+      if (index >= 0 && target >= 0 && target < session.drawing.layers.length) {
+        const [layer] = session.drawing.layers.splice(index, 1)
+        if (layer)
+          session.drawing.layers.splice(target, 0, layer)
+      }
+      break
+    }
+
+    case 'remove_drawing_layer': {
+      const removedIds = new Set(
+        session.drawing.operations
+          .filter(operation => getOperationLayerId(operation) === cmd.id)
+          .map(operation => operation.id),
+      )
+      session.drawing.operations = session.drawing.operations
+        .filter(operation => getOperationLayerId(operation) !== cmd.id)
+      for (const [peerId, stack] of Object.entries(session.drawing.redoStacks))
+        session.drawing.redoStacks[peerId] = stack.filter(id => !removedIds.has(id))
+      session.drawing.layers = session.drawing.layers.filter(layer => layer.id !== cmd.id)
+      break
+    }
+
+    case 'update_drawing_max_layers': {
+      session.drawing.maxLayers = cmd.maxLayers
       break
     }
 

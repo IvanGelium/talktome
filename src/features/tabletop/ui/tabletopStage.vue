@@ -10,7 +10,7 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
-import { MAX_DRAWING_BRUSH_SIZE, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
+import { DRAWING_MAX_LAYERS_LIMIT, MAX_DRAWING_BRUSH_SIZE, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
 import { LIGHT_FLICKER_OPTIONS } from '@/features/tabletop/model/lighting'
@@ -39,6 +39,9 @@ const userStore = useUserStore()
 const toast = useToast()
 const gameInterfaceVisible = computed(() => TtApp.state.activeTool === 'hand')
 const artInterfaceVisible = computed(() => TtApp.state.activeTool === 'paint')
+const artLayers = computed(() => [
+  ...(TtApp.state.session?.drawing.layers ?? []),
+].reverse())
 const isHost = computed(() => {
   const session = TtApp.state.session
   return Boolean(session && session.hostPeerId === userStore.profile.value?.id)
@@ -96,6 +99,42 @@ function setBrushNumber(field: 'size' | 'hardness' | 'opacity' | 'stabilization'
     TtApp.state.drawingBrush.size = Math.min(MAX_DRAWING_BRUSH_SIZE, Math.max(MIN_DRAWING_BRUSH_SIZE, value))
   else
     TtApp.state.drawingBrush[field] = Math.min(1, Math.max(0, value))
+}
+
+function setMaxDrawingLayers(event: Event) {
+  const value = Number((event.target as HTMLInputElement).value)
+  if (Number.isFinite(value))
+    TtApp.updateDrawingMaxLayers(value)
+}
+
+function renameDrawingLayer(id: string, event: Event) {
+  const input = event.target as HTMLInputElement
+  const name = input.value.trim()
+  if (name) {
+    TtApp.updateDrawingLayer(id, { name })
+  }
+  else {
+    const layer = TtApp.state.session?.drawing.layers.find(item => item.id === id)
+    if (layer)
+      input.value = layer.name
+  }
+}
+
+function toggleDrawingLayerVisibility(id: string, visible: boolean) {
+  TtApp.updateDrawingLayer(id, { visible })
+}
+
+function onDrawingLayerVisibilityChange(id: string, event: Event) {
+  toggleDrawingLayerVisibility(id, (event.target as HTMLInputElement).checked)
+}
+
+function setDrawingLayerOpacity(id: string, event: Event) {
+  const value = Number((event.target as HTMLInputElement).value)
+  if (Number.isFinite(value)) {
+    TtApp.updateDrawingLayer(id, {
+      opacity: Math.min(1, Math.max(0, value)),
+    })
+  }
 }
 
 function setBrushColor(event: Event) {
@@ -507,8 +546,17 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
         <div v-if="TtApp.state.drawingTool === 'lasso'" class="artist-hint">
           Обведите область. Затем тяните внутри — перемещение, за угловые ручки — масштаб,
-          за оранжевую ручку — поворот.
+          за оранжевую ручку — поворот. После обводки выделение остаётся активной областью:
+          кисти рисуют только внутри неё. Esc снимает выделение.
         </div>
+        <button
+          type="button"
+          class="artist-action artist-clear-selection"
+          title="Снять выделение (Esc)"
+          @click="TtApp.clearDrawingSelection()"
+        >
+          Снять выделение
+        </button>
       </aside>
 
       <aside class="artist-dock artist-dock--right" @pointerdown.stop>
@@ -524,15 +572,90 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
           </button>
         </div>
 
-        <div class="artist-section-label">
-          Слои
+        <div class="artist-layers-head">
+          <div class="artist-section-label">
+            Слои
+          </div>
+          <span class="artist-layers-count">
+            {{ TtApp.state.session.drawing.layers.length }} / {{ TtApp.state.session.drawing.maxLayers }}
+          </span>
+          <button
+            type="button"
+            class="artist-plus"
+            :disabled="TtApp.state.session.drawing.layers.length >= TtApp.state.session.drawing.maxLayers"
+            title="Новый слой (добавится выше активного)"
+            @click="TtApp.addDrawingLayer()"
+          >
+            +
+          </button>
         </div>
-        <div class="artist-layer artist-layer--active">
-          <span class="artist-layer__swatch" />
-          <span>Рисунок</span>
+        <div class="artist-layer-list">
+          <div
+            v-for="(layer, layerIndex) in artLayers"
+            :key="layer.id"
+            class="artist-layer"
+            :class="{ 'artist-layer--active': layer.id === TtApp.state.activeDrawingLayerId }"
+            @pointerdown="TtApp.setActiveDrawingLayer(layer.id)"
+          >
+            <div class="artist-layer__top">
+              <input
+                type="checkbox"
+                class="artist-layer__visible"
+                :checked="layer.visible"
+                title="Видимость слоя"
+                @change="onDrawingLayerVisibilityChange(layer.id, $event)"
+              >
+              <input
+                class="artist-layer__name"
+                :value="layer.name"
+                maxlength="40"
+                aria-label="Имя слоя"
+                @change="renameDrawingLayer(layer.id, $event)"
+              >
+              <button
+                type="button"
+                class="artist-layer__icon"
+                title="Переместить слой выше"
+                :disabled="layerIndex === 0"
+                @click.stop="TtApp.moveDrawingLayer(layer.id, 'up')"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                class="artist-layer__icon"
+                title="Переместить слой ниже"
+                :disabled="layerIndex === artLayers.length - 1"
+                @click.stop="TtApp.moveDrawingLayer(layer.id, 'down')"
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                class="artist-layer__icon artist-layer__delete"
+                title="Удалить слой (только пустой; базовый удалить нельзя)"
+                :disabled="!TtApp.canRemoveDrawingLayer(layer.id)"
+                @click.stop="TtApp.removeDrawingLayer(layer.id)"
+              >
+                ×
+              </button>
+            </div>
+            <label class="artist-layer__opacity">
+              <span>Прозрачность</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                :value="Math.round(layer.opacity * 100)"
+                @input="setDrawingLayerOpacity(layer.id, $event)"
+              >
+              <b>{{ Math.round(layer.opacity * 100) }}%</b>
+            </label>
+          </div>
         </div>
         <div class="artist-note">
-          Один слой. Многослойность добавим следующим этапом.
+          Слой с контентными штрихами удалить нельзя. Базовый слой остаётся всегда.
         </div>
       </aside>
     </div>
@@ -1086,6 +1209,34 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                   </div>
                 </template>
               </div>
+              <details class="drawer-accordion">
+                <summary class="drawer-accordion__summary">
+                  <span class="drawer-accordion__label">Рисование</span>
+                  <span class="players-count">
+                    {{ TtApp.state.session.drawing.layers.length }} / {{ TtApp.state.session.drawing.maxLayers }} слоёв
+                  </span>
+                  <AppIcon class="drawer-accordion__chevron" name="chevron-right" :size="14" />
+                </summary>
+                <div class="drawer-accordion__body">
+                  <div class="field-group">
+                    <span class="field-label">
+                      Максимум слоёв (включая базовый): 1–{{ DRAWING_MAX_LAYERS_LIMIT }}
+                    </span>
+                    <input
+                      type="number"
+                      min="1"
+                      :max="DRAWING_MAX_LAYERS_LIMIT"
+                      class="num-input"
+                      :value="TtApp.state.session.drawing.maxLayers"
+                      @change="setMaxDrawingLayers"
+                    >
+                  </div>
+                  <div class="empty-hint">
+                    Базовый слой «Основной» неделимый и не удаляется. Новые слои создаются
+                    кнопкой «+» в панели художника; порядок меняется стрелками.
+                  </div>
+                </div>
+              </details>
             </details>
           </fieldset>
         </div>
@@ -1293,11 +1444,57 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   padding: 5px 4px;
 }
 
-.artist-layer {
+.artist-layers-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px;
+  gap: 5px;
+}
+
+.artist-layers-head .artist-section-label {
+  flex: 1;
+  margin-top: 0;
+}
+
+.artist-layers-count {
+  color: var(--tt-text-muted, var(--tt-text));
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.artist-plus {
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  color: var(--tt-text);
+  background: transparent;
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.artist-plus:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
+.artist-plus:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.artist-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.artist-layer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-sm);
 }
@@ -1307,14 +1504,88 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   border-color: var(--tt-accent, #5da7ff);
 }
 
-.artist-layer__swatch {
+.artist-layer__top {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.artist-layer__visible {
+  flex: none;
+  accent-color: var(--tt-accent, #5da7ff);
+}
+
+.artist-layer__name {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  color: var(--tt-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-size: var(--text-xs);
+}
+
+.artist-layer__name:focus {
+  outline: none;
+  background: var(--tt-surface);
+  border-color: var(--tt-border);
+}
+
+.artist-layer__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
-  background:
-    linear-gradient(135deg, transparent 45%, var(--tt-border) 46%, var(--tt-border) 54%, transparent 55%),
-    var(--tt-surface);
-  border: 1px solid var(--tt-border);
+  padding: 0;
+  color: var(--tt-text);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 3px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.artist-layer__icon:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
+.artist-layer__icon:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.artist-layer__delete:hover:not(:disabled) {
+  color: #ff776b;
+}
+
+.artist-layer__opacity {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--tt-text-muted, var(--tt-text));
+  font-size: 10px;
+}
+
+.artist-layer__opacity input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  accent-color: var(--tt-accent, #5da7ff);
+}
+
+.artist-layer__opacity b {
+  min-width: 28px;
+  text-align: right;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.artist-clear-selection {
+  width: 100%;
+  flex: none;
 }
 
 .artist-note,

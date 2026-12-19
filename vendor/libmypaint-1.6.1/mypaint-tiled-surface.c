@@ -47,7 +47,8 @@ void tiled_surface_process_tile(MyPaintTiledSurface *self, int tx, int ty);
 
 void process_tile_internal(
     void* tiled_surface, void (*request_start)(void*, void*), void (*request_end)(void*, void*),
-    OperationQueue* op_queue, int tx, int ty);
+    OperationQueue* op_queue, int tx, int ty,
+    const unsigned char *clip_mask, int clip_width, int clip_height);
 
 static void
 begin_atomic_default(MyPaintSurface *surface)
@@ -310,7 +311,10 @@ void render_dab_mask (uint16_t * mask,
                         float x, float y,
                         float radius,
                         float hardness,
-                        float aspect_ratio, float angle
+                        float aspect_ratio, float angle,
+                        const unsigned char *clip_mask,
+                        int clip_width, int clip_height,
+                        int tile_x, int tile_y
                         )
 {
 
@@ -405,7 +409,15 @@ void render_dab_mask (uint16_t * mask,
         const float opa = calculate_opa(rr, hardness,
                                   segment1_offset, segment1_slope,
                                   segment2_offset, segment2_slope);
-        const uint16_t opa_ = opa * (1<<15);
+        uint16_t opa_ = opa * (1<<15);
+        if (clip_mask) {
+          const int abs_x = tile_x + xp;
+          const int abs_y = tile_y + yp;
+          if (abs_x < 0 || abs_y < 0 || abs_x >= clip_width || abs_y >= clip_height
+              || clip_mask[abs_y * clip_width + abs_x] == 0) {
+            opa_ = 0;
+          }
+        }
         if (!opa_) {
           skip++;
         } else {
@@ -426,7 +438,8 @@ void render_dab_mask (uint16_t * mask,
 // Must be threadsafe
 void
 process_op(uint16_t *rgba_p, uint16_t *mask,
-           int tx, int ty, OperationDataDrawDab *op)
+           int tx, int ty, OperationDataDrawDab *op,
+           const unsigned char *clip_mask, int clip_width, int clip_height)
 {
 
     // first, we calculate the mask (opacity for each pixel)
@@ -435,7 +448,9 @@ process_op(uint16_t *rgba_p, uint16_t *mask,
                     op->y - ty*MYPAINT_TILE_SIZE,
                     op->radius,
                     op->hardness,
-                    op->aspect_ratio, op->angle
+                    op->aspect_ratio, op->angle,
+                    clip_mask, clip_width, clip_height,
+                    tx*MYPAINT_TILE_SIZE, ty*MYPAINT_TILE_SIZE
                     );
 
     // second, we use the mask to stamp a dab for each activated blend mode
@@ -497,7 +512,8 @@ process_tile_internal(
   void *tiled_surface,
   void (*request_start) (void*, void*),
   void (*request_end) (void*, void*),
-  OperationQueue* op_queue, int tx, int ty)
+  OperationQueue* op_queue, int tx, int ty,
+  const unsigned char *clip_mask, int clip_width, int clip_height)
 {
     TileIndex tile_index = {tx, ty};
     OperationDataDrawDab *op = operation_queue_pop(op_queue, tile_index);
@@ -519,7 +535,7 @@ process_tile_internal(
     uint16_t mask[MYPAINT_TILE_SIZE*MYPAINT_TILE_SIZE+2*MYPAINT_TILE_SIZE];
 
     while (op) {
-        process_op(rgba_p, mask, tile_index.x, tile_index.y, op);
+        process_op(rgba_p, mask, tile_index.x, tile_index.y, op, clip_mask, clip_width, clip_height);
         free(op);
         op = operation_queue_pop(op_queue, tile_index);
     }
@@ -709,7 +725,7 @@ void get_color_internal
       for (int tx = tx1; tx <= tx2; tx++) {
 
         // Flush queued draw_dab operations
-        process_tile_internal(tiled_surface, request_start, request_end, op_queue, tx, ty);
+        process_tile_internal(tiled_surface, request_start, request_end, op_queue, tx, ty, NULL, 0, 0);
 
         MyPaintTileRequest request_data;
         const int mipmap_level = 0;
@@ -729,7 +745,8 @@ void get_color_internal
                         y - ty*MYPAINT_TILE_SIZE,
                         radius,
                         hardness,
-                        aspect_ratio, angle
+                        aspect_ratio, angle,
+                        NULL, 0, 0, tx*MYPAINT_TILE_SIZE, ty*MYPAINT_TILE_SIZE
                         );
 
         // TODO: try atomic operations instead
@@ -802,7 +819,16 @@ mypaint_tiled_surface_get_alpha (MyPaintTiledSurface *self, float x, float y, fl
 }
 
 void tiled_surface_process_tile(MyPaintTiledSurface *self, int tx, int ty) {
-  process_tile_internal(self, tsf1_request_start, tsf1_request_end, self->operation_queue, tx, ty);
+  process_tile_internal(self, tsf1_request_start, tsf1_request_end, self->operation_queue, tx, ty,
+                        self->clip_mask, self->clip_mask_width, self->clip_mask_height);
+}
+
+void mypaint_tiled_surface_set_clip_mask(MyPaintTiledSurface *self,
+                                         const unsigned char *mask,
+                                         int width, int height) {
+    self->clip_mask = mask;
+    self->clip_mask_width = width;
+    self->clip_mask_height = height;
 }
 
 /**
@@ -827,6 +853,9 @@ mypaint_tiled_surface_init(MyPaintTiledSurface *self,
 
     self->tile_size = MYPAINT_TILE_SIZE;
     self->threadsafe_tile_requests = FALSE;
+    self->clip_mask = NULL;
+    self->clip_mask_width = 0;
+    self->clip_mask_height = 0;
 
     self->dirty_bbox.x = 0;
     self->dirty_bbox.y = 0;
@@ -889,7 +918,7 @@ void tsf2_request_end(void* surface, void* request) {
 }
 
 void tiled_surface2_process_tile(MyPaintTiledSurface2 *self, int tx, int ty) {
-  process_tile_internal(self, tsf2_request_start, tsf2_request_end, self->operation_queue, tx, ty);
+  process_tile_internal(self, tsf2_request_start, tsf2_request_end, self->operation_queue, tx, ty, NULL, 0, 0);
 }
 
 void

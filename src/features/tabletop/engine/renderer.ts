@@ -3,6 +3,7 @@ import type { Camera2D } from '@/features/tabletop/engine/camera2d'
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
 import { mediaDbService } from '@/services/db/mediaDb'
@@ -276,6 +277,7 @@ uniform vec2 u_tileScale;
 uniform int u_tintMode;   // 0 = обычная текстура, 1 = подсветка силуэта
 uniform vec4 u_tintColor;
 uniform float u_tintLod;
+uniform float u_opacity;
 
 out vec4 outColor;
 
@@ -288,7 +290,7 @@ void main() {
     if (texColor.a < 0.03) discard;
     outColor = vec4(u_tintColor.rgb, u_tintColor.a * texColor.a);
   } else {
-    outColor = texColor;
+    outColor = vec4(texColor.rgb, texColor.a * u_opacity);
   }
 }
 `
@@ -320,6 +322,7 @@ interface FieldUniforms {
   u_tintMode: WebGLUniformLocation | null
   u_tintColor: WebGLUniformLocation | null
   u_tintLod: WebGLUniformLocation | null
+  u_opacity: WebGLUniformLocation | null
 }
 
 interface GridUniforms {
@@ -420,9 +423,7 @@ export class GraphicsContext {
 
   private textures = new Map<string, CachedTexture>()
   private loadingKeys = new Set<string>()
-  private drawingTexture: WebGLTexture | null = null
-  private drawingWidth = 0
-  private drawingHeight = 0
+  private drawingTextures = new Map<string, { texture: WebGLTexture, width: number, height: number }>()
 
   private bakedChips = new Map<string, CachedTexture>()
   private bakingKeys = new Set<string>()
@@ -479,7 +480,10 @@ export class GraphicsContext {
       u_tintMode: gl.getUniformLocation(this.fieldProgram, 'u_tintMode'),
       u_tintColor: gl.getUniformLocation(this.fieldProgram, 'u_tintColor'),
       u_tintLod: gl.getUniformLocation(this.fieldProgram, 'u_tintLod'),
+      u_opacity: gl.getUniformLocation(this.fieldProgram, 'u_opacity'),
     }
+    gl.useProgram(this.fieldProgram)
+    gl.uniform1f(this.fieldUniforms.u_opacity, 1)
 
     this.gridUniforms = {
       u_resolution: gl.getUniformLocation(this.gridProgram, 'u_resolution'),
@@ -562,6 +566,7 @@ export class GraphicsContext {
       gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
       gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
       gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+      gl.uniform1f(this.fieldUniforms.u_opacity, 1)
 
       const sortedFields = [...session.fields].sort((x, y) => x.zIndex - y.zIndex)
       for (const field of sortedFields) {
@@ -596,25 +601,34 @@ export class GraphicsContext {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
 
-    // 5. Слой рисования поверх стола и сетки, под фишками и стопками.
-    if (this.drawingTexture && this.drawingWidth > 0 && this.drawingHeight > 0) {
+    // 5. Слои рисования поверх стола и сетки, под фишками и стопками.
+    if (session.drawing.layers.length > 0 && this.drawingTextures.size > 0) {
       gl.useProgram(this.fieldProgram)
       gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
       gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
       gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
       gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
-      gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D, this.drawingTexture)
-      gl.uniform1i(this.fieldUniforms.u_tex, 0)
       gl.uniform2f(this.fieldUniforms.u_rectPos, 0, 0)
       gl.uniform2f(this.fieldUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
       gl.uniform1f(this.fieldUniforms.u_rectRot, 0)
-      gl.uniform2f(this.fieldUniforms.u_texSize, this.drawingWidth, this.drawingHeight)
       gl.uniform1i(this.fieldUniforms.u_patternType, 0)
       gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
       gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
       gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      gl.activeTexture(gl.TEXTURE0)
+      for (const layer of session.drawing.layers) {
+        if (!layer.visible || layer.opacity <= 0)
+          continue
+        const entry = this.drawingTextures.get(layer.id)
+        if (!entry)
+          continue
+        gl.bindTexture(gl.TEXTURE_2D, entry.texture)
+        gl.uniform1i(this.fieldUniforms.u_tex, 0)
+        gl.uniform2f(this.fieldUniforms.u_texSize, entry.width, entry.height)
+        gl.uniform1f(this.fieldUniforms.u_opacity, Math.min(1, Math.max(0, layer.opacity)))
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      }
+      gl.uniform1f(this.fieldUniforms.u_opacity, 1)
     }
 
     // 6. Стэки и фишки
@@ -1539,36 +1553,75 @@ export class GraphicsContext {
     }
   }
 
-  setDrawingSurface(width: number, height: number, pixels: Uint8Array): void {
+  private ensureDrawingTexture(layerId: string): { texture: WebGLTexture, width: number, height: number } | null {
+    const existing = this.drawingTextures.get(layerId)
+    if (existing)
+      return existing
+    const { gl } = this
+    const texture = gl.createTexture()
+    if (!texture)
+      return null
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA8,
+      DRAWING_SURFACE_WIDTH,
+      DRAWING_SURFACE_HEIGHT,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      null,
+    )
+    const entry = { texture, width: DRAWING_SURFACE_WIDTH, height: DRAWING_SURFACE_HEIGHT }
+    this.drawingTextures.set(layerId, entry)
+    return entry
+  }
+
+  setDrawingSurface(layerId: string, width: number, height: number, pixels: Uint8Array): void {
     if (width <= 0 || height <= 0 || pixels.length < width * height * 4)
       return
     const { gl } = this
-    if (!this.drawingTexture) {
-      this.drawingTexture = gl.createTexture()
-      if (!this.drawingTexture)
+    let entry = this.ensureDrawingTexture(layerId)
+    if (!entry)
+      return
+    if (entry.width !== width || entry.height !== height) {
+      gl.deleteTexture(entry.texture)
+      this.drawingTextures.delete(layerId)
+      entry = this.ensureDrawingTexture(layerId)
+      if (!entry)
         return
-      gl.bindTexture(gl.TEXTURE_2D, this.drawingTexture)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     }
-    gl.bindTexture(gl.TEXTURE_2D, this.drawingTexture)
+    gl.bindTexture(gl.TEXTURE_2D, entry.texture)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
     gl.generateMipmap(gl.TEXTURE_2D)
-    this.drawingWidth = width
-    this.drawingHeight = height
   }
 
-  updateDrawingRegion(x: number, y: number, width: number, height: number, pixels: Uint8Array): void {
-    if (!this.drawingTexture || width <= 0 || height <= 0 || pixels.length < width * height * 4)
+  updateDrawingRegion(layerId: string, x: number, y: number, width: number, height: number, pixels: Uint8Array): void {
+    if (width <= 0 || height <= 0 || pixels.length < width * height * 4)
+      return
+    const entry = this.ensureDrawingTexture(layerId)
+    if (!entry)
       return
     const { gl } = this
-    gl.bindTexture(gl.TEXTURE_2D, this.drawingTexture)
+    gl.bindTexture(gl.TEXTURE_2D, entry.texture)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
     gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
     gl.generateMipmap(gl.TEXTURE_2D)
+  }
+
+  retainDrawingLayers(layerIds: ReadonlySet<string>): void {
+    for (const [layerId, entry] of this.drawingTextures) {
+      if (layerIds.has(layerId))
+        continue
+      this.gl.deleteTexture(entry.texture)
+      this.drawingTextures.delete(layerId)
+    }
   }
 
   private getOrRequestTexture(assetKey: string): CachedTexture | null {
@@ -1623,10 +1676,9 @@ export class GraphicsContext {
     this.gl.deleteProgram(this.fieldProgram)
     this.gl.deleteProgram(this.gridProgram)
     this.gl.deleteProgram(this.lightProgram)
-    if (this.drawingTexture) {
-      this.gl.deleteTexture(this.drawingTexture)
-      this.drawingTexture = null
-    }
+    for (const entry of this.drawingTextures.values())
+      this.gl.deleteTexture(entry.texture)
+    this.drawingTextures.clear()
     this.disposeShadowTarget(this.shadowMaskA)
     this.disposeShadowTarget(this.shadowMaskB)
     this.shadowMaskA = null
