@@ -81,8 +81,16 @@ export type TabletopCommand
     type: 'take_to_hand'
     slotId: string
     chipIds: string[]
+    /** Идентификаторы создаваемых HandItem — нужны для точного undo. */
+    handItemIds?: string[]
     /** Взять карты закрытыми (рубашкой вверх) для владельца. */
     isFlipped?: boolean
+  }
+  | {
+    type: 'return_taken_items'
+    slotId: string
+    handItemIds: string[]
+    chips: PlacedChip[]
   }
   | {
     type: 'play_from_hand'
@@ -100,6 +108,8 @@ export type TabletopCommand
     fromSlotId: string
     toSlotId: string
     item: HandItem
+    /** Обратная команда undo: вернуть украденную карту владельцу. */
+    restore?: boolean
   }
   | {
     type: 'group_into_stack'
@@ -255,6 +265,8 @@ export interface TabletopNetworkAdapter {
   rejectIntent?: (requestId: string, reason: string) => void
   // Запрос недостающей картинки поля через сеть стола
   requestAsset?: (assetKey: string) => void
+  /** Хост рассылает подглядывающим актуальное содержимое их целей. */
+  pushPeekUpdates?: () => void
 }
 
 export interface ApplyCommandOptions {
@@ -364,6 +376,32 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
       return prevUpdates.length > 0
         ? { type: 'rotate_entities', updates: prevUpdates }
         : null
+    }
+
+    case 'take_to_hand': {
+      if (!cmd.handItemIds?.length)
+        return null
+      const restoredChips = session.chips
+        .filter(c => cmd.chipIds.includes(c.instanceId))
+        .map(c => JSON.parse(JSON.stringify(c)) as PlacedChip)
+      if (restoredChips.length !== cmd.handItemIds.length)
+        return null
+      return {
+        type: 'return_taken_items',
+        slotId: cmd.slotId,
+        handItemIds: [...cmd.handItemIds],
+        chips: restoredChips,
+      }
+    }
+
+    case 'steal_from_hand': {
+      return {
+        ...cmd,
+        fromSlotId: cmd.toSlotId,
+        toSlotId: cmd.fromSlotId,
+        item: JSON.parse(JSON.stringify(cmd.item)) as HandItem,
+        restore: true,
+      }
     }
 
     case 'flip_hand_item':
@@ -650,11 +688,12 @@ export function applyCommandToSession(
         ? (session.hands[cmd.slotId] ?? (session.hands[cmd.slotId] = []))
         : null
       const remaining: PlacedChip[] = []
+      const handItemIdByChip = new Map(cmd.chipIds.map((chipId, index) => [chipId, cmd.handItemIds?.[index]]))
       for (const c of session.chips) {
         if (cmd.chipIds.includes(c.instanceId) && c.canTakeToHand) {
           if (hand) {
             hand.push({
-              id: crypto.randomUUID(),
+              id: handItemIdByChip.get(c.instanceId) ?? crypto.randomUUID(),
               packInstanceId: c.packInstanceId,
               name: c.name,
               entityType: c.entityType ?? 'chip',
@@ -689,6 +728,14 @@ export function applyCommandToSession(
         hand.splice(cmd.itemIndex, 1)
         session.chips.push(cmd.chip)
       }
+      break
+    }
+
+    case 'return_taken_items': {
+      const hand = session.hands[cmd.slotId] ?? []
+      const remove = new Set(cmd.handItemIds)
+      session.hands[cmd.slotId] = hand.filter(item => !remove.has(item.id))
+      session.chips.push(...cmd.chips)
       break
     }
 

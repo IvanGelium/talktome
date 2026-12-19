@@ -167,6 +167,16 @@ export function validateTabletopCommand(
 
     case 'steal_from_hand': {
       const slot = getPlayerSlot(session, actorPeerId)
+      if (cmd.restore === true) {
+        if (!slot || slot.slotId !== cmd.fromSlotId)
+          return t('tabletop.you_can_only_change_your_own_hand')
+        if (!session.hands[cmd.fromSlotId]?.some(item => item.id === cmd.item.id))
+          return t('tabletop.there_is_no_such_card_in_hand')
+        const toSlot = getPlayerSlotById(session, cmd.toSlotId)
+        if (!toSlot?.peerId)
+          return t('tabletop.player_not_found_at_table')
+        return null
+      }
       if (!slot || slot.slotId !== cmd.toSlotId)
         return t('tabletop.you_can_only_change_your_own_hand')
       if (cmd.fromSlotId === cmd.toSlotId)
@@ -175,6 +185,15 @@ export function validateTabletopCommand(
       if (!fromSlot?.peerId)
         return t('tabletop.player_not_found_at_table')
       if (!session.hands[cmd.fromSlotId]?.some(item => item.id === cmd.item.id))
+        return t('tabletop.there_is_no_such_card_in_hand')
+      return null
+    }
+
+    case 'return_taken_items': {
+      const slot = getPlayerSlot(session, actorPeerId)
+      if (!slot || slot.slotId !== cmd.slotId)
+        return t('tabletop.you_can_only_change_your_own_hand')
+      if (cmd.handItemIds.some(id => !session.hands[cmd.slotId]?.some(item => item.id === id)))
         return t('tabletop.there_is_no_such_card_in_hand')
       return null
     }

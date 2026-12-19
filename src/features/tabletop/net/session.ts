@@ -9,6 +9,7 @@ import type {
   TabletopPeekResult,
   TabletopPeekReveal,
   TabletopPeekStateMessage,
+  TabletopPeekUpdate,
   TabletopReject,
   TabletopSessionReset,
   TabletopSnapshot,
@@ -59,6 +60,8 @@ interface Connection {
 
 let connection: Connection | null = null
 let hostPeeks = new Map<string, string>()
+/** Кто какую руку сейчас смотрит — для живого обновления содержимого. */
+let hostPeekViews = new Map<string, string>()
 const toast = useToast()
 
 function newRequestId(): string {
@@ -276,6 +279,7 @@ export function requestTabletopPeek(targetSlotId: string, mode: 'all' | 'random'
   if (conn.isHost) {
     if (hostPeeks.delete(actorSlot.slotId))
       broadcastPeekState()
+    hostPeekViews.set(actorSlot.slotId, targetSlotId)
     const hand = JSON.parse(JSON.stringify(session.hands[targetSlotId] ?? [])) as HandItem[]
     TtApp.state.peek.targetSlotId = targetSlotId
     TtApp.state.peek.hand = hand
@@ -317,6 +321,7 @@ export function notifyTabletopPeekReveal(targetSlotId: string): void {
   if (!actorSlot || !targetSlot?.peerId || actorSlot.slotId === targetSlotId)
     return
   if (conn.isHost) {
+    hostPeekViews.set(actorSlot.slotId, targetSlotId)
     hostPeeks.set(actorSlot.slotId, targetSlotId)
     broadcastPeekState()
     return
@@ -345,6 +350,8 @@ export function stopTabletopPeek(): void {
   TtApp.state.peek.revealedItemIds = []
   TtApp.state.peek.randomIndex = null
   if (conn.isHost) {
+    if (actorSlot)
+      hostPeekViews.delete(actorSlot.slotId)
     if (actorSlot && hostPeeks.delete(actorSlot.slotId))
       broadcastPeekState()
     return
@@ -383,6 +390,7 @@ function handlePeekRequest(conn: Connection, peerId: string, message: TabletopPe
     return
   }
 
+  hostPeekViews.set(actorSlot!.slotId, targetSlot!.slotId)
   if (hostPeeks.delete(actorSlot!.slotId))
     broadcastPeekState()
   sendTabletopPacket({
@@ -403,6 +411,7 @@ function handlePeekReveal(conn: Connection, peerId: string, message: TabletopPee
   const targetSlot = getPlayerSlotById(session, message.targetSlotId)
   if (!actorSlot || !targetSlot?.peerId || actorSlot.slotId === targetSlot.slotId)
     return
+  hostPeekViews.set(actorSlot.slotId, targetSlot.slotId)
   hostPeeks.set(actorSlot.slotId, targetSlot.slotId)
   broadcastPeekState()
 }
@@ -412,8 +421,20 @@ function handlePeekEnd(conn: Connection, peerId: string): void {
   const actorSlot = session
     ? getPlayerSlot(session, peerId)
     : undefined
+  if (actorSlot)
+    hostPeekViews.delete(actorSlot.slotId)
   if (actorSlot && hostPeeks.delete(actorSlot.slotId))
     broadcastPeekState()
+}
+
+function handlePeekUpdate(conn: Connection, message: TabletopPeekUpdate): void {
+  if (TtApp.state.peek.targetSlotId !== message.targetSlotId)
+    return
+  TtApp.state.peek.hand = message.hand
+  const ids = new Set(message.hand.map(item => item.id))
+  TtApp.state.peek.revealedItemIds = TtApp.state.peek.revealedItemIds.filter(id => ids.has(id))
+  if (TtApp.state.peek.mode === 'random' && TtApp.state.peek.randomIndex !== null && message.hand.length > 0)
+    TtApp.state.peek.randomIndex = Math.min(TtApp.state.peek.randomIndex, message.hand.length - 1)
 }
 
 function handlePeekResult(conn: Connection, message: TabletopPeekResult): void {
@@ -452,10 +473,34 @@ function handlePeekState(conn: Connection, message: TabletopPeekStateMessage): v
     playTabletopAttentionSound()
 }
 
+/** Разослать актуальное содержимое рук тем, кто сейчас смотрит чужую руку. */
+function pushPeekUpdates(): void {
+  const conn = connection
+  const session = TtApp.state.session
+  if (!conn?.isHost || !session)
+    return
+  for (const [actorSlotId, targetSlotId] of hostPeekViews) {
+    const actorSlot = getPlayerSlotById(session, actorSlotId)
+    if (!actorSlot?.peerId || actorSlot.peerId === conn.localPeerId)
+      continue
+    sendTabletopPacket({
+      v: TABLETOP_PROTOCOL_VERSION,
+      kind: 'peek_update',
+      sessionId: conn.sessionId,
+      targetSlotId,
+      hand: JSON.parse(JSON.stringify(session.hands[targetSlotId] ?? [])) as HandItem[],
+    } satisfies TabletopPeekUpdate, actorSlot.peerId)
+  }
+}
+
 function createNetworkAdapter(): NonNullable<Parameters<typeof TtApp.setNetworkAdapter>[0]> {
   return {
     get isHost() {
       return connection?.isHost ?? false
+    },
+
+    pushPeekUpdates() {
+      pushPeekUpdates()
     },
 
     submitIntent(cmd: TabletopCommand): Promise<TabletopCommand | null> {
@@ -507,6 +552,10 @@ function createNetworkAdapter(): NonNullable<Parameters<typeof TtApp.setNetworkA
             hostPeeks.delete(actorSlotId)
             changed = true
           }
+        }
+        for (const [actorSlotId, targetSlotId] of hostPeekViews) {
+          if (actorSlotId === cmd.slotId || targetSlotId === cmd.slotId)
+            hostPeekViews.delete(actorSlotId)
         }
         if (changed)
           broadcastPeekState()
@@ -610,6 +659,7 @@ export function stopTabletopNetworking(): void {
   clearAssetRequests(connection)
   resetPending(connection)
   hostPeeks = new Map()
+  hostPeekViews = new Map()
   connection = null
   TtApp.setNetworkAdapter(null)
   TtApp.clearSession()
@@ -878,6 +928,8 @@ export function handleTabletopNetMessage(peerId: string, message: TabletopNetMes
     handleSessionReset(conn)
   else if (message.kind === 'peek_result')
     handlePeekResult(conn, message)
+  else if (message.kind === 'peek_update')
+    handlePeekUpdate(conn, message)
   else if (message.kind === 'peek_state')
     handlePeekState(conn, message)
 }
@@ -891,6 +943,7 @@ export function notifyTabletopSessionReloaded(): void {
   conn.pendingHostRequests.clear()
   clearAssetRequests(conn)
   hostPeeks = new Map()
+  hostPeekViews = new Map()
   TtApp.clearPeekState()
   sendTabletopPacket({
     v: TABLETOP_PROTOCOL_VERSION,
@@ -914,6 +967,10 @@ export function handleTabletopPeerLeave(peerId: string): boolean {
           hostPeeks.delete(actorSlotId)
           changed = true
         }
+      }
+      for (const [actorSlotId, targetSlotId] of hostPeekViews) {
+        if (actorSlotId === slot.slotId || targetSlotId === slot.slotId)
+          hostPeekViews.delete(actorSlotId)
       }
       if (changed)
         broadcastPeekState()

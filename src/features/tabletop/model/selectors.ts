@@ -19,29 +19,24 @@ export function canGroupSelectedIntoStack(
   if (!session || selectedIds.length < 2)
     return false
 
-  const kinds = new Set<string>()
-  let validCount = 0
-
+  const counts = new Map<string, number>()
+  const seen = new Set<string>()
   for (const id of selectedIds) {
-    const chip = session.chips.find(c => c.instanceId === id)
-    if (chip) {
-      if (!chip.kind)
-        return false
-      kinds.add(chip.kind)
-      validCount += 1
+    if (seen.has(id))
       continue
-    }
-
-    const stack = session.stacks.find(s => s.instanceId === id)
-    if (stack) {
-      if (!stack.kind)
-        return false
-      kinds.add(stack.kind)
-      validCount += 1
-    }
+    seen.add(id)
+    const chip = session.chips.find(item => item.instanceId === id)
+    const stack = chip
+      ? undefined
+      : session.stacks.find(item => item.instanceId === id)
+    const kind = chip?.kind ?? stack?.kind
+    if (!kind)
+      continue
+    counts.set(kind, (counts.get(kind) ?? 0) + 1)
   }
-
-  return validCount >= 2 && kinds.size === 1
+  return [
+    ...counts.values(),
+  ].some(count => count >= 2)
 }
 
 export function canMergeSelectedWithChip(

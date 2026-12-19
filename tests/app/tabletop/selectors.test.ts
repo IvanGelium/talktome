@@ -33,6 +33,7 @@ describe('tabletop selection selectors', () => {
     expect(canGroupSelectedIntoStack(session, ['a', 'b'])).toBe(true)
     expect(canGroupSelectedIntoStack(session, ['a', 'stack'])).toBe(true)
     expect(canGroupSelectedIntoStack(session, ['a', 'other'])).toBe(false)
+    expect(canGroupSelectedIntoStack(session, ['a', 'b', 'other'])).toBe(true)
     expect(canGroupSelectedIntoStack(session, ['a', 'missing'])).toBe(false)
     expect(canGroupSelectedIntoStack(session, ['a'])).toBe(false)
   })

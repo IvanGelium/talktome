@@ -86,6 +86,14 @@ export interface TabletopPeekResult {
   error?: string
 }
 
+export interface TabletopPeekUpdate {
+  v: typeof TABLETOP_PROTOCOL_VERSION
+  kind: 'peek_update'
+  sessionId: string
+  targetSlotId: string
+  hand: HandItem[]
+}
+
 export interface TabletopPeekStateMessage {
   v: typeof TABLETOP_PROTOCOL_VERSION
   kind: 'peek_state'
@@ -122,6 +130,7 @@ export type TabletopNetMessage
     | TabletopPeekEnd
     | TabletopPeekReveal
     | TabletopPeekResult
+    | TabletopPeekUpdate
     | TabletopPeekStateMessage
     | TabletopAssetRequest
     | TabletopAssetData

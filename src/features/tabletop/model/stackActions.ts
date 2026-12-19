@@ -1,6 +1,5 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { ChipStackItem, HandItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
-import { canGroupSelectedIntoStack } from '@/features/tabletop/model/selectors'
 import { t } from '@/i18n'
 
 export interface DrawStackPlan {
@@ -20,90 +19,183 @@ export interface MergeSelectedWithChipPlan {
   removedStackIds: string[]
 }
 
+type GroupSource = {
+  type: 'chip'
+  chip: PlacedChip
+} | {
+  type: 'stack'
+  stack: PlacedStack
+}
+
+function chipToStackItem(chip: PlacedChip): ChipStackItem {
+  return {
+    name: chip.name,
+    entityType: chip.entityType,
+    config: JSON.parse(JSON.stringify(chip.config)),
+    backConfig: chip.backConfig
+      ? JSON.parse(JSON.stringify(chip.backConfig))
+      : undefined,
+    flippable: chip.flippable,
+    canTakeToHand: chip.canTakeToHand,
+    recommendedHandSize: chip.recommendedHandSize,
+    gmOnly: chip.gmOnly,
+    teamId: chip.teamId,
+    label: chip.label,
+  }
+}
+
+/**
+ * Собирает выделенные фишки и стопки по kind. Виды, где набралось меньше
+ * двух единиц, остаются на месте. Готовые стопки ставятся в ряд по ширине.
+ */
+export function planGroupSelectedIntoStacks(
+  session: TabletopSession,
+  selectedIds: readonly string[],
+): TabletopCommand[] {
+  const groups = new Map<string, GroupSource[]>()
+  const seen = new Set<string>()
+
+  for (const id of selectedIds) {
+    if (seen.has(id))
+      continue
+    seen.add(id)
+    const chip = session.chips.find(c => c.instanceId === id)
+    if (chip) {
+      if (!chip.kind)
+        continue
+      const units = groups.get(chip.kind) ?? []
+      units.push({ type: 'chip', chip })
+      groups.set(chip.kind, units)
+      continue
+    }
+    const stack = session.stacks.find(s => s.instanceId === id)
+    if (stack) {
+      if (!stack.kind)
+        continue
+      const units = groups.get(stack.kind) ?? []
+      units.push({ type: 'stack', stack })
+      groups.set(stack.kind, units)
+    }
+  }
+
+  const actionable = [
+    ...groups.entries(),
+  ].filter(([, units]) => units.length >= 2)
+  if (actionable.length === 0)
+    return []
+
+  let sumX = 0
+  let sumY = 0
+  let unitCount = 0
+  for (const [, units] of actionable) {
+    for (const unit of units) {
+      sumX += unit.type === 'chip'
+        ? unit.chip.worldPos.x
+        : unit.stack.worldPos.x
+      sumY += unit.type === 'chip'
+        ? unit.chip.worldPos.y
+        : unit.stack.worldPos.y
+      unitCount += 1
+    }
+  }
+  const center = { x: sumX / unitCount, y: sumY / unitCount }
+
+  let maxZ = session.stacks.reduce((max, stack) => Math.max(max, stack.zIndex), -1)
+  const pending: Array<{
+    stack: PlacedStack
+    removedChipIds: string[]
+    removedStackIds: string[]
+  }> = []
+
+  for (const [kind, units] of actionable) {
+    const items: ChipStackItem[] = []
+    const removedChipIds: string[] = []
+    const removedStackIds: string[] = []
+    let gmOnly = false
+    let teamId: string | null = null
+    let hasBack = false
+
+    for (const unit of units) {
+      if (unit.type === 'chip') {
+        const chip = unit.chip
+        removedChipIds.push(chip.instanceId)
+        items.push(chipToStackItem(chip))
+        gmOnly ||= chip.gmOnly
+        if (chip.teamId)
+          teamId = chip.teamId
+        if (chip.flippable && chip.backConfig)
+          hasBack = true
+      }
+      else {
+        const stack = unit.stack
+        removedStackIds.push(stack.instanceId)
+        items.push(...JSON.parse(JSON.stringify(stack.items)) as ChipStackItem[])
+        gmOnly ||= stack.gmOnly
+        if (stack.teamId)
+          teamId = stack.teamId
+        if (stack.isFlipped)
+          hasBack = true
+      }
+    }
+
+    const top = items[items.length - 1]
+    const aspectW = top?.config.aspectW ?? 1
+    const aspectH = top?.config.aspectH ?? 1
+    const scale = top?.config.scale ?? 1
+    maxZ += 1
+    pending.push({
+      stack: {
+        instanceId: crypto.randomUUID(),
+        name: t('tabletop.stack_label', { kind }),
+        packInstanceId: '',
+        entityType: items[0]?.entityType ?? 'chip',
+        kind,
+        worldPos: { x: 0, y: 0 },
+        aspectW,
+        aspectH,
+        scale,
+        rotation: 0,
+        zIndex: maxZ,
+        isFlipped: hasBack,
+        locked: false,
+        gmOnly,
+        teamId,
+        items,
+      },
+      removedChipIds,
+      removedStackIds,
+    })
+  }
+
+  const totalWidth = pending.reduce(
+    (sum, entry) => sum + Math.max(0.1, entry.stack.aspectW * entry.stack.scale),
+    0,
+  )
+  let cursorX = center.x - totalWidth / 2
+  return pending.map((entry) => {
+    const width = Math.max(0.1, entry.stack.aspectW * entry.stack.scale)
+    entry.stack.worldPos = { x: cursorX + width / 2, y: center.y }
+    cursorX += width
+    return {
+      type: 'group_into_stack',
+      removedChipIds: entry.removedChipIds,
+      ...(entry.removedStackIds.length
+        ? { removedStackIds: entry.removedStackIds }
+        : {}),
+      stack: entry.stack,
+    }
+  })
+}
+
+/** Совместимый одиночный план для сценариев, где получилась одна стопка. */
 export function planGroupSelectedIntoStack(
   session: TabletopSession,
   selectedIds: readonly string[],
 ): TabletopCommand | null {
-  if (!canGroupSelectedIntoStack(session, selectedIds))
-    return null
-
-  const items: ChipStackItem[] = []
-  const removedChipIds: string[] = []
-  let sumX = 0
-  let sumY = 0
-  let count = 0
-  let kind = ''
-  let aspectW = 1
-  let aspectH = 1
-  let scale = 1
-  let hasBack = false
-  let gmOnly = false
-  let teamId: string | null = null
-
-  for (const id of selectedIds) {
-    const chip = session.chips.find(c => c.instanceId === id)
-    if (chip) {
-      kind = chip.kind!
-      aspectW = chip.config.aspectW
-      aspectH = chip.config.aspectH
-      scale = chip.config.scale
-      if (chip.flippable && chip.backConfig)
-        hasBack = true
-      if (chip.gmOnly)
-        gmOnly = true
-      if (chip.teamId)
-        teamId = chip.teamId
-
-      sumX += chip.worldPos.x
-      sumY += chip.worldPos.y
-      count += 1
-      removedChipIds.push(chip.instanceId)
-
-      items.push({
-        name: chip.name,
-        entityType: chip.entityType,
-        config: JSON.parse(JSON.stringify(chip.config)),
-        backConfig: chip.backConfig
-          ? JSON.parse(JSON.stringify(chip.backConfig))
-          : undefined,
-        flippable: chip.flippable,
-        canTakeToHand: chip.canTakeToHand,
-        recommendedHandSize: chip.recommendedHandSize,
-        gmOnly: chip.gmOnly,
-        teamId: chip.teamId,
-        label: chip.label,
-      })
-    }
-  }
-
-  if (items.length < 2)
-    return null
-
-  const maxZ = session.stacks.reduce((max, s) => Math.max(max, s.zIndex), -1)
-  const stack: PlacedStack = {
-    instanceId: crypto.randomUUID(),
-    name: t('tabletop.stack_label', { kind }),
-    packInstanceId: '',
-    entityType: items[0]?.entityType ?? 'chip',
-    kind,
-    worldPos: { x: sumX / count, y: sumY / count },
-    aspectW,
-    aspectH,
-    scale,
-    rotation: 0,
-    zIndex: maxZ + 1,
-    isFlipped: hasBack,
-    locked: false,
-    gmOnly,
-    teamId,
-    items,
-  }
-
-  return {
-    type: 'group_into_stack',
-    removedChipIds,
-    stack,
-  }
+  const commands = planGroupSelectedIntoStacks(session, selectedIds)
+  return commands.length === 1
+    ? commands[0]!
+    : null
 }
 
 export function planDrawFromStack(

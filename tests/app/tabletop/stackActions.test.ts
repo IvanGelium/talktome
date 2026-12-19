@@ -4,6 +4,7 @@ import {
   createDrawnChips,
   planDrawFromStack,
   planGroupSelectedIntoStack,
+  planGroupSelectedIntoStacks,
   planMergeSelectedIntoStack,
   planMergeSelectedWithChip,
   planSplitStack,
@@ -44,6 +45,80 @@ describe('stack action planners', () => {
     expect(command.stack.worldPos).toEqual({ x: 1, y: 2 })
     expect(command.stack.kind).toBe('coin')
     expect(command.stack.items).toHaveLength(2)
+  })
+
+  it('groups every kind it can: merges chip+stack of same kind and lays results by width', () => {
+    const session = makeSession()
+    session.chips.push(
+      makeChip('coin-a', {
+        kind: 'coin',
+        worldPos: { x: 0, y: 1 },
+        config: { aspectW: 1, aspectH: 1, scale: 1 } as never,
+      }),
+      makeChip('coin-b', {
+        kind: 'coin',
+        worldPos: { x: 2, y: 1 },
+        config: { aspectW: 1, aspectH: 1, scale: 1 } as never,
+      }),
+      makeChip('token-a', {
+        kind: 'token',
+        worldPos: { x: 4, y: 1 },
+        config: { aspectW: 2, aspectH: 1, scale: 1 } as never,
+      }),
+      makeChip('token-b', {
+        kind: 'token',
+        worldPos: { x: 6, y: 1 },
+        config: { aspectW: 2, aspectH: 1, scale: 1 } as never,
+      }),
+      makeChip('lone', {
+        kind: 'rune',
+        worldPos: { x: 20, y: 20 },
+      }),
+    )
+    session.stacks.push(makeStack('deck', {
+      kind: 'coin',
+      worldPos: { x: 1, y: 1 },
+      items: [
+        {
+          name: 'deck-card',
+          entityType: 'card',
+          config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+          flippable: true,
+          canTakeToHand: true,
+          gmOnly: false,
+          teamId: null,
+        },
+      ],
+    }))
+
+    const commands = planGroupSelectedIntoStacks(session, [
+      'coin-a',
+      'token-a',
+      'coin-b',
+      'lone',
+      'deck',
+      'token-b',
+    ])
+
+    expect(commands).toHaveLength(2)
+    expect(commands.map(command => command.type === 'group_into_stack'
+      ? command.stack.kind
+      : null)).toEqual(['coin', 'token'])
+    const coin = commands[0]!
+    const token = commands[1]!
+    if (coin.type !== 'group_into_stack' || token.type !== 'group_into_stack')
+      throw new Error('Expected group commands')
+    expect(coin.removedChipIds).toEqual(['coin-a', 'coin-b'])
+    expect(coin.removedStackIds).toEqual(['deck'])
+    expect(coin.stack.items.map(item => item.name)).toEqual(['coin-a', 'coin-b', 'deck-card'])
+    expect(token.removedChipIds).toEqual(['token-a', 'token-b'])
+    expect(coin.stack.items.some(item => item.name === 'lone')).toBe(false)
+
+    const coinWidth = coin.stack.aspectW * coin.stack.scale
+    const tokenWidth = token.stack.aspectW * token.stack.scale
+    expect(coin.stack.worldPos.y).toBe(1)
+    expect(token.stack.worldPos.y).toBe(1)
+    expect(token.stack.worldPos.x - coin.stack.worldPos.x).toBeCloseTo((coinWidth + tokenWidth) / 2)
   })
 
   it('plans drawing the top item and keeps the stack when more than one remains', () => {

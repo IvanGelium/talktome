@@ -237,17 +237,33 @@ describe('tabletop commands', () => {
   it('takes cards into hand face up or face down according to the command flag', () => {
     const session = makeSession()
     session.chips.push(makeChip('chip-1', { flippable: true }), makeChip('chip-2', { flippable: true }))
+    const takeFirst: TabletopCommand = {
+      type: 'take_to_hand',
+      slotId: 'host',
+      chipIds: ['chip-1'],
+      handItemIds: ['hand-1'],
+      isFlipped: true,
+    }
+    const firstInverse = buildInverseCommand(session, takeFirst)!
+    applyCommandToSession(session, takeFirst)
+    expect(session.hands.host?.[0]?.id).toBe('hand-1')
+    expect(session.hands.host?.[0]?.isFlipped).toBe(true)
+    applyCommandToSession(session, firstInverse)
+    expect(session.hands.host).toHaveLength(0)
+    expect(session.chips.some(chip => chip.instanceId === 'chip-1')).toBe(true)
+
     applyCommandToSession(session, {
       type: 'take_to_hand',
       slotId: 'host',
       chipIds: ['chip-1'],
+      handItemIds: ['hand-1'],
       isFlipped: true,
     })
-    expect(session.hands.host?.[0]?.isFlipped).toBe(true)
     applyCommandToSession(session, {
       type: 'take_to_hand',
       slotId: 'host',
       chipIds: ['chip-2'],
+      handItemIds: ['hand-2'],
       isFlipped: false,
     })
     expect(session.hands.host?.[1]?.isFlipped).toBe(false)

@@ -35,7 +35,7 @@ import {
 } from '@/features/tabletop/model/selectors'
 import {
   planFlipStack,
-  planGroupSelectedIntoStack,
+  planGroupSelectedIntoStacks,
   planMergeSelectedWithChip,
   planSplitStack,
 } from '@/features/tabletop/model/stackActions'
@@ -325,6 +325,21 @@ class TabletopApplication {
       canvasRect.width,
       canvasRect.height,
     )
+  }
+
+  private refreshPeekViewsAfterChange(): void {
+    const session = this.state.session
+    if (!session)
+      return
+    if (session.hostPeerId === this.state.localPeerId && this.state.peek.targetSlotId) {
+      const hand = session.hands[this.state.peek.targetSlotId] ?? []
+      this.state.peek.hand = JSON.parse(JSON.stringify(hand))
+      const ids = new Set(hand.map(item => item.id))
+      this.state.peek.revealedItemIds = this.state.peek.revealedItemIds.filter(id => ids.has(id))
+      if (this.state.peek.mode === 'random' && this.state.peek.randomIndex !== null && hand.length > 0)
+        this.state.peek.randomIndex = Math.min(this.state.peek.randomIndex, hand.length - 1)
+    }
+    this.network?.pushPeekUpdates?.()
   }
 
   private triggerTabletopEffects(cmd: TabletopCommand, sessionBefore: TabletopSession): void {
@@ -970,6 +985,7 @@ class TabletopApplication {
     if (this.network?.isHost)
       this.network.broadcastCommit(action, this.state.localPeerId)
 
+    this.refreshPeekViewsAfterChange()
     return action
   }
 
@@ -1012,6 +1028,7 @@ class TabletopApplication {
     this.applyDrawingCommand(action)
     session.revision += 1
     this.network?.broadcastCommit(action, actorPeerId, requestId)
+    this.refreshPeekViewsAfterChange()
   }
 
   applyAuthoritativeCommit(revision: number, hostEpoch: number, cmd: TabletopCommand): boolean {
@@ -1210,6 +1227,7 @@ class TabletopApplication {
       type: 'take_to_hand',
       slotId,
       chipIds: validChipIds,
+      handItemIds: validChipIds.map(() => crypto.randomUUID()),
       isFlipped,
     })
   }
@@ -1229,6 +1247,9 @@ class TabletopApplication {
       type: 'take_to_hand',
       slotId,
       chipIds: [chipId],
+      handItemIds: [
+        crypto.randomUUID(),
+      ],
       isFlipped,
     })
   }
@@ -1625,11 +1646,12 @@ class TabletopApplication {
     if (!session)
       return
 
-    const command = planGroupSelectedIntoStack(session, this.state.selectedIds)
-    if (!command)
+    const commands = planGroupSelectedIntoStacks(session, this.state.selectedIds)
+    if (commands.length === 0)
       return
 
-    this.dispatch(command)
+    for (const command of commands)
+      void this.dispatch(command)
 
     this.state.selectedIds = []
     this.state.contextMenu.visible = false
