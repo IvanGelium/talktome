@@ -44,6 +44,7 @@ export interface TabletopAppState {
   localPeerId: string
   localNickname?: string
   activeTool: 'hand' | 'paint' | 'ruler'
+  drawingTool: 'pencil' | 'eraser'
   selectedIds: string[]
   contextMenu: ContextMenuState
   ghostMove: GhostMoveState

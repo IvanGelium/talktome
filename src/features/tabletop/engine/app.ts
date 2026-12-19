@@ -3,8 +3,10 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingPoint, TabletopDrawingStroke, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import { reactive, watch } from 'vue'
+import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
+import { createDrawingStrokeSeed, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
@@ -48,6 +50,7 @@ class TabletopApplication {
     localPeerId: 'local-host',
     localNickname: '',
     activeTool: 'hand',
+    drawingTool: 'pencil',
     selectedIds: [],
     contextMenu: {
       visible: false,
@@ -104,6 +107,8 @@ class TabletopApplication {
 
   private network: TabletopNetworkAdapter | null = null
   animations = new TabletopAnimationDirector()
+  drawing = new TabletopDrawingEngine()
+  private drawingStroke: { stroke: TabletopDrawingStroke, lastEventTime: number } | null = null
   private undoStack: UndoEntry[] = []
 
   keybindings = reactive<KeybindingMap>({ ...DEFAULT_KEYBINDINGS })
@@ -122,6 +127,25 @@ class TabletopApplication {
     undo: () => this.undo(),
     toggle_fullscreen: () => this.toggleFullscreen(),
     cancel_action: () => this.cancelAction(),
+  }
+
+  constructor() {
+    this.drawing.onUpdate = (update) => {
+      if (!this.gfx)
+        return
+      if (
+        update.x === 0
+        && update.y === 0
+        && update.width === DRAWING_SURFACE_WIDTH
+        && update.height === DRAWING_SURFACE_HEIGHT
+      ) {
+        this.gfx.setDrawingSurface(update.width, update.height, update.pixels)
+      }
+      else {
+        this.gfx.updateDrawingRegion(update.x, update.y, update.width, update.height, update.pixels)
+      }
+      this.invalidateRender()
+    }
   }
 
   private input = new TabletopInputController(this)
@@ -212,6 +236,82 @@ class TabletopApplication {
     }
   }
 
+  private syncDrawingDocument(): void {
+    const strokes = this.state.session?.drawing.strokes ?? []
+    void this.drawing.setDocument(strokes).catch((error) => {
+      console.error('[Drawing] Не удалось загрузить слой рисования:', error)
+    })
+  }
+
+  private applyDrawingCommand(cmd: TabletopCommand): void {
+    if (cmd.type !== 'draw_stroke')
+      return
+    void this.drawing.applyCommittedStroke(cmd.stroke).catch((error) => {
+      console.error('[Drawing] Не удалось применить штрих:', error)
+    })
+  }
+
+  beginDrawingStroke(world: { x: number, y: number }, pressure: number, eventTime: number): void {
+    const session = this.state.session
+    if (!session || this.drawingStroke)
+      return
+    if (world.x < 0 || world.y < 0 || world.x > session.worldSize.x || world.y > session.worldSize.y)
+      return
+
+    const point: TabletopDrawingPoint = {
+      x: Math.min(1, Math.max(0, world.x / session.worldSize.x)),
+      y: Math.min(1, Math.max(0, world.y / session.worldSize.y)),
+      p: Math.min(1, Math.max(0, pressure)),
+      dt: 0,
+    }
+    const stroke: TabletopDrawingStroke = {
+      id: crypto.randomUUID(),
+      tool: this.state.drawingTool,
+      seed: createDrawingStrokeSeed(),
+      points: [point],
+    }
+    this.drawingStroke = { stroke, lastEventTime: eventTime }
+    void this.drawing.beginLocalStroke(stroke.id, stroke.tool, stroke.seed, point).catch((error) => {
+      console.error('[Drawing] Не удалось начать штрих:', error)
+    })
+  }
+
+  continueDrawingStroke(world: { x: number, y: number }, pressure: number, eventTime: number): void {
+    const session = this.state.session
+    const active = this.drawingStroke
+    if (!session || !active)
+      return
+
+    const dtMs = Math.min(10000, Math.max(1, Math.round(eventTime - active.lastEventTime)))
+    active.lastEventTime = eventTime
+    const point: TabletopDrawingPoint = {
+      x: Math.min(1, Math.max(0, world.x / session.worldSize.x)),
+      y: Math.min(1, Math.max(0, world.y / session.worldSize.y)),
+      p: Math.min(1, Math.max(0, pressure)),
+      dt: dtMs / 1000,
+    }
+    active.stroke.points.push(point)
+    void this.drawing.addLocalPoint(point).catch((error) => {
+      console.error('[Drawing] Не удалось добавить точку штриха:', error)
+    })
+  }
+
+  endDrawingStroke(): void {
+    const active = this.drawingStroke
+    if (!active)
+      return
+    this.drawingStroke = null
+    const stroke = active.stroke
+    void (async () => {
+      await this.drawing.endLocalStroke()
+      const applied = await this.dispatch({ type: 'draw_stroke', stroke })
+      if (!applied)
+        this.syncDrawingDocument()
+    })().catch((error) => {
+      console.error('[Drawing] Не удалось завершить штрих:', error)
+    })
+  }
+
   async dispatch(
     cmd: TabletopCommand,
     options?: { fromNetwork?: boolean, skipUndo?: boolean },
@@ -223,6 +323,7 @@ class TabletopApplication {
     if (options?.fromNetwork) {
       this.triggerTabletopEffects(cmd, session)
       applyCommandToSession(session, cmd)
+      this.applyDrawingCommand(cmd)
       return cmd
     }
 
@@ -273,6 +374,7 @@ class TabletopApplication {
 
     this.triggerTabletopEffects(action, session)
     applyCommandToSession(session, action)
+    this.applyDrawingCommand(action)
     session.revision += 1
 
     if (actionInverse) {
@@ -310,6 +412,7 @@ class TabletopApplication {
 
     this.triggerTabletopEffects(action, session)
     applyCommandToSession(session, action)
+    this.applyDrawingCommand(action)
     session.revision += 1
     this.network?.broadcastCommit(action, actorPeerId, requestId)
   }
@@ -323,12 +426,14 @@ class TabletopApplication {
       omitOtherHands: true,
       localSlotId: getPlayerSlot(session, this.state.localPeerId)?.slotId ?? null,
     })
+    this.applyDrawingCommand(cmd)
     session.revision = revision
     return true
   }
 
   applyAuthoritativeSnapshot(snapshot: TabletopSession): void {
     snapshot.lighting = normalizeLightingConfig(snapshot.lighting, snapshot.worldSize)
+    snapshot.drawing = normalizeDrawingDocument(snapshot.drawing)
     this.undoStack = []
     this.state.selectedIds = []
     this.state.contextMenu.visible = false
@@ -337,6 +442,8 @@ class TabletopApplication {
     this.animations.clear()
     this.clearPeekView()
     this.state.session = snapshot
+    this.drawingStroke = null
+    this.syncDrawingDocument()
     this.camera.x = this.camera.targetX = snapshot.worldSize.x * 0.5
     this.camera.y = this.camera.targetY = snapshot.worldSize.y * 0.5
     if (this.canvas) {
@@ -360,6 +467,8 @@ class TabletopApplication {
     this.animations.clear()
     this.clearPeekState()
     this.state.session = null
+    this.drawingStroke = null
+    this.syncDrawingDocument()
   }
 
   clearPeekState(): void {
@@ -491,6 +600,7 @@ class TabletopApplication {
     this.animations.clear()
     const session = createDefaultSession(hostPeerId, hostNickname, sessionId, hostAvatarId)
     this.state.session = session
+    this.syncDrawingDocument()
     this.camera.x = this.camera.targetX = session.worldSize.x * 0.5
     this.camera.y = this.camera.targetY = session.worldSize.y * 0.5
   }
@@ -540,6 +650,11 @@ class TabletopApplication {
     this.gfx.onAssetMissing = key => this.network?.requestAsset?.(key)
     this.gfx.onContentReady = () => this.invalidateRender()
     this.input.bind(canvas)
+    void this.drawing.ensureReady().catch((error) => {
+      console.error('[Drawing] Не удалось загрузить libmypaint WASM:', error)
+    })
+    if (this.state.session)
+      this.syncDrawingDocument()
 
     if (this.state.session) {
       const rect = canvas.getBoundingClientRect()

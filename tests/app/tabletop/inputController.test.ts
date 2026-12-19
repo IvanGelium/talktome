@@ -11,6 +11,7 @@ function makeState(): TabletopAppState {
     session: createDefaultSession('host'),
     localPeerId: 'host',
     activeTool: 'hand',
+    drawingTool: 'pencil',
     selectedIds: [],
     contextMenu: {
       visible: false,
@@ -98,6 +99,9 @@ function makeHost(overrides: Partial<TabletopInputHost> = {}): TabletopInputHost
     dispatch: vi.fn(),
     handleKeyboardAction: vi.fn(),
     invalidateRender: vi.fn(),
+    beginDrawingStroke: vi.fn(),
+    continueDrawingStroke: vi.fn(),
+    endDrawingStroke: vi.fn(),
     canMergeSelectedIntoStack: vi.fn(() => false),
     canMergeSelectedWithChip: vi.fn(() => false),
     takeCarriedChipsToHand: vi.fn(),
@@ -130,6 +134,10 @@ function createPointerEvent(button: number, clientX: number, clientY: number) {
     clientY,
     pointerId: 1,
     shiftKey: false,
+    pressure: 0.7,
+    pointerType: 'pen',
+    timeStamp: 100,
+    preventDefault: vi.fn(),
   }
 }
 
@@ -222,5 +230,31 @@ describe('tabletop input controller', () => {
 
     expect(preventDefault).toHaveBeenCalled()
     expect(host.camera.targetZoom).toBeGreaterThan(20)
+  })
+  it('routes pointer strokes to the drawing host when the paint tool is active', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.activeTool = 'paint'
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointerdown', createPointerEvent(0, 20, 30))
+    canvas.dispatch('pointermove', {
+      ...createPointerEvent(0, 30, 40),
+      timeStamp: 112,
+    })
+    canvas.dispatch('pointerup', {
+      ...createPointerEvent(0, 30, 40),
+      timeStamp: 120,
+    })
+
+    expect(host.beginDrawingStroke).toHaveBeenCalledTimes(1)
+    expect(host.continueDrawingStroke).toHaveBeenCalledTimes(1)
+    expect(host.endDrawingStroke).toHaveBeenCalledTimes(1)
+    expect(canvas.setPointerCapture).toHaveBeenCalledWith(1)
+    expect(canvas.releasePointerCapture).toHaveBeenCalledWith(1)
   })
 })

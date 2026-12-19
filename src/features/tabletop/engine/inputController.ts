@@ -39,6 +39,9 @@ export interface TabletopInputHost {
   dispatch: (command: TabletopCommand) => void
   handleKeyboardAction: (actionId: TabletopActionId) => void
   invalidateRender: () => void
+  beginDrawingStroke: (world: { x: number, y: number }, pressure: number, eventTime: number) => void
+  continueDrawingStroke: (world: { x: number, y: number }, pressure: number, eventTime: number) => void
+  endDrawingStroke: () => void
   canMergeSelectedIntoStack: (target: PlacedStack) => boolean
   canMergeSelectedWithChip: (target: PlacedChip) => boolean
   takeCarriedChipsToHand: () => void
@@ -60,6 +63,7 @@ export class TabletopInputController {
   private lastPointer = { x: 0, y: 0 }
   private stackHoldAction: StackHoldAction | null = null
   private pointerDownScreen = { x: 0, y: 0 }
+  private paintPointerId: number | null = null
   private canvas: HTMLCanvasElement | null = null
 
   constructor(private readonly host: TabletopInputHost) {}
@@ -70,6 +74,7 @@ export class TabletopInputController {
     canvas.addEventListener('pointerdown', this.onPointerDown)
     canvas.addEventListener('pointermove', this.onPointerMove)
     canvas.addEventListener('pointerup', this.onPointerUp)
+    canvas.addEventListener('pointercancel', this.onPointerCancel)
     window.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('keyup', this.onKeyUp)
     canvas.addEventListener('wheel', this.onWheel, { passive: false })
@@ -84,6 +89,7 @@ export class TabletopInputController {
     canvas.removeEventListener('pointerdown', this.onPointerDown)
     canvas.removeEventListener('pointermove', this.onPointerMove)
     canvas.removeEventListener('pointerup', this.onPointerUp)
+    canvas.removeEventListener('pointercancel', this.onPointerCancel)
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
     canvas.removeEventListener('wheel', this.onWheel)
@@ -275,7 +281,19 @@ export class TabletopInputController {
       return
     }
 
-    // 4. ЛКМ в режиме "Рука"
+    // 4. ЛКМ в режиме рисования — обычная кисть/ластик
+    if (e.button === 0 && this.host.state.activeTool === 'paint') {
+      const pressure = e.pointerType === 'mouse'
+        ? 0.5
+        : Math.max(0.05, e.pressure)
+      this.paintPointerId = e.pointerId
+      this.host.beginDrawingStroke(world, pressure, e.timeStamp)
+      this.canvas.setPointerCapture(e.pointerId)
+      e.preventDefault()
+      return
+    }
+
+    // 5. ЛКМ в режиме "Рука"
     if (e.button === 0 && this.host.state.activeTool === 'hand') {
       const hit = hitTestTopEntity(this.host.state.session, world, { ignoreLockedFields: true })
 
@@ -368,6 +386,21 @@ export class TabletopInputController {
   private onPointerMove = (e: PointerEvent) => {
     if (!this.canvas)
       return
+
+    if (this.paintPointerId === e.pointerId && this.host.state.activeTool === 'paint' && this.host.state.session) {
+      const rect = this.canvas.getBoundingClientRect()
+      const world = this.host.camera.screenToWorld(
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        rect.width,
+        rect.height,
+      )
+      const pressure = e.pointerType === 'mouse'
+        ? 0.5
+        : Math.max(0.05, e.pressure)
+      this.host.continueDrawingStroke(world, pressure, e.timeStamp)
+      return
+    }
 
     if (this.holdTimer !== null && this.canvas) {
       const rect = this.canvas.getBoundingClientRect()
@@ -491,6 +524,13 @@ export class TabletopInputController {
   }
 
   private onPointerUp = (e: PointerEvent) => {
+    if (this.paintPointerId === e.pointerId) {
+      this.paintPointerId = null
+      this.host.endDrawingStroke()
+      this.canvas?.releasePointerCapture(e.pointerId)
+      return
+    }
+
     if (this.stackHoldAction) {
       if (this.holdTimer !== null) {
         clearTimeout(this.holdTimer)
@@ -595,6 +635,13 @@ export class TabletopInputController {
       this.host.invalidateRender()
       this.canvas?.releasePointerCapture(e.pointerId)
     }
+  }
+
+  private onPointerCancel = (e: PointerEvent) => {
+    if (this.paintPointerId !== e.pointerId)
+      return
+    this.paintPointerId = null
+    this.host.endDrawingStroke()
   }
 
   private onWheel = (e: WheelEvent) => {

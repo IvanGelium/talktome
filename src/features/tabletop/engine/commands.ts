@@ -5,6 +5,7 @@ import type {
   PlacedField,
   PlacedStack,
   SpawnedPack,
+  TabletopDrawingStroke,
   TabletopGrid,
   TabletopSession,
   TabletopTeam,
@@ -132,6 +133,10 @@ export type TabletopCommand
     patch: Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'rules' | 'lighting'>> & {
       grid?: Partial<TabletopGrid>
     }
+  }
+  | {
+    type: 'draw_stroke'
+    stroke: TabletopDrawingStroke
   }
   | {
     type: 'merge_into_stack'
@@ -562,6 +567,11 @@ export function applyCommandToSession(
       if (grid)
         Object.assign(session.grid, grid)
       session.lighting = normalizeLightingConfig(session.lighting, session.worldSize)
+      break
+    }
+
+    case 'draw_stroke': {
+      session.drawing.strokes.push(cmd.stroke)
       break
     }
 

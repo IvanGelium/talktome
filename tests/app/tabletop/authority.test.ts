@@ -42,6 +42,32 @@ describe('authoritative tabletop validation', () => {
     })).toBeNull()
   })
 
+  it('lets any seated player add a valid drawing stroke', () => {
+    const { session } = sessionWithGuest()
+    const stroke = {
+      id: 'stroke-1',
+      tool: 'pencil' as const,
+      seed: 7,
+      points: [
+        { x: 0.2, y: 0.3, p: 0.8, dt: 0 },
+      ],
+    }
+    expect(validateTabletopCommand(session, 'guest', { type: 'draw_stroke', stroke })).toBeNull()
+    session.drawing.strokes.push(stroke)
+    expect(validateTabletopCommand(session, 'guest', { type: 'draw_stroke', stroke }))
+      .toContain('уже существует')
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'draw_stroke',
+      stroke: {
+        ...stroke,
+        id: 'stroke-2',
+        points: [
+          { ...stroke.points[0]!, x: 2 },
+        ],
+      },
+    })).toContain('Некорректная точка')
+  })
+
   it('applies a pack interaction restriction only to outsiders', () => {
     const { session } = sessionWithGuest()
     const guest = session.playerSlots[1]!

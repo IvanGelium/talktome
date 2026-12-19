@@ -420,6 +420,9 @@ export class GraphicsContext {
 
   private textures = new Map<string, CachedTexture>()
   private loadingKeys = new Set<string>()
+  private drawingTexture: WebGLTexture | null = null
+  private drawingWidth = 0
+  private drawingHeight = 0
 
   private bakedChips = new Map<string, CachedTexture>()
   private bakingKeys = new Set<string>()
@@ -593,7 +596,28 @@ export class GraphicsContext {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
 
-    // 5. Стэки и фишки
+    // 5. Слой рисования поверх стола и сетки, под фишками и стопками.
+    if (this.drawingTexture && this.drawingWidth > 0 && this.drawingHeight > 0) {
+      gl.useProgram(this.fieldProgram)
+      gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, this.drawingTexture)
+      gl.uniform1i(this.fieldUniforms.u_tex, 0)
+      gl.uniform2f(this.fieldUniforms.u_rectPos, 0, 0)
+      gl.uniform2f(this.fieldUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
+      gl.uniform1f(this.fieldUniforms.u_rectRot, 0)
+      gl.uniform2f(this.fieldUniforms.u_texSize, this.drawingWidth, this.drawingHeight)
+      gl.uniform1i(this.fieldUniforms.u_patternType, 0)
+      gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
+      gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+
+    // 6. Стэки и фишки
     if (session.chips.length > 0 || session.stacks.length > 0) {
       gl.useProgram(this.fieldProgram)
       gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
@@ -1429,6 +1453,38 @@ export class GraphicsContext {
     }
   }
 
+  setDrawingSurface(width: number, height: number, pixels: Uint8Array): void {
+    if (width <= 0 || height <= 0 || pixels.length < width * height * 4)
+      return
+    const { gl } = this
+    if (!this.drawingTexture) {
+      this.drawingTexture = gl.createTexture()
+      if (!this.drawingTexture)
+        return
+      gl.bindTexture(gl.TEXTURE_2D, this.drawingTexture)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.drawingTexture)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    this.drawingWidth = width
+    this.drawingHeight = height
+  }
+
+  updateDrawingRegion(x: number, y: number, width: number, height: number, pixels: Uint8Array): void {
+    if (!this.drawingTexture || width <= 0 || height <= 0 || pixels.length < width * height * 4)
+      return
+    const { gl } = this
+    gl.bindTexture(gl.TEXTURE_2D, this.drawingTexture)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+    gl.generateMipmap(gl.TEXTURE_2D)
+  }
+
   private getOrRequestTexture(assetKey: string): CachedTexture | null {
     const existing = this.textures.get(assetKey)
     if (existing)
@@ -1481,6 +1537,10 @@ export class GraphicsContext {
     this.gl.deleteProgram(this.fieldProgram)
     this.gl.deleteProgram(this.gridProgram)
     this.gl.deleteProgram(this.lightProgram)
+    if (this.drawingTexture) {
+      this.gl.deleteTexture(this.drawingTexture)
+      this.drawingTexture = null
+    }
     this.disposeShadowTarget(this.shadowMaskA)
     this.disposeShadowTarget(this.shadowMaskB)
     this.shadowMaskA = null

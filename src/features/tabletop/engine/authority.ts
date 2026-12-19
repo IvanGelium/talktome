@@ -1,5 +1,6 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
+import { MAX_DRAWING_STROKE_POINTS } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
@@ -141,6 +142,38 @@ export function validateTabletopCommand(
           return 'Нет доступа к переносимым стопкам'
       }
       return null
+
+    case 'draw_stroke': {
+      const stroke = cmd.stroke
+      if (!stroke || typeof stroke !== 'object' || typeof stroke.id !== 'string' || !stroke.id)
+        return 'Некорректный штрих'
+      if (stroke.tool !== 'pencil' && stroke.tool !== 'eraser')
+        return 'Неизвестная кисть'
+      if (!Number.isInteger(stroke.seed) || stroke.seed < 0 || stroke.seed > 0xFFFFFFFF)
+        return 'Некорректный seed штриха'
+      if (!Array.isArray(stroke.points) || stroke.points.length === 0)
+        return 'В штрихе нет точек'
+      if (stroke.points.length > MAX_DRAWING_STROKE_POINTS)
+        return 'Слишком длинный штрих'
+      if (session.drawing.strokes.some(item => item.id === stroke.id))
+        return 'Штрих с таким id уже существует'
+      for (const point of stroke.points) {
+        if (
+          !point
+          || !Number.isFinite(point.x)
+          || !Number.isFinite(point.y)
+          || !Number.isFinite(point.p)
+          || !Number.isFinite(point.dt)
+          || point.x < 0 || point.x > 1
+          || point.y < 0 || point.y > 1
+          || point.p < 0 || point.p > 1
+          || point.dt < 0 || point.dt > 10
+        ) {
+          return 'Некорректная точка штриха'
+        }
+      }
+      return null
+    }
 
     case 'dice_roll':
     case 'set_dice_presets':

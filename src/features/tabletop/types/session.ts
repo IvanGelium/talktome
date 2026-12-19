@@ -60,6 +60,26 @@ export interface TabletopLightingConfig {
   lights: TabletopLightSettings[]
 }
 
+export type TabletopDrawingTool = 'pencil' | 'eraser'
+
+export interface TabletopDrawingPoint {
+  x: number // нормализованная координата стола 0..1
+  y: number
+  p: number // pressure 0..1
+  dt: number // секунды с предыдущей точки, первая точка — 0
+}
+
+export interface TabletopDrawingStroke {
+  id: string
+  tool: TabletopDrawingTool
+  seed: number
+  points: TabletopDrawingPoint[]
+}
+
+export interface TabletopDrawingDocument {
+  strokes: TabletopDrawingStroke[]
+}
+
 export const TABLETOP_MAX_PLAYERS = 10
 
 export interface TabletopTeam {
@@ -180,6 +200,7 @@ export interface TabletopSession {
   paintConfig: TabletopPaintConfig
   rules: SessionRules
   lighting: TabletopLightingConfig
+  drawing: TabletopDrawingDocument
 
   // Участники и права
   playerSlots: PlayerSlot[]

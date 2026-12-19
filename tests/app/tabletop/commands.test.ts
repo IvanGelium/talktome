@@ -47,6 +47,22 @@ describe('tabletop commands', () => {
     expect(session.chips[0]?.zIndex).toBe(4)
   })
 
+  it('appends a drawing stroke to the session document', () => {
+    const session = makeSession()
+    const stroke = {
+      id: 'stroke-1',
+      tool: 'eraser' as const,
+      seed: 42,
+      points: [
+        { x: 0.1, y: 0.2, p: 0.5, dt: 0 },
+        { x: 0.2, y: 0.3, p: 0.7, dt: 0.016 },
+      ],
+    }
+    applyCommandToSession(session, { type: 'draw_stroke', stroke })
+    expect(session.drawing.strokes).toEqual([stroke])
+    expect(buildInverseCommand(session, { type: 'draw_stroke', stroke })).toBeNull()
+  })
+
   it('does not invent an inverse for unknown entities', () => {
     const session = makeSession()
     const command: TabletopCommand = {

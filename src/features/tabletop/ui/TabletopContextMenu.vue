@@ -341,6 +341,29 @@ function selectRulerShape(shape: RulerShape) {
           {{ opt.label }}
         </UiButton>
       </template>
+
+      <template v-if="TtApp.state.activeTool === 'paint'">
+        <div class="menu-divider" />
+        <div class="menu-header">
+          Кисть
+        </div>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          :class="{ active: TtApp.state.drawingTool === 'pencil' }"
+          @click="TtApp.state.drawingTool = 'pencil'; menu.visible = false"
+        >
+          Карандаш
+        </UiButton>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          :class="{ active: TtApp.state.drawingTool === 'eraser' }"
+          @click="TtApp.state.drawingTool = 'eraser'; menu.visible = false"
+        >
+          Ластик
+        </UiButton>
+      </template>
     </template>
   </div>
 </template>

@@ -335,7 +335,11 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
 <template>
   <div ref="viewportRef" class="tabletop-viewport">
-    <canvas ref="canvasRef" class="tabletop-canvas" />
+    <canvas
+      ref="canvasRef"
+      class="tabletop-canvas"
+      :class="{ 'tabletop-canvas--paint': TtApp.state.activeTool === 'paint' }"
+    />
     <div v-if="!TtApp.state.session" class="tabletop-waiting">
       Ожидание состояния стола…
     </div>
@@ -962,6 +966,11 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
 .tabletop-canvas:active {
   cursor: grabbing;
+}
+
+.tabletop-canvas--paint,
+.tabletop-canvas--paint:active {
+  cursor: crosshair;
 }
 
 .tabletop-topbar {
