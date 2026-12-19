@@ -325,9 +325,13 @@ export async function connectToRoom(params: {
             const state = JSON.parse(json) as PeerStatePayload
             callbacks.onPeerStateUpdate(peerId, state)
             if (state.isSharingScreen) {
-              const cachedScreen = remoteScreenStreams.get(peerId)
-              if (cachedScreen)
-                callbacks.onScreenStream(peerId, cachedScreen)
+              let screen = remoteScreenStreams.get(peerId)
+              if (!screen)
+                screen = mesh?.getRemoteVideoStream(peerId) ?? undefined
+              if (screen) {
+                remoteScreenStreams.set(peerId, screen)
+                callbacks.onScreenStream(peerId, screen)
+              }
             }
           }
           break

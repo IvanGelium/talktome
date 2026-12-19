@@ -104,6 +104,19 @@ export class PeerMesh implements RoomNetwork {
     }
   }
 
+  /** Возвращает уже существующий remote video-track, даже если ontrack не сработал повторно. */
+  getRemoteVideoStream(peerId: string): MediaStream | null {
+    const ctx = this.peers.get(peerId)
+    if (!ctx)
+      return null
+    const tracks = ctx.pc.getReceivers()
+      .map(receiver => receiver.track)
+      .filter(track => track.kind === 'video' && track.readyState === 'live')
+    return tracks.length > 0
+      ? new MediaStream(tracks)
+      : null
+  }
+
   removeStream(stream: MediaStream): void {
     if (!this.activeStreams.has(stream))
       return
