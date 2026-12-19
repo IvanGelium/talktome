@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeLineLayout, resolveStackHoldDirection, updateStackHoldCount } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, resolveStackHoldDirection, screenEdgeDistanceInDirection, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
 
 const items = [
   {
@@ -23,42 +23,19 @@ const items = [
 ]
 
 describe('gesture math', () => {
-  it('maps hold distance and speed to card count, resetting at center', () => {
-    const slow = updateStackHoldCount({
-      distance: 20,
-      speed: 0.1,
-      maxCount: 52,
-      charge: 0,
-    })
-    expect(slow.count).toBeGreaterThanOrEqual(1)
-    expect(slow.count).toBeLessThanOrEqual(3)
-    const medium = updateStackHoldCount({
-      distance: 60,
-      speed: 0.25,
-      maxCount: 52,
-      charge: 0,
-    })
-    expect(medium.count).toBeGreaterThanOrEqual(6)
-    expect(medium.count).toBeLessThanOrEqual(10)
-    expect(updateStackHoldCount({
-      distance: 60,
-      speed: 0.8,
-      maxCount: 52,
-      charge: 0,
-    }).count).toBe(52)
-    expect(updateStackHoldCount({
-      distance: 5,
-      speed: 0.1,
-      maxCount: 52,
-      charge: 999,
-    })).toEqual({ charge: 0, count: 1 })
-    const stopped = updateStackHoldCount({
-      distance: 60,
-      speed: 0,
-      maxCount: 52,
-      charge: medium.charge,
-    })
-    expect(stopped.count).toBe(medium.count)
+  it('maps hold distance linearly to card count up to the screen edge', () => {
+    const origin = { x: 250, y: 200 }
+    const near = { x: 280, y: 200 }
+    const middle = { x: 310, y: 200 }
+    const edge = { x: 500, y: 200 }
+    const edgeDistance = screenEdgeDistanceInDirection(origin, near, 500, 400)
+    expect(edgeDistance).toBeCloseTo(250)
+    expect(stackHoldCountByDistance({ distance: 20, edgeDistance, maxCount: 52 })).toBe(1)
+    expect(stackHoldCountByDistance({ distance: 30, edgeDistance, maxCount: 52 })).toBe(2)
+    expect(stackHoldCountByDistance({ distance: 60, edgeDistance, maxCount: 52 })).toBe(9)
+    expect(stackHoldCountByDistance({ distance: 250, edgeDistance, maxCount: 52 })).toBe(52)
+    expect(screenEdgeDistanceInDirection(origin, middle, 500, 400)).toBeCloseTo(250)
+    expect(screenEdgeDistanceInDirection(origin, edge, 500, 400)).toBeCloseTo(250)
   })
 
   it('maps pointer direction to four radial hold-window sectors', () => {

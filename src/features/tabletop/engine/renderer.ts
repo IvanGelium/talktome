@@ -1664,9 +1664,7 @@ export class GraphicsContext {
         rotation: placement?.rotation ?? stack.rotation,
       }
       this.drawStack(ghostStack)
-      this.drawStackTint(ghostStack, ghostTint, placement
-        ? { x: 0, y: 0 }
-        : ghost.delta)
+      this.drawStackTint(ghostStack, ghostTint)
     }
 
     for (const chip of session.chips) {
@@ -1684,9 +1682,7 @@ export class GraphicsContext {
         rotation: placement?.rotation ?? chip.rotation,
       }
       this.drawChip(ghostChip)
-      this.drawChipTint(ghostChip, ghostTint, placement
-        ? { x: 0, y: 0 }
-        : ghost.delta)
+      this.drawChipTint(ghostChip, ghostTint)
     }
   }
 

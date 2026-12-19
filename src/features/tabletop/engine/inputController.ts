@@ -5,7 +5,7 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { PlacedChip, PlacedStack } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_START_MS, updateStackHoldCount } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, screenEdgeDistanceInDirection, STACK_HOLD_START_MS, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
 import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
@@ -36,10 +36,6 @@ interface StackHoldAction {
   originScreenY: number
   startedAt: number | null
   pointerId: number
-  charge: number
-  lastPointerScreenX: number
-  lastPointerScreenY: number
-  lastPointerTime: number
 }
 
 type HoldKind = 'item' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
@@ -187,12 +183,7 @@ export class TabletopInputController {
     const act = this.stackHoldAction
     if (!act)
       return
-    const now = performance.now()
-    act.startedAt = now
-    act.charge = 0
-    act.lastPointerScreenX = this.host.state.pointerScreen.x
-    act.lastPointerScreenY = this.host.state.pointerScreen.y
-    act.lastPointerTime = now
+    act.startedAt = performance.now()
     const popup = this.host.state.stackPopup
     popup.visible = true
     popup.mode = act.type === 'draw'
@@ -215,31 +206,21 @@ export class TabletopInputController {
     const rect = this.canvas.getBoundingClientRect()
     const sx = e.clientX - rect.left
     const sy = e.clientY - rect.top
-    const now = performance.now()
-    const dt = Math.max(1, Math.min(80, now - act.lastPointerTime))
-    const moved = Math.hypot(sx - act.lastPointerScreenX, sy - act.lastPointerScreenY)
-    const speed = moved / dt
-    const distance = Math.hypot(sx - act.originScreenX, sy - act.originScreenY)
+    const origin = { x: act.originScreenX, y: act.originScreenY }
+    const current = { x: sx, y: sy }
+    const distance = Math.hypot(current.x - origin.x, current.y - origin.y)
+    const edgeDistance = screenEdgeDistanceInDirection(origin, current, rect.width, rect.height)
     const popup = this.host.state.stackPopup
     if (act.type === 'draw') {
-      const next = updateStackHoldCount({
+      popup.count = stackHoldCountByDistance({
         distance,
-        speed,
+        edgeDistance,
         maxCount: act.maxCount,
-        charge: act.charge,
       })
-      act.charge = next.charge
-      popup.count = next.count
     }
     act.screenX = sx
     act.screenY = sy
-    act.lastPointerScreenX = sx
-    act.lastPointerScreenY = sy
-    act.lastPointerTime = now
-    popup.direction = resolveStackHoldDirection(
-      { x: act.originScreenX, y: act.originScreenY },
-      { x: sx, y: sy },
-    )
+    popup.direction = resolveStackHoldDirection(origin, current)
   }
 
   private clearHoldTimer(): void {
@@ -301,10 +282,6 @@ export class TabletopInputController {
       originScreenY: screenY,
       startedAt: null,
       pointerId: e.pointerId,
-      charge: 0,
-      lastPointerScreenX: screenX,
-      lastPointerScreenY: screenY,
-      lastPointerTime: performance.now(),
     }
     this.holdTimer = window.setTimeout(() => {
       this.holdTimer = null
