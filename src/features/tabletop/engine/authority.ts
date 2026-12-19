@@ -35,7 +35,8 @@ export function validateTabletopCommand(
             return t('tabletop.only_the_gm_can_move_fields')
         }
         else if (update.kind === 'frame') {
-          if (!isHost || !session.frames.some(frame => frame.instanceId === update.id))
+          const frame = session.frames.find(item => item.instanceId === update.id)
+          if (!frame || (!isHost && !frame.playersCanControl))
             return t('tabletop.only_the_gm_can_move_frames')
         }
         else if (update.kind === 'chip') {
@@ -57,7 +58,8 @@ export function validateTabletopCommand(
             return t('tabletop.only_the_gm_can_rotate_fields')
         }
         else if (update.kind === 'frame') {
-          if (!isHost || !session.frames.some(frame => frame.instanceId === update.id))
+          const frame = session.frames.find(item => item.instanceId === update.id)
+          if (!frame || (!isHost && !frame.playersCanControl))
             return t('tabletop.only_the_gm_can_rotate_frames')
         }
         else if (update.kind === 'chip') {
@@ -110,16 +112,31 @@ export function validateTabletopCommand(
         return t('tabletop.invalid_frame_content_type')
       if (typeof frame.isFlipped !== 'boolean')
         return t('tabletop.incorrect_frame_change')
+      if (typeof frame.playersCanControl !== 'boolean' || typeof frame.playersCanEdit !== 'boolean')
+        return t('tabletop.incorrect_frame_change')
       return null
     }
 
     case 'update_frame': {
-      if (!isHost)
-        return t('tabletop.only_the_gm_can_change_the_contents_of_the_frame')
       const frame = session.frames.find(item => item.instanceId === cmd.id)
       if (!frame)
         return t('tabletop.frame_not_found')
       const patch = cmd.patch
+      if (!isHost) {
+        if (patch && typeof patch === 'object'
+          && ('playersCanControl' in patch || 'playersCanEdit' in patch)) {
+          return t('tabletop.only_the_gm_can_change_the_contents_of_the_frame')
+        }
+        const keys = patch && typeof patch === 'object'
+          ? Object.keys(patch)
+          : []
+        const onlyFlip = keys.length > 0 && keys.every(key => key === 'isFlipped')
+        if (onlyFlip
+          ? !frame.playersCanControl
+          : !frame.playersCanEdit) {
+          return t('tabletop.only_the_gm_can_change_the_contents_of_the_frame')
+        }
+      }
       if (!patch || typeof patch !== 'object')
         return t('tabletop.incorrect_frame_change')
       if (patch.color !== undefined && (typeof patch.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(patch.color)))
@@ -131,6 +148,10 @@ export function validateTabletopCommand(
       if (patch.back !== undefined && !isValidFrameSide(patch.back))
         return t('tabletop.invalid_frame_content_type')
       if (patch.isFlipped !== undefined && typeof patch.isFlipped !== 'boolean')
+        return t('tabletop.incorrect_frame_change')
+      if (patch.playersCanControl !== undefined && typeof patch.playersCanControl !== 'boolean')
+        return t('tabletop.incorrect_frame_change')
+      if (patch.playersCanEdit !== undefined && typeof patch.playersCanEdit !== 'boolean')
         return t('tabletop.incorrect_frame_change')
       return null
     }

@@ -217,6 +217,10 @@ export interface TabletopFrame {
   front: TabletopFrameSide
   back: TabletopFrameSide
   isFlipped: boolean
+  /** Игроки могут перемещать, вращать и переворачивать фрейм. */
+  playersCanControl: boolean
+  /** Игроки могут редактировать содержимое фрейма. */
+  playersCanEdit: boolean
 }
 
 export interface PlacedChip {

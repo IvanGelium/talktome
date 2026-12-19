@@ -373,12 +373,12 @@ function isTextEditingTarget(target: EventTarget | null): boolean {
 }
 
 async function handleFramePaste(event: ClipboardEvent) {
-  if (event.defaultPrevented || framePasteBusy.value || !isHost.value)
+  if (event.defaultPrevented || framePasteBusy.value)
     return
   if (TtApp.state.activeTool !== 'hand')
     return
   const frame = selectedFrame.value
-  if (!frame || isTextEditingTarget(event.target))
+  if (!frame || isTextEditingTarget(event.target) || !TtApp.canEditFrame(frame))
     return
   const sideKey: 'front' | 'back' = frame.isFlipped ? 'back' : 'front'
   const data = event.clipboardData

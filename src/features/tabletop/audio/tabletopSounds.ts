@@ -324,6 +324,15 @@ export function playTabletopTakeToHandSound(delaySeconds = 0): void {
   })
 }
 
+export function playTabletopFrameFlipSound(delaySeconds = 0): void {
+  withAudio((ctx) => {
+    const start = ctx.currentTime + 0.008 + Math.max(0, delaySeconds)
+    cardRustle(ctx, start, 0.82, 0.05, 1.8)
+    cardRustle(ctx, start + 0.045, 1.1, 0.03, 1.4)
+    scheduleNoise(ctx, start + 0.01, 0.11, 1100, 0.55, 0.018)
+  })
+}
+
 function playMoveEntitiesSound(
   ctx: AudioContext,
   cmd: Extract<TabletopCommand, { type: 'move_entities' | 'rotate_entities' }>,

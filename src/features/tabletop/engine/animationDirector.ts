@@ -3,6 +3,7 @@ import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { ChipStackItem, HandItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
 import {
   playTabletopEntityLandingSound,
+  playTabletopFrameFlipSound,
   playTabletopTakeToHandSound,
 } from '@/features/tabletop/audio/tabletopSounds'
 
@@ -293,6 +294,8 @@ export class TabletopAnimationDirector {
       if (this.isShuffleCommand(cmd))
         this.enqueueShuffle(cmd.stackId, cmd.items.length, sessionBefore)
     }
+    if (cmd.type === 'update_frame' && typeof cmd.patch.isFlipped === 'boolean')
+      return this.enqueueFrameFlip(cmd, sessionBefore)
     return false
   }
 
@@ -620,6 +623,29 @@ export class TabletopAnimationDirector {
     if (types.length === 0)
       return false
     playTabletopEntityLandingSound(dominantType(types), FLIP_DURATION / 1000)
+    return true
+  }
+
+  private enqueueFrameFlip(
+    cmd: Extract<TabletopCommand, { type: 'update_frame' }>,
+    sessionBefore: TabletopSession,
+  ): boolean {
+    const frame = sessionBefore.frames.find(item => item.instanceId === cmd.id)
+    if (!frame || typeof cmd.patch.isFlipped !== 'boolean' || frame.isFlipped === cmd.patch.isFlipped)
+      return false
+    this.removeEntriesFor([cmd.id])
+    this.entries.push({
+      kind: 'flip',
+      id: cmd.id,
+      startTime: performance.now(),
+      duration: FLIP_DURATION,
+      startFlipped: frame.isFlipped,
+      endFlipped: cmd.patch.isFlipped,
+      axis: flipAxisFor(frame.size.x, frame.size.y),
+      baseY: frame.worldPos.y,
+      lift: 0.08,
+    })
+    playTabletopFrameFlipSound(FLIP_DURATION / 1000)
     return true
   }
 

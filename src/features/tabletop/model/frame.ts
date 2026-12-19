@@ -94,6 +94,8 @@ export function normalizeFrame(frame: TabletopFrame): TabletopFrame {
       ? back
       : createEmptyFrameSide(),
     isFlipped: raw.isFlipped === true,
+    playersCanControl: raw.playersCanControl === true,
+    playersCanEdit: raw.playersCanEdit === true,
   }
   const mutable = next as TabletopFrame & Record<string, unknown>
   delete mutable.contentType
@@ -103,8 +105,8 @@ export function normalizeFrame(frame: TabletopFrame): TabletopFrame {
   return next
 }
 
-export function getFrameSide(frame: TabletopFrame): TabletopFrameSide {
-  return frame.isFlipped ? frame.back : frame.front
+export function getFrameSide(frame: TabletopFrame, flipped = frame.isFlipped): TabletopFrameSide {
+  return flipped ? frame.back : frame.front
 }
 
 export function isValidFrameTextStyle(style: unknown): boolean {

@@ -1587,7 +1587,7 @@ export class GraphicsContext {
     gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(frame.color))
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
-    const side = getFrameSide(frame)
+    const side = getFrameSide(frame, transform?.isFlipped ?? frame.isFlipped)
     if (side.contentType === 'empty' || !side.imageAssetKey)
       return
     const cached = this.getOrRequestTexture(side.imageAssetKey)

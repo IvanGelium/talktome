@@ -149,9 +149,15 @@ export class TabletopInputController {
   }
 
   private isHitAllowed(hit: NonNullable<ReturnType<typeof hitTestTopEntity>>): boolean {
-    if (hit.kind === 'field' || hit.kind === 'frame')
-      return isGameMaster(this.host.state.session!, this.host.state.localPeerId)
-    return canInteractWithChip(this.host.state.session!, this.host.state.localPeerId, hit.item)
+    const session = this.host.state.session!
+    if (hit.kind === 'field')
+      return isGameMaster(session, this.host.state.localPeerId)
+    if (hit.kind === 'frame') {
+      return isGameMaster(session, this.host.state.localPeerId)
+        || hit.item.playersCanControl
+        || hit.item.playersCanEdit
+    }
+    return canInteractWithChip(session, this.host.state.localPeerId, hit.item)
   }
 
   private updateHoverFromEvent(e: PointerEvent): void {
@@ -622,9 +628,7 @@ export class TabletopInputController {
       const hit = this.hitTestTopAt(world, { ignoreLockedFields: true })
 
       if (hit) {
-        const allowed = hit.kind === 'field' || hit.kind === 'frame'
-          ? isGameMaster(this.host.state.session, this.host.state.localPeerId)
-          : canInteractWithChip(this.host.state.session, this.host.state.localPeerId, hit.item)
+        const allowed = this.isHitAllowed(hit)
 
         if (allowed) {
           this.pointerDownScreen = { x: screenX, y: screenY }
@@ -999,8 +1003,13 @@ export class TabletopInputController {
       const hits = hitTestBox(this.host.state.session, this.selectionBox.start, this.selectionBox.end)
       const allowedIds = hits
         .filter((h) => {
-          if (h.kind === 'field' || h.kind === 'frame')
+          if (h.kind === 'field')
             return isGameMaster(this.host.state.session!, this.host.state.localPeerId)
+          if (h.kind === 'frame') {
+            const frame = this.host.state.session!.frames.find(item => item.instanceId === h.id)
+            return isGameMaster(this.host.state.session!, this.host.state.localPeerId)
+              || Boolean(frame && (frame.playersCanControl || frame.playersCanEdit))
+          }
           const item = h.kind === 'chip'
             ? this.host.state.session!.chips.find(c => c.instanceId === h.id)
             : this.host.state.session!.stacks.find(s => s.instanceId === h.id)

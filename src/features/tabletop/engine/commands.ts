@@ -72,7 +72,7 @@ export type TabletopCommand
   | {
     type: 'update_frame'
     id: string
-    patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'isFlipped' | 'front' | 'back'>>
+    patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'isFlipped' | 'front' | 'back' | 'playersCanControl' | 'playersCanEdit'>>
   }
   | {
     type: 'remove_frame'

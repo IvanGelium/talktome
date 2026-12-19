@@ -2143,6 +2143,8 @@ class TabletopApplication {
       },
       back: createEmptyFrameSide(),
       isFlipped: false,
+      playersCanControl: false,
+      playersCanEdit: false,
     }
     this.state.contextMenu.visible = false
     void this.dispatch({ type: 'add_frame', frame }).then((applied) => {
@@ -2151,9 +2153,23 @@ class TabletopApplication {
     })
   }
 
-  updateFrame(id: string, patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'isFlipped' | 'front' | 'back'>>): void {
+  canControlFrame(frame: TabletopFrame): boolean {
     const session = this.state.session
-    if (!session || session.hostPeerId !== this.state.localPeerId)
+    if (!session)
+      return false
+    return session.hostPeerId === this.state.localPeerId || frame.playersCanControl
+  }
+
+  canEditFrame(frame: TabletopFrame): boolean {
+    const session = this.state.session
+    if (!session)
+      return false
+    return session.hostPeerId === this.state.localPeerId || frame.playersCanEdit
+  }
+
+  updateFrame(id: string, patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'isFlipped' | 'front' | 'back' | 'playersCanControl' | 'playersCanEdit'>>): void {
+    const session = this.state.session
+    if (!session)
       return
     void this.dispatch({ type: 'update_frame', id, patch })
   }
@@ -2170,7 +2186,7 @@ class TabletopApplication {
 
   async pasteFrameText(frameId: string, value: string, sideKey: TabletopFrameSideKey = 'front'): Promise<boolean> {
     const session = this.state.session
-    if (!session || session.hostPeerId !== this.state.localPeerId)
+    if (!session)
       return false
     const frame = session.frames.find(item => item.instanceId === frameId)
     if (!frame)
@@ -2203,7 +2219,7 @@ class TabletopApplication {
 
   async pasteFrameImage(frameId: string, file: Blob, sideKey: TabletopFrameSideKey = 'front'): Promise<boolean> {
     const session = this.state.session
-    if (!session || session.hostPeerId !== this.state.localPeerId)
+    if (!session)
       return false
     const frame = session.frames.find(item => item.instanceId === frameId)
     if (!frame)
@@ -2236,9 +2252,11 @@ class TabletopApplication {
     front: TabletopFrameSide,
     back: TabletopFrameSide,
     size?: Vec2,
+    color?: string,
+    flags?: Pick<TabletopFrame, 'playersCanControl' | 'playersCanEdit'>,
   ): Promise<boolean> {
     const session = this.state.session
-    if (!session || session.hostPeerId !== this.state.localPeerId)
+    if (!session)
       return false
     const frame = session.frames.find(item => item.instanceId === frameId)
     if (!frame)
@@ -2275,6 +2293,7 @@ class TabletopApplication {
         ...(size
           ? { size }
           : {}),
+        ...(flags || {}),
       },
     })
     return Boolean(applied)

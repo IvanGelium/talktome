@@ -338,14 +338,19 @@ function selectRulerShape(shape: RulerShape) {
 
         <template v-else-if="menu.inspectedTarget.kind === 'frame'">
           <UiButton
-            v-if="TtApp.state.session?.hostPeerId === TtApp.state.localPeerId"
+            v-if="TtApp.canEditFrame(menu.inspectedTarget.item)"
             theme="tabletop"
             class="menu-btn"
             @click="TtApp.state.editingFrameId = menu.inspectedTarget.id; menu.visible = false"
           >
             {{ t('tabletop.edit_frame') }}
           </UiButton>
-          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.flipSelected()">
+          <UiButton
+            v-if="TtApp.canControlFrame(menu.inspectedTarget.item)"
+            theme="tabletop"
+            class="menu-btn"
+            @click="TtApp.flipSelected()"
+          >
             {{ t('tabletop.flip_frame') }}
           </UiButton>
         </template>
@@ -370,7 +375,7 @@ function selectRulerShape(shape: RulerShape) {
           </UiButton>
         </template>
 
-        <template v-if="menu.inspectedTarget.kind !== 'stack'">
+        <template v-if="menu.inspectedTarget.kind !== 'stack' && (menu.inspectedTarget.kind !== 'frame' || TtApp.canControlFrame(menu.inspectedTarget.item))">
           <div class="menu-divider" />
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
             {{ t('tabletop.move_m') }}

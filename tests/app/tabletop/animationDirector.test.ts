@@ -1,12 +1,49 @@
 import { describe, expect, it, vi } from 'vitest'
-import { playTabletopEntityLandingSound, playTabletopTakeToHandSound } from '@/features/tabletop/audio/tabletopSounds'
+import { playTabletopEntityLandingSound, playTabletopFrameFlipSound, playTabletopTakeToHandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
 import { makeSession, makeStack } from './fixtures'
 
 vi.mock('@/features/tabletop/audio/tabletopSounds', () => ({
   playTabletopEntityLandingSound: vi.fn(),
+  playTabletopFrameFlipSound: vi.fn(),
   playTabletopTakeToHandSound: vi.fn(),
 }))
+
+function addFrame(session: ReturnType<typeof makeSession>, id: string, size: { x: number, y: number }) {
+  session.frames.push({
+    instanceId: id,
+    entityType: 'frame',
+    name: 'Frame',
+    worldPos: { x: 4, y: 5 },
+    size,
+    rotation: 0,
+    zIndex: 0,
+    color: '#f2ead8',
+    front: {
+      contentType: 'text',
+      text: '',
+      textStyle: {
+        fontFamily: 'system-ui',
+        fontSize: 20,
+        color: '#111111',
+        align: 'left',
+      },
+    },
+    back: {
+      contentType: 'empty',
+      text: '',
+      textStyle: {
+        fontFamily: 'system-ui',
+        fontSize: 20,
+        color: '#111111',
+        align: 'left',
+      },
+    },
+    isFlipped: false,
+    playersCanControl: false,
+    playersCanEdit: false,
+  })
+}
 
 describe('stack movement animation', () => {
   it('moves a card stack with chip easing, duration and landing sound', () => {
@@ -68,6 +105,34 @@ describe('stack movement animation', () => {
     expect(director.getFrame(1110).ghosts[0]?.transform).toMatchObject({ x: 2.5, y: 1 })
     expect(playTabletopTakeToHandSound).toHaveBeenCalled()
     expect(director.getFrame(1221).ghosts).toHaveLength(0)
+    now.mockRestore()
+  })
+
+  it('flips a frame around its long axis with a paper rustle', () => {
+    const director = new TabletopAnimationDirector()
+    const session = makeSession()
+    addFrame(session, 'portrait-frame', { x: 8, y: 11 })
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+
+    expect(director.enqueueCommand({
+      type: 'update_frame',
+      id: 'portrait-frame',
+      patch: { isFlipped: true },
+    }, session)).toBe(true)
+    const portrait = director.getFrame(1080).transforms.get('portrait-frame')
+    expect(portrait?.scaleX).toBeLessThan(1)
+    expect(portrait?.scaleY).toBeUndefined()
+    expect(playTabletopFrameFlipSound).toHaveBeenCalledWith(expect.any(Number))
+
+    addFrame(session, 'landscape-frame', { x: 11, y: 8 })
+    expect(director.enqueueCommand({
+      type: 'update_frame',
+      id: 'landscape-frame',
+      patch: { isFlipped: true },
+    }, session)).toBe(true)
+    const landscape = director.getFrame(1080).transforms.get('landscape-frame')
+    expect(landscape?.scaleY).toBeLessThan(1)
+    expect(landscape?.scaleX).toBeUndefined()
     now.mockRestore()
   })
 

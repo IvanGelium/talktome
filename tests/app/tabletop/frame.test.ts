@@ -23,6 +23,8 @@ function makeFrame(id = 'frame-1', patch: Partial<TabletopFrame> = {}): Tabletop
     },
     back: createEmptyFrameSide(),
     isFlipped: false,
+    playersCanControl: false,
+    playersCanEdit: false,
     ...patch,
   }
 }
@@ -129,6 +131,82 @@ describe('frame commands', () => {
     })).toContain('только мастер')
     expect(validateTabletopCommand(session, 'guest', { type: 'remove_frame', instanceId: frame.instanceId }))
       .toContain('только мастер')
+  })
+
+  it('grants player control and editing only through the matching flags', () => {
+    const session = sessionWithGuest()
+    const frame = makeFrame('frame-player')
+    applyCommandToSession(session, { type: 'add_frame', frame })
+    const stored = session.frames[0]!
+
+    stored.playersCanControl = true
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'move_entities',
+      updates: [
+        {
+          id: 'frame-player',
+          kind: 'frame',
+          x: 1,
+          y: 2,
+        },
+      ],
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'rotate_entities',
+      updates: [
+        { id: 'frame-player', kind: 'frame', rotation: 45 },
+      ],
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'update_frame',
+      id: 'frame-player',
+      patch: { isFlipped: true },
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'update_frame',
+      id: 'frame-player',
+      patch: {
+        front: {
+          contentType: 'text',
+          text: 'edit',
+          textStyle: { ...DEFAULT_FRAME_TEXT_STYLE },
+        },
+      },
+    })).toContain('только мастер')
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'update_frame',
+      id: 'frame-player',
+      patch: { playersCanEdit: true },
+    })).toContain('только мастер')
+
+    stored.playersCanControl = false
+    stored.playersCanEdit = true
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'update_frame',
+      id: 'frame-player',
+      patch: {
+        front: {
+          contentType: 'text',
+          text: 'edited by player',
+          textStyle: { ...DEFAULT_FRAME_TEXT_STYLE },
+        },
+      },
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'move_entities',
+      updates: [
+        {
+          id: 'frame-player',
+          kind: 'frame',
+          x: 1,
+          y: 2,
+        },
+      ],
+    })).toContain('только мастер')
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'remove_frame',
+      instanceId: 'frame-player',
+    })).toContain('только мастер')
   })
 
   it('applies frame lifecycle, inverse undo, and transform commands', () => {

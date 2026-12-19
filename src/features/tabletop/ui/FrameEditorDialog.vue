@@ -5,6 +5,7 @@ import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
+import UiToggle from '@/components/ui/UiToggle.vue'
 import { useToast } from '@/composables/useToast'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { createEmptyFrameSide, FRAME_FONT_FAMILIES, FRAME_TEXT_MAX_LENGTH, isFrameSize } from '@/features/tabletop/model/frame'
@@ -21,11 +22,15 @@ const draft = reactive({
   front: createEmptyFrameSide(),
   back: createEmptyFrameSide(),
   size: { x: 8, y: 11 },
+  color: '#f2ead8',
+  playersCanControl: false,
+  playersCanEdit: false,
 })
 
 const frame = computed(() => TtApp.state.session?.frames.find(
   item => item.instanceId === TtApp.state.editingFrameId,
 ) ?? null)
+const isHost = computed(() => Boolean(TtApp.state.session && TtApp.state.session.hostPeerId === TtApp.state.localPeerId))
 const open = computed({
   get: () => Boolean(frame.value),
   set: (value: boolean) => {
@@ -80,6 +85,9 @@ watch(() => TtApp.state.editingFrameId, (id) => {
   draft.front = cloneSide(current.front)
   draft.back = cloneSide(current.back)
   draft.size = { ...current.size }
+  draft.color = current.color
+  draft.playersCanControl = current.playersCanControl
+  draft.playersCanEdit = current.playersCanEdit
   activeSide.value = 'front'
 }, { immediate: true })
 
@@ -161,6 +169,10 @@ async function save() {
       draft.front,
       draft.back,
       { ...draft.size },
+      draft.color,
+      isHost.value
+        ? { playersCanControl: draft.playersCanControl, playersCanEdit: draft.playersCanEdit }
+        : undefined,
     )
     if (!applied) {
       toast.show(t('tabletop.failed_to_save_frame'), 'error')
@@ -216,6 +228,25 @@ async function save() {
           <span class="field-label">{{ t('tabletop.frame_height') }}</span>
           <input v-model.number="draft.size.y" type="number" min="1" max="200" step="1" class="num-input">
         </label>
+      </div>
+
+      <div v-if="isHost" class="frame-editor__flags">
+        <label class="frame-editor__flag">
+          <span class="field-label">{{ t('tabletop.frame_players_can_control') }}</span>
+          <UiToggle v-model="draft.playersCanControl" theme="tabletop" />
+        </label>
+        <label class="frame-editor__flag">
+          <span class="field-label">{{ t('tabletop.frame_players_can_edit') }}</span>
+          <UiToggle v-model="draft.playersCanEdit" theme="tabletop" />
+        </label>
+        <div class="empty-hint">
+          {{ t('tabletop.frame_players_flags_hint') }}
+        </div>
+      </div>
+
+      <div class="color-row">
+        <span class="field-label">{{ t('tabletop.frame_color') }}</span>
+        <input v-model="draft.color" type="color" class="color-picker">
       </div>
 
       <label class="field-group">
@@ -362,6 +393,22 @@ async function save() {
   color: var(--tt-accent);
   border-color: var(--tt-accent);
   background-color: var(--tt-accent-soft);
+}
+
+.frame-editor__flags {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.frame-editor__flag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
 }
 
 .frame-editor__textarea {
