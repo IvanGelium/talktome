@@ -75,6 +75,8 @@ export interface TabletopDrawingBrushSettings {
   size: number
   hardness: number
   opacity: number
+  /** Сила входного сглаживания движения кисти: 0 — выключено, 1 — максимум. */
+  stabilization?: number
 }
 
 export interface TabletopDrawingStroke {
@@ -97,12 +99,18 @@ export interface TabletopDrawingMove {
   points: Vec2[]
   dx: number
   dy: number
+  /** Поворот вокруг центра рамки выделения, радианы. */
+  rotation?: number
+  /** Равномерный масштаб вокруг центра рамки. */
+  scale?: number
 }
 
 export type TabletopDrawingOperation = TabletopDrawingStroke | TabletopDrawingMove
 
 export interface TabletopDrawingDocument {
   operations: TabletopDrawingOperation[]
+  /** Стек redo по автору; новое собственное действие очищает свой стек. */
+  redoStacks: Record<string, string[]>
 }
 
 export const TABLETOP_MAX_PLAYERS = 10

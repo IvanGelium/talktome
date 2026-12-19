@@ -10,6 +10,7 @@ export type TabletopActionId
     | 'group_stack'
     | 'select_all'
     | 'undo'
+    | 'redo'
     | 'toggle_fullscreen'
     | 'cancel_action'
 
@@ -30,6 +31,8 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   'Meta+KeyA': 'select_all',
   'Ctrl+KeyZ': 'undo',
   'Meta+KeyZ': 'undo', // Cmd+Z для macOS
+  'Ctrl+Shift+KeyZ': 'redo',
+  'Meta+Shift+KeyZ': 'redo',
   'F11': 'toggle_fullscreen',
   'Escape': 'cancel_action',
 }

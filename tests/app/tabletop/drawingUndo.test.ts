@@ -1,6 +1,7 @@
 import type { TabletopDrawingStroke } from '@/features/tabletop/types/session'
 import { describe, expect, it } from 'vitest'
 import {
+  canRedoDrawingOperation,
   canUndoDrawingOperation,
   DRAWING_UNDO_DEPTH,
   DRAWING_UNDO_WINDOW,
@@ -76,5 +77,29 @@ describe('per-author drawing undo', () => {
     applyCommandToSession(session, { type: 'undo_drawing_operation', operationId: stroke.id })
     expect(stroke.undone).toBe(true)
     expect(canUndoDrawingOperation(session.drawing.operations, 'guest', stroke.id)).toBe(false)
+  })
+
+  it('redoes the last undone operation and clears redo history after a new action', () => {
+    const session = createDefaultSession('host')
+    const guest = session.playerSlots[1]!
+    guest.peerId = 'guest'
+    const first = makeStroke('a1', 'guest')
+    const second = makeStroke('a2', 'guest')
+    session.drawing.operations.push(first, second)
+
+    applyCommandToSession(session, { type: 'undo_drawing_operation', operationId: second.id })
+    expect(canRedoDrawingOperation(session.drawing.operations, session.drawing.redoStacks, 'guest', second.id)).toBe(true)
+    expect(canRedoDrawingOperation(session.drawing.operations, session.drawing.redoStacks, 'guest', first.id)).toBe(false)
+    applyCommandToSession(session, { type: 'redo_drawing_operation', operationId: second.id })
+    expect(second.undone).not.toBe(true)
+    expect(session.drawing.redoStacks.guest).toEqual([])
+
+    applyCommandToSession(session, { type: 'undo_drawing_operation', operationId: second.id })
+    expect(session.drawing.redoStacks.guest).toEqual(['a2'])
+    applyCommandToSession(session, {
+      type: 'draw_stroke',
+      stroke: makeStroke('a3', 'guest'),
+    })
+    expect(session.drawing.redoStacks.guest).toEqual([])
   })
 })

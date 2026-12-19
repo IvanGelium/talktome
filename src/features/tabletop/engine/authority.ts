@@ -1,6 +1,6 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
-import { canUndoDrawingOperation, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
+import { canRedoDrawingOperation, canUndoDrawingOperation, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
@@ -163,6 +163,10 @@ export function validateTabletopCommand(
           return 'Некорректная жёсткость кисти'
         if (!Number.isFinite(brush.opacity) || brush.opacity < 0 || brush.opacity > 1)
           return 'Некорректная прозрачность кисти'
+        if (brush.stabilization !== undefined
+          && (!Number.isFinite(brush.stabilization) || brush.stabilization < 0 || brush.stabilization > 1)) {
+          return 'Некорректная стабилизация кисти'
+        }
       }
       if (!Number.isInteger(stroke.seed) || stroke.seed < 0 || stroke.seed > 0xFFFFFFFF)
         return 'Некорректный seed штриха'
@@ -222,6 +226,14 @@ export function validateTabletopCommand(
         return 'Действие не найдено'
       if (!canUndoDrawingOperation(session.drawing.operations, actorPeerId, cmd.operationId))
         return 'Это действие уже нельзя отменить'
+      return null
+    }
+
+    case 'redo_drawing_operation': {
+      if (!session.drawing.operations.some(operation => operation.id === cmd.operationId))
+        return 'Действие не найдено'
+      if (!canRedoDrawingOperation(session.drawing.operations, session.drawing.redoStacks, actorPeerId, cmd.operationId))
+        return 'Это действие уже нельзя повторить'
       return null
     }
 

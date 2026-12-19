@@ -1284,6 +1284,11 @@ export class GraphicsContext {
     cssWidth: number,
     cssHeight: number,
     points: readonly { x: number, y: number }[],
+    handles?: {
+      frame: readonly { x: number, y: number }[] | null
+      scaleHandles: readonly { x: number, y: number }[]
+      rotateHandle: { x: number, y: number } | null
+    },
   ) {
     if (points.length < 2)
       return
@@ -1295,11 +1300,12 @@ export class GraphicsContext {
     gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
     gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
     gl.uniform1i(this.solidUniforms.u_shape, 0)
-    gl.uniform4fv(this.solidUniforms.u_color, [0.32, 0.68, 0.98, 0.95])
-    const thickness = Math.max(2 / Math.max(camera.zoom, 0.01), 0.03)
-    for (let i = 0; i < points.length; i++) {
-      const a = points[i]!
-      const b = points[(i + 1) % points.length]!
+
+    const toWorld = (point: { x: number, y: number }) => ({
+      x: point.x * session.worldSize.x,
+      y: point.y * session.worldSize.y,
+    })
+    const drawSegment = (a: { x: number, y: number }, b: { x: number, y: number }, thickness: number): void => {
       const x1 = a.x * session.worldSize.x
       const y1 = a.y * session.worldSize.y
       const x2 = b.x * session.worldSize.x
@@ -1308,11 +1314,52 @@ export class GraphicsContext {
       const dy = y2 - y1
       const length = Math.hypot(dx, dy)
       if (length < 1e-4)
-        continue
+        return
       const width = length + thickness
       gl.uniform2f(this.solidUniforms.u_rectPos, (x1 + x2) / 2 - width / 2, (y1 + y2) / 2 - thickness / 2)
       gl.uniform2f(this.solidUniforms.u_rectSize, width, thickness)
       gl.uniform1f(this.solidUniforms.u_rectRot, Math.atan2(dy, dx))
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+
+    const zoom = Math.max(camera.zoom, 0.01)
+    const thickness = Math.max(2 / zoom, 0.03)
+    if (handles?.frame && handles.frame.length >= 2) {
+      gl.uniform4fv(this.solidUniforms.u_color, [0.32, 0.68, 0.98, 0.35])
+      for (let i = 0; i < handles.frame.length; i++)
+        drawSegment(handles.frame[i]!, handles.frame[(i + 1) % handles.frame.length]!, Math.max(1 / zoom, 0.02))
+    }
+
+    gl.uniform4fv(this.solidUniforms.u_color, [0.32, 0.68, 0.98, 0.95])
+    for (let i = 0; i < points.length; i++)
+      drawSegment(points[i]!, points[(i + 1) % points.length]!, thickness)
+
+    if (handles?.rotateHandle) {
+      const frame = handles.frame
+      if (frame && frame.length >= 2) {
+        const topCenter = {
+          x: (frame[0]!.x + frame[1]!.x) / 2,
+          y: (frame[0]!.y + frame[1]!.y) / 2,
+        }
+        gl.uniform4fv(this.solidUniforms.u_color, [1, 0.72, 0.28, 0.75])
+        drawSegment(topCenter, handles.rotateHandle, Math.max(1.5 / zoom, 0.03))
+      }
+    }
+
+    const squareSize = 9 / zoom
+    gl.uniform1f(this.solidUniforms.u_rectRot, 0)
+    gl.uniform4fv(this.solidUniforms.u_color, [0.32, 0.68, 0.98, 1])
+    for (const handle of handles?.scaleHandles ?? []) {
+      const world = toWorld(handle)
+      gl.uniform2f(this.solidUniforms.u_rectPos, world.x - squareSize / 2, world.y - squareSize / 2)
+      gl.uniform2f(this.solidUniforms.u_rectSize, squareSize, squareSize)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+    if (handles?.rotateHandle) {
+      const world = toWorld(handles.rotateHandle)
+      gl.uniform4fv(this.solidUniforms.u_color, [1, 0.72, 0.28, 1])
+      gl.uniform2f(this.solidUniforms.u_rectPos, world.x - squareSize / 2, world.y - squareSize / 2)
+      gl.uniform2f(this.solidUniforms.u_rectSize, squareSize, squareSize)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
   }

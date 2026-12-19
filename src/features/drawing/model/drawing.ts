@@ -11,6 +11,7 @@ export const DEFAULT_DRAWING_BRUSH: TabletopDrawingBrushSettings = {
   size: 16,
   hardness: 0.8,
   opacity: 1,
+  stabilization: 0.2,
 }
 
 /** Максимум последних собственных действий, которые вообще доступны для undo. */
@@ -19,7 +20,7 @@ export const DRAWING_UNDO_DEPTH = 30
 export const DRAWING_UNDO_WINDOW = 100
 
 export function createDrawingDocument(): TabletopDrawingDocument {
-  return { operations: [] }
+  return { operations: [], redoStacks: {} }
 }
 
 export function normalizeDrawingDocument(
@@ -27,13 +28,17 @@ export function normalizeDrawingDocument(
 ): TabletopDrawingDocument {
   if (!document)
     return createDrawingDocument()
-  if (Array.isArray(document.operations))
+  if (Array.isArray(document.operations)) {
+    if (!document.redoStacks || typeof document.redoStacks !== 'object')
+      document.redoStacks = {}
     return document
+  }
   // Совместимость с сессиями, сохранёнными до появления lasso-операций.
   const legacy = document as unknown as { strokes?: Array<TabletopDrawingStroke & { kind?: 'stroke' }> }
   if (Array.isArray(legacy.strokes)) {
     return {
       operations: legacy.strokes.map(stroke => ({ ...stroke, kind: 'stroke' as const })),
+      redoStacks: {},
     }
   }
   return createDrawingDocument()
@@ -109,4 +114,42 @@ export function hexToHsv(hex: string): { h: number, s: number, v: number } {
       : delta / max,
     v: max,
   }
+}
+
+function countActiveOperationsAfter(operations: readonly TabletopDrawingOperation[], index: number): number {
+  let count = 0
+  for (let i = index + 1; i < operations.length; i++) {
+    if (!operations[i]!.undone)
+      count++
+  }
+  return count
+}
+
+export function getDrawingRedoCandidate(
+  operations: readonly TabletopDrawingOperation[],
+  redoStacks: Record<string, string[]> | undefined,
+  peerId: string,
+): TabletopDrawingOperation | null {
+  const stack = redoStacks?.[peerId]
+  const id = stack?.[stack.length - 1]
+  if (!id)
+    return null
+  const index = operations.findIndex(operation => operation.id === id)
+  if (index < 0)
+    return null
+  const operation = operations[index]!
+  if (operation.authorPeerId !== peerId || !operation.undone)
+    return null
+  return countActiveOperationsAfter(operations, index) <= DRAWING_UNDO_WINDOW
+    ? operation
+    : null
+}
+
+export function canRedoDrawingOperation(
+  operations: readonly TabletopDrawingOperation[],
+  redoStacks: Record<string, string[]> | undefined,
+  peerId: string,
+  operationId: string,
+): boolean {
+  return getDrawingRedoCandidate(operations, redoStacks, peerId)?.id === operationId
 }

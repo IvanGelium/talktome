@@ -148,6 +148,10 @@ export type TabletopCommand
     operationId: string
   }
   | {
+    type: 'redo_drawing_operation'
+    operationId: string
+  }
+  | {
     type: 'merge_into_stack'
     targetStackId: string
     removedChipIds: string[]
@@ -581,18 +585,42 @@ export function applyCommandToSession(
 
     case 'draw_stroke': {
       session.drawing.operations.push(cmd.stroke)
+      if (cmd.stroke.authorPeerId)
+        session.drawing.redoStacks[cmd.stroke.authorPeerId] = []
       break
     }
 
     case 'move_drawing_selection': {
       session.drawing.operations.push(cmd.operation)
+      if (cmd.operation.authorPeerId)
+        session.drawing.redoStacks[cmd.operation.authorPeerId] = []
       break
     }
 
     case 'undo_drawing_operation': {
       const operation = session.drawing.operations.find(item => item.id === cmd.operationId)
-      if (operation)
+      if (operation) {
         operation.undone = true
+        if (operation.authorPeerId) {
+          const stack = session.drawing.redoStacks[operation.authorPeerId] ?? []
+          if (stack[stack.length - 1] !== operation.id)
+            stack.push(operation.id)
+          session.drawing.redoStacks[operation.authorPeerId] = stack
+        }
+      }
+      break
+    }
+
+    case 'redo_drawing_operation': {
+      const operation = session.drawing.operations.find(item => item.id === cmd.operationId)
+      if (operation) {
+        const stack = operation.authorPeerId
+          ? session.drawing.redoStacks[operation.authorPeerId]
+          : undefined
+        if (stack?.[stack.length - 1] === operation.id)
+          stack.pop()
+        operation.undone = false
+      }
       break
     }
 

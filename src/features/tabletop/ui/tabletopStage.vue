@@ -37,6 +37,8 @@ const pendingSessionLoad = ref<TabletopSession | null>(null)
 const callStore = useCallStore()
 const userStore = useUserStore()
 const toast = useToast()
+const gameInterfaceVisible = computed(() => TtApp.state.activeTool === 'hand')
+const artInterfaceVisible = computed(() => TtApp.state.activeTool === 'paint')
 const isHost = computed(() => {
   const session = TtApp.state.session
   return Boolean(session && session.hostPeerId === userStore.profile.value?.id)
@@ -85,7 +87,7 @@ function formatSessionDate(timestamp: number): string {
   })
 }
 
-function setBrushNumber(field: 'size' | 'hardness' | 'opacity', event: Event) {
+function setBrushNumber(field: 'size' | 'hardness' | 'opacity' | 'stabilization', event: Event) {
   const input = event.target as HTMLInputElement
   const value = Number(input.value)
   if (!Number.isFinite(value))
@@ -362,7 +364,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       Ожидание состояния стола…
     </div>
 
-    <div v-if="TtApp.state.session" class="tabletop-topbar">
+    <div v-if="TtApp.state.session && gameInterfaceVisible" class="tabletop-topbar">
       <button
         v-if="isHost"
         type="button"
@@ -384,90 +386,159 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     </div>
 
     <div
-      v-if="TtApp.state.session && TtApp.state.activeTool === 'paint'"
-      class="drawing-toolbar"
-      @pointerdown.stop
+      v-if="TtApp.state.session && artInterfaceVisible"
+      class="artist-interface"
     >
-      <div class="drawing-toolbar__tools" role="group" aria-label="Инструменты рисования">
-        <button
-          type="button"
-          class="drawing-tool"
-          :class="{ 'drawing-tool--active': TtApp.state.drawingTool === 'pencil' }"
-          @click="TtApp.setDrawingTool('pencil')"
-        >
-          Карандаш
-        </button>
-        <button
-          type="button"
-          class="drawing-tool"
-          :class="{ 'drawing-tool--active': TtApp.state.drawingTool === 'eraser' }"
-          @click="TtApp.setDrawingTool('eraser')"
-        >
-          Ластик
-        </button>
-        <button
-          type="button"
-          class="drawing-tool"
-          :class="{ 'drawing-tool--active': TtApp.state.drawingTool === 'lasso' }"
-          @click="TtApp.setDrawingTool('lasso')"
-        >
-          Лассо
-        </button>
-      </div>
+      <aside class="artist-dock artist-dock--left" @pointerdown.stop>
+        <div class="artist-dock__head">
+          <strong>Художник</strong>
+          <button
+            type="button"
+            class="artist-exit"
+            title="К игровому столу (1)"
+            @click="TtApp.setActiveTool('hand')"
+          >
+            К столу
+          </button>
+        </div>
 
-      <label class="drawing-toolbar__field drawing-toolbar__color">
-        <span>Цвет</span>
-        <input
-          type="color"
-          :value="TtApp.state.drawingBrush.color"
-          :disabled="TtApp.state.drawingTool !== 'pencil'"
-          @input="setBrushColor"
-        >
-      </label>
-      <span class="drawing-toolbar__divider" />
-      <label class="drawing-toolbar__field">
-        <span>Размер</span>
-        <input
-          type="range"
-          :min="MIN_DRAWING_BRUSH_SIZE"
-          :max="MAX_DRAWING_BRUSH_SIZE"
-          step="1"
-          :value="TtApp.state.drawingBrush.size"
-          @input="setBrushNumber('size', $event)"
-        >
-        <span class="drawing-toolbar__value">{{ Math.round(TtApp.state.drawingBrush.size) }}</span>
-      </label>
-      <label class="drawing-toolbar__field">
-        <span>Жёсткость</span>
-        <input
-          type="range"
-          min="0"
-          max="1"
-          step="0.05"
-          :value="TtApp.state.drawingBrush.hardness"
-          @input="setBrushNumber('hardness', $event)"
-        >
-        <span class="drawing-toolbar__value">{{ Math.round(TtApp.state.drawingBrush.hardness * 100) }}%</span>
-      </label>
-      <label class="drawing-toolbar__field">
-        <span>Непрозрачность</span>
-        <input
-          type="range"
-          min="0.05"
-          max="1"
-          step="0.05"
-          :value="TtApp.state.drawingBrush.opacity"
-          @input="setBrushNumber('opacity', $event)"
-        >
-        <span class="drawing-toolbar__value">{{ Math.round(TtApp.state.drawingBrush.opacity * 100) }}%</span>
-      </label>
-      <span v-if="TtApp.state.drawingTool === 'lasso'" class="drawing-toolbar__hint">
-        Обведите область, затем потяните за неё
-      </span>
+        <div class="artist-section-label">
+          Инструмент
+        </div>
+        <div class="artist-tool-grid" role="group" aria-label="Инструменты рисования">
+          <button
+            type="button"
+            class="artist-tool"
+            :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'pencil' }"
+            @click="TtApp.setDrawingTool('pencil')"
+          >
+            Карандаш
+          </button>
+          <button
+            type="button"
+            class="artist-tool"
+            :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'eraser' }"
+            @click="TtApp.setDrawingTool('eraser')"
+          >
+            Ластик
+          </button>
+          <button
+            type="button"
+            class="artist-tool"
+            :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'lasso' }"
+            @click="TtApp.setDrawingTool('lasso')"
+          >
+            Лассо
+          </button>
+          <button
+            type="button"
+            class="artist-tool"
+            :class="{ 'artist-tool--active': TtApp.state.drawingTool === 'eyedropper' }"
+            title="Взять цвет с рисунка"
+            @click="TtApp.setDrawingTool('eyedropper')"
+          >
+            Пипетка
+          </button>
+        </div>
+
+        <div class="artist-section-label">
+          Цвет и кисть
+        </div>
+        <label class="artist-field artist-field--color">
+          <span>Цвет</span>
+          <span class="artist-color-row">
+            <input
+              type="color"
+              :value="TtApp.state.drawingBrush.color"
+              :disabled="TtApp.state.drawingTool !== 'pencil'"
+              @input="setBrushColor"
+            >
+            <code>{{ TtApp.state.drawingBrush.color.toUpperCase() }}</code>
+          </span>
+        </label>
+        <label class="artist-field">
+          <span>Размер <b>{{ Math.round(TtApp.state.drawingBrush.size) }}</b></span>
+          <input
+            type="range"
+            :min="MIN_DRAWING_BRUSH_SIZE"
+            :max="MAX_DRAWING_BRUSH_SIZE"
+            step="1"
+            :value="TtApp.state.drawingBrush.size"
+            :disabled="TtApp.state.drawingTool === 'lasso'"
+            @input="setBrushNumber('size', $event)"
+          >
+        </label>
+        <label class="artist-field">
+          <span>Жёсткость <b>{{ Math.round(TtApp.state.drawingBrush.hardness * 100) }}%</b></span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            :value="TtApp.state.drawingBrush.hardness"
+            :disabled="TtApp.state.drawingTool === 'lasso'"
+            @input="setBrushNumber('hardness', $event)"
+          >
+        </label>
+        <label class="artist-field">
+          <span>Непрозрачность <b>{{ Math.round(TtApp.state.drawingBrush.opacity * 100) }}%</b></span>
+          <input
+            type="range"
+            min="0.05"
+            max="1"
+            step="0.05"
+            :value="TtApp.state.drawingBrush.opacity"
+            :disabled="TtApp.state.drawingTool === 'lasso'"
+            @input="setBrushNumber('opacity', $event)"
+          >
+        </label>
+        <label class="artist-field">
+          <span>Стабилизация <b>{{ Math.round((TtApp.state.drawingBrush.stabilization ?? 0) * 100) }}%</b></span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            :value="TtApp.state.drawingBrush.stabilization ?? 0"
+            :disabled="TtApp.state.drawingTool === 'lasso'"
+            @input="setBrushNumber('stabilization', $event)"
+          >
+        </label>
+
+        <div v-if="TtApp.state.drawingTool === 'lasso'" class="artist-hint">
+          Обведите область. Затем тяните внутри — перемещение, за угловые ручки — масштаб,
+          за оранжевую ручку — поворот.
+        </div>
+      </aside>
+
+      <aside class="artist-dock artist-dock--right" @pointerdown.stop>
+        <div class="artist-section-label">
+          История
+        </div>
+        <div class="artist-history">
+          <button type="button" class="artist-action" title="Отменить (Ctrl/Cmd+Z)" @click="TtApp.undo()">
+            Отменить
+          </button>
+          <button type="button" class="artist-action" title="Повторить (Ctrl/Cmd+Shift+Z)" @click="TtApp.redo()">
+            Повторить
+          </button>
+        </div>
+
+        <div class="artist-section-label">
+          Слои
+        </div>
+        <div class="artist-layer artist-layer--active">
+          <span class="artist-layer__swatch" />
+          <span>Рисунок</span>
+        </div>
+        <div class="artist-note">
+          Один слой. Многослойность добавим следующим этапом.
+        </div>
+      </aside>
     </div>
 
     <aside
-      v-if="TtApp.state.session && isHost"
+      v-if="TtApp.state.session && isHost && gameInterfaceVisible"
       class="master-drawer"
       :class="{ 'master-drawer--open': showSettings }"
     >
@@ -1020,7 +1091,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
         </div>
       </div>
     </aside>
-    <TabletopPlayerStrip v-if="TtApp.state.session" />
+    <TabletopPlayerStrip v-if="TtApp.state.session && gameInterfaceVisible" />
     <UiDialog
       v-model="loadConfirmOpen"
       theme="tabletop"
@@ -1041,9 +1112,9 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
         </div>
       </div>
     </UiDialog>
-    <HandTray />
-    <DicePanel />
-    <ChipBattleInspector />
+    <HandTray v-if="gameInterfaceVisible" />
+    <DicePanel v-if="gameInterfaceVisible" />
+    <ChipBattleInspector v-if="gameInterfaceVisible" />
     <TabletopContextMenu />
   </div>
 </template>
@@ -1074,18 +1145,24 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   cursor: crosshair;
 }
 
-.drawing-toolbar {
+.artist-interface {
   position: absolute;
-  top: 52px;
-  left: 50%;
+  inset: 0;
   z-index: 27;
+  pointer-events: none;
+}
+
+.artist-dock {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  max-width: min(940px, calc(100% - 24px));
-  padding: 7px 10px;
-  transform: translateX(-50%);
+  flex-direction: column;
+  gap: 8px;
+  width: 220px;
+  padding: 10px;
+  overflow-y: auto;
+  pointer-events: auto;
   background-color: color-mix(in srgb, var(--tt-surface) 92%, transparent);
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-md);
@@ -1094,45 +1171,94 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   font-size: var(--text-xs);
 }
 
-.drawing-toolbar__tools {
-  display: flex;
-  gap: 3px;
+.artist-dock--left {
+  left: 12px;
 }
 
-.drawing-tool {
-  padding: 4px 9px;
+.artist-dock--right {
+  right: 12px;
+}
+
+.artist-dock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-sm);
+}
+
+.artist-exit,
+.artist-action,
+.artist-tool {
   color: var(--tt-text);
   background: transparent;
-  border: 1px solid transparent;
+  border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-sm);
   font-size: var(--text-xs);
   cursor: pointer;
 }
 
-.drawing-tool:hover {
-  border-color: var(--tt-border);
+.artist-exit {
+  padding: 3px 7px;
 }
 
-.drawing-tool--active {
+.artist-exit:hover,
+.artist-action:hover,
+.artist-tool:hover {
+  background: var(--tt-surface-hover);
+}
+
+.artist-section-label {
+  margin-top: 4px;
+  color: var(--tt-text-muted, var(--tt-text));
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.artist-tool-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.artist-tool {
+  padding: 5px 7px;
+}
+
+.artist-tool--active {
   color: var(--tt-surface);
+  background: var(--tt-text);
+  border-color: var(--tt-text);
+}
+
+.artist-tool--active:hover {
   background: var(--tt-text);
 }
 
-.drawing-toolbar__field {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--tt-text);
-  white-space: nowrap;
+.artist-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
-.drawing-toolbar__field input[type='range'] {
-  width: 72px;
+.artist-field > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.artist-field b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.artist-field input[type='range'] {
+  width: 100%;
   accent-color: var(--tt-accent, #5da7ff);
 }
 
-.drawing-toolbar__field input[type='color'] {
-  width: 24px;
+.artist-field input[type='color'] {
+  width: 30px;
   height: 24px;
   padding: 0;
   border: 1px solid var(--tt-border);
@@ -1141,25 +1267,67 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   cursor: pointer;
 }
 
-.drawing-toolbar__field input:disabled {
+.artist-field input:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
-.drawing-toolbar__divider {
-  width: 1px;
+.artist-color-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.artist-color-row code {
+  color: var(--tt-text-muted, var(--tt-text));
+  font-size: 11px;
+}
+
+.artist-history {
+  display: flex;
+  gap: 4px;
+}
+
+.artist-action {
+  flex: 1;
+  padding: 5px 4px;
+}
+
+.artist-layer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px;
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.artist-layer--active {
+  background: color-mix(in srgb, var(--tt-accent, #5da7ff) 20%, transparent);
+  border-color: var(--tt-accent, #5da7ff);
+}
+
+.artist-layer__swatch {
+  width: 20px;
   height: 20px;
-  background: var(--tt-border);
+  background:
+    linear-gradient(135deg, transparent 45%, var(--tt-border) 46%, var(--tt-border) 54%, transparent 55%),
+    var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: 3px;
 }
 
-.drawing-toolbar__value {
-  min-width: 30px;
+.artist-note,
+.artist-hint {
   color: var(--tt-text-muted, var(--tt-text));
-  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
-.drawing-toolbar__hint {
-  color: var(--tt-text-muted, var(--tt-text));
+.artist-hint {
+  padding: 7px;
+  border-left: 2px solid #58aaff;
+  background-color: color-mix(in srgb, #58aaff 10%, transparent);
 }
 
 .tabletop-topbar {

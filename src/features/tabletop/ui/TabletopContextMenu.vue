@@ -9,6 +9,7 @@ import { TtApp } from '@/features/tabletop/engine/app'
 const menu = computed(() => TtApp.state.contextMenu)
 const ghost = computed(() => TtApp.state.ghostMove)
 const ruler = computed(() => TtApp.state.ruler)
+const menusVisible = computed(() => TtApp.state.activeTool === 'hand')
 
 // Единый бейдж дистанции для призрачного перемещения и линейки
 const activeDistanceBadge = computed(() => {
@@ -112,177 +113,89 @@ function selectRulerShape(shape: RulerShape) {
     <span>По сетке: <b>{{ activeDistanceBadge.path.stepCells }}</b> кл.</span>
   </div>
 
-  <!-- Попап долгого зажатия на стопку (добор или подмешивание + колесико количества) -->
-  <div
-    v-if="TtApp.state.stackPopup.visible"
-    class="context-menu"
-    :style="{ left: `${TtApp.state.stackPopup.screenX}px`, top: `${TtApp.state.stackPopup.screenY}px` }"
-    @pointerdown.stop
-    @wheel.prevent="(e: WheelEvent) => {
-      const p = TtApp.state.stackPopup
-      p.count = Math.max(1, Math.min(p.maxCount, p.count + (e.deltaY < 0 ? 1 : -1)))
-    }"
-  >
-    <template v-if="TtApp.state.stackPopup.mode === 'draw'">
-      <div class="menu-header">
-        Взять карт: <b>{{ TtApp.state.stackPopup.count }}</b> / {{ TtApp.state.stackPopup.maxCount }}
-      </div>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'top')"
-      >
-        Сверху
-      </UiButton>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'bottom')"
-      >
-        Снизу
-      </UiButton>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'random')"
-      >
-        Случайно
-      </UiButton>
-    </template>
-
-    <template v-else>
-      <div class="menu-header">
-        Положить в колоду
-      </div>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'top')"
-      >
-        Наверх
-      </UiButton>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'bottom')"
-      >
-        Под низ
-      </UiButton>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'random')"
-      >
-        Замешать случайно
-      </UiButton>
-    </template>
-  </div>
-
-  <!-- Контекстное меню по ПКМ -->
-  <div
-    v-if="menu.visible"
-    class="context-menu"
-    :style="{ left: `${menu.screenX}px`, top: `${menu.screenY}px` }"
-    @pointerdown.stop
-  >
-    <!-- Режим 1: Групповое выделение -->
-    <template v-if="menu.mode === 'selection'">
-      <div class="menu-header">
-        Выделено: {{ TtApp.state.selectedIds.length }}
-      </div>
-      <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
-        Двинуть (M)
-      </UiButton>
-      <UiButton theme="tabletop" class="menu-btn" @click="TtApp.flipSelected()">
-        Перевернуть (F)
-      </UiButton>
-      <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(45)">
-        Повернуть +45° (E)
-      </UiButton>
-      <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(-45)">
-        Повернуть -45° (Q)
-      </UiButton>
-      <UiButton v-if="TtApp.canGroupSelectedIntoStack()" theme="tabletop" class="menu-btn" @click="TtApp.groupSelectedIntoStack()">
-        Собрать в стопку (G)
-      </UiButton>
-    </template>
-
-    <!-- Режим 2: Одиночная цель -->
-    <template v-else-if="menu.mode === 'inspect' && menu.inspectedTarget">
-      <div class="menu-header">
-        {{ inspectedTitle }}
-      </div>
-
-      <template v-if="menu.inspectedTarget.kind === 'chip'">
-        <div class="menu-row">
-          <span>Только GM</span>
-          <UiToggle
-            theme="tabletop"
-            :model-value="menu.inspectedTarget.item.gmOnly"
-            @update:model-value="toggleInspectedChipGmOnly"
-          />
-        </div>
-        <div class="menu-col">
-          <span>Команда</span>
-          <UiSelect
-            theme="tabletop"
-            :model-value="menu.inspectedTarget.item.teamId ?? ''"
-            :options="teamOptions"
-            @update:model-value="updateInspectedChipTeam"
-          />
+  <template v-if="menusVisible">
+    <!-- Попап долгого зажатия на стопку (добор или подмешивание + колесико количества) -->
+    <div
+      v-if="TtApp.state.stackPopup.visible"
+      class="context-menu"
+      :style="{ left: `${TtApp.state.stackPopup.screenX}px`, top: `${TtApp.state.stackPopup.screenY}px` }"
+      @pointerdown.stop
+      @wheel.prevent="(e: WheelEvent) => {
+        const p = TtApp.state.stackPopup
+        p.count = Math.max(1, Math.min(p.maxCount, p.count + (e.deltaY < 0 ? 1 : -1)))
+      }"
+    >
+      <template v-if="TtApp.state.stackPopup.mode === 'draw'">
+        <div class="menu-header">
+          Взять карт: <b>{{ TtApp.state.stackPopup.count }}</b> / {{ TtApp.state.stackPopup.maxCount }}
         </div>
         <UiButton
-          v-if="!menu.inspectedTarget.item.isFlipped"
           theme="tabletop"
           class="menu-btn"
-          @click="TtApp.state.editingChipId = menu.inspectedTarget.id; menu.visible = false"
+          @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'top')"
         >
-          Редактировать статы / вид
+          Сверху
+        </UiButton>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'bottom')"
+        >
+          Снизу
+        </UiButton>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          @click="TtApp.drawFromStackToGhost(TtApp.state.stackPopup.targetStackId, TtApp.state.stackPopup.count, 'random')"
+        >
+          Случайно
         </UiButton>
       </template>
 
-      <template v-else-if="menu.inspectedTarget.kind === 'field'">
-        <div class="menu-row">
-          <span>Заблокировать (Lock)</span>
-          <UiToggle
-            theme="tabletop"
-            :model-value="menu.inspectedTarget.item.locked"
-            @update:model-value="toggleInspectedFieldLock"
-          />
+      <template v-else>
+        <div class="menu-header">
+          Положить в колоду
         </div>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'top')"
+        >
+          Наверх
+        </UiButton>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'bottom')"
+        >
+          Под низ
+        </UiButton>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          @click="TtApp.mergeSelectedIntoStack(TtApp.state.stackPopup.targetStackId, 'random')"
+        >
+          Замешать случайно
+        </UiButton>
       </template>
+    </div>
 
-      <template v-else-if="menu.inspectedTarget.kind === 'stack'">
-        <div class="menu-row">
-          <span>Карт в стопке</span>
-          <b>{{ menu.inspectedTarget.item.items.length }}</b>
+    <!-- Контекстное меню по ПКМ -->
+    <div
+      v-if="menu.visible"
+      class="context-menu"
+      :style="{ left: `${menu.screenX}px`, top: `${menu.screenY}px` }"
+      @pointerdown.stop
+    >
+      <!-- Режим 1: Групповое выделение -->
+      <template v-if="menu.mode === 'selection'">
+        <div class="menu-header">
+          Выделено: {{ TtApp.state.selectedIds.length }}
         </div>
-        <div class="menu-divider" />
-        <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
-          Двинуть всю стопку (M)
-        </UiButton>
-        <UiButton theme="tabletop" class="menu-btn" @click="TtApp.shuffleStackById(menu.inspectedTarget.id)">
-          Перемешать
-        </UiButton>
-        <UiButton theme="tabletop" class="menu-btn" @click="TtApp.flipStackById(menu.inspectedTarget.id)">
-          Перевернуть колоду
-        </UiButton>
-        <UiButton theme="tabletop" class="menu-btn" @click="TtApp.splitStackInHalf(menu.inspectedTarget.id)">
-          Разделить пополам
-        </UiButton>
-      </template>
-
-      <template v-if="menu.inspectedTarget.kind !== 'stack'">
-        <div class="menu-divider" />
         <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
           Двинуть (M)
         </UiButton>
-        <UiButton
-          v-if="menu.inspectedTarget.kind === 'chip' && menu.inspectedTarget.item.flippable"
-          theme="tabletop"
-          class="menu-btn"
-          @click="TtApp.flipSelected()"
-        >
+        <UiButton theme="tabletop" class="menu-btn" @click="TtApp.flipSelected()">
           Перевернуть (F)
         </UiButton>
         <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(45)">
@@ -291,89 +204,179 @@ function selectRulerShape(shape: RulerShape) {
         <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(-45)">
           Повернуть -45° (Q)
         </UiButton>
+        <UiButton v-if="TtApp.canGroupSelectedIntoStack()" theme="tabletop" class="menu-btn" @click="TtApp.groupSelectedIntoStack()">
+          Собрать в стопку (G)
+        </UiButton>
       </template>
-    </template>
 
-    <!-- Режим 3: Выбор и настройка инструмента -->
-    <template v-else>
-      <div class="menu-header">
-        Инструмент
-      </div>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        :class="{ active: TtApp.state.activeTool === 'hand' }"
-        @click="TtApp.setActiveTool('hand')"
-      >
-        Рука (Игра) — 1
-      </UiButton>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        :class="{ active: TtApp.state.activeTool === 'paint' }"
-        @click="TtApp.setActiveTool('paint')"
-      >
-        Кисть (Рисование) — 2
-      </UiButton>
-      <UiButton
-        theme="tabletop"
-        class="menu-btn"
-        :class="{ active: TtApp.state.activeTool === 'ruler' }"
-        @click="TtApp.setActiveTool('ruler')"
-      >
-        Линейка / Радиусы — 3
-      </UiButton>
-
-      <!-- Подменю выбора формы шаблона, когда выбрана линейка -->
-      <template v-if="TtApp.state.activeTool === 'ruler'">
-        <div class="menu-divider" />
+      <!-- Режим 2: Одиночная цель -->
+      <template v-else-if="menu.mode === 'inspect' && menu.inspectedTarget">
         <div class="menu-header">
-          Форма шаблона
+          {{ inspectedTitle }}
+        </div>
+
+        <template v-if="menu.inspectedTarget.kind === 'chip'">
+          <div class="menu-row">
+            <span>Только GM</span>
+            <UiToggle
+              theme="tabletop"
+              :model-value="menu.inspectedTarget.item.gmOnly"
+              @update:model-value="toggleInspectedChipGmOnly"
+            />
+          </div>
+          <div class="menu-col">
+            <span>Команда</span>
+            <UiSelect
+              theme="tabletop"
+              :model-value="menu.inspectedTarget.item.teamId ?? ''"
+              :options="teamOptions"
+              @update:model-value="updateInspectedChipTeam"
+            />
+          </div>
+          <UiButton
+            v-if="!menu.inspectedTarget.item.isFlipped"
+            theme="tabletop"
+            class="menu-btn"
+            @click="TtApp.state.editingChipId = menu.inspectedTarget.id; menu.visible = false"
+          >
+            Редактировать статы / вид
+          </UiButton>
+        </template>
+
+        <template v-else-if="menu.inspectedTarget.kind === 'field'">
+          <div class="menu-row">
+            <span>Заблокировать (Lock)</span>
+            <UiToggle
+              theme="tabletop"
+              :model-value="menu.inspectedTarget.item.locked"
+              @update:model-value="toggleInspectedFieldLock"
+            />
+          </div>
+        </template>
+
+        <template v-else-if="menu.inspectedTarget.kind === 'stack'">
+          <div class="menu-row">
+            <span>Карт в стопке</span>
+            <b>{{ menu.inspectedTarget.item.items.length }}</b>
+          </div>
+          <div class="menu-divider" />
+          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
+            Двинуть всю стопку (M)
+          </UiButton>
+          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.shuffleStackById(menu.inspectedTarget.id)">
+            Перемешать
+          </UiButton>
+          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.flipStackById(menu.inspectedTarget.id)">
+            Перевернуть колоду
+          </UiButton>
+          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.splitStackInHalf(menu.inspectedTarget.id)">
+            Разделить пополам
+          </UiButton>
+        </template>
+
+        <template v-if="menu.inspectedTarget.kind !== 'stack'">
+          <div class="menu-divider" />
+          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
+            Двинуть (M)
+          </UiButton>
+          <UiButton
+            v-if="menu.inspectedTarget.kind === 'chip' && menu.inspectedTarget.item.flippable"
+            theme="tabletop"
+            class="menu-btn"
+            @click="TtApp.flipSelected()"
+          >
+            Перевернуть (F)
+          </UiButton>
+          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(45)">
+            Повернуть +45° (E)
+          </UiButton>
+          <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(-45)">
+            Повернуть -45° (Q)
+          </UiButton>
+        </template>
+      </template>
+
+      <!-- Режим 3: Выбор и настройка инструмента -->
+      <template v-else>
+        <div class="menu-header">
+          Инструмент
         </div>
         <UiButton
-          v-for="opt in rulerShapeOptions"
-          :key="opt.value"
           theme="tabletop"
           class="menu-btn"
-          :class="{ active: TtApp.state.ruler.shape === opt.value }"
-          @click="selectRulerShape(opt.value)"
+          :class="{ active: TtApp.state.activeTool === 'hand' }"
+          @click="TtApp.setActiveTool('hand')"
         >
-          {{ opt.label }}
+          Рука (Игра) — 1
         </UiButton>
-      </template>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          :class="{ active: TtApp.state.activeTool === 'paint' }"
+          @click="TtApp.setActiveTool('paint')"
+        >
+          Кисть (Рисование) — 2
+        </UiButton>
+        <UiButton
+          theme="tabletop"
+          class="menu-btn"
+          :class="{ active: TtApp.state.activeTool === 'ruler' }"
+          @click="TtApp.setActiveTool('ruler')"
+        >
+          Линейка / Радиусы — 3
+        </UiButton>
 
-      <template v-if="TtApp.state.activeTool === 'paint'">
-        <div class="menu-divider" />
-        <div class="menu-header">
-          Кисть
-        </div>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          :class="{ active: TtApp.state.drawingTool === 'pencil' }"
-          @click="TtApp.setDrawingTool('pencil'); menu.visible = false"
-        >
-          Карандаш
-        </UiButton>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          :class="{ active: TtApp.state.drawingTool === 'eraser' }"
-          @click="TtApp.setDrawingTool('eraser'); menu.visible = false"
-        >
-          Ластик
-        </UiButton>
-        <UiButton
-          theme="tabletop"
-          class="menu-btn"
-          :class="{ active: TtApp.state.drawingTool === 'lasso' }"
-          @click="TtApp.setDrawingTool('lasso'); menu.visible = false"
-        >
-          Лассо
-        </UiButton>
+        <!-- Подменю выбора формы шаблона, когда выбрана линейка -->
+        <template v-if="TtApp.state.activeTool === 'ruler'">
+          <div class="menu-divider" />
+          <div class="menu-header">
+            Форма шаблона
+          </div>
+          <UiButton
+            v-for="opt in rulerShapeOptions"
+            :key="opt.value"
+            theme="tabletop"
+            class="menu-btn"
+            :class="{ active: TtApp.state.ruler.shape === opt.value }"
+            @click="selectRulerShape(opt.value)"
+          >
+            {{ opt.label }}
+          </UiButton>
+        </template>
+
+        <template v-if="TtApp.state.activeTool === 'paint'">
+          <div class="menu-divider" />
+          <div class="menu-header">
+            Кисть
+          </div>
+          <UiButton
+            theme="tabletop"
+            class="menu-btn"
+            :class="{ active: TtApp.state.drawingTool === 'pencil' }"
+            @click="TtApp.setDrawingTool('pencil'); menu.visible = false"
+          >
+            Карандаш
+          </UiButton>
+          <UiButton
+            theme="tabletop"
+            class="menu-btn"
+            :class="{ active: TtApp.state.drawingTool === 'eraser' }"
+            @click="TtApp.setDrawingTool('eraser'); menu.visible = false"
+          >
+            Ластик
+          </UiButton>
+          <UiButton
+            theme="tabletop"
+            class="menu-btn"
+            :class="{ active: TtApp.state.drawingTool === 'lasso' }"
+            @click="TtApp.setDrawingTool('lasso'); menu.visible = false"
+          >
+            Лассо
+          </UiButton>
+        </template>
       </template>
-    </template>
-  </div>
+    </div>
+  </template>
 </template>
 
 <style scoped>

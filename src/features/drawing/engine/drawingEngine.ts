@@ -1,7 +1,9 @@
+import type { PixelRect } from '@/features/drawing/model/lassoRaster'
 import type { MyPaintWasmModule } from '@/features/drawing/wasm/libmypaint.mjs'
 import type { TabletopDrawingBrushSettings, TabletopDrawingMove, TabletopDrawingOperation, TabletopDrawingPoint, TabletopDrawingStroke, TabletopDrawingTool } from '@/features/tabletop/types/session'
+import type { Vec2 } from '@/types/basic'
 import { DEFAULT_DRAWING_BRUSH, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, hexToHsv } from '@/features/drawing/model/drawing'
-import { rasterizeSelection } from '@/features/drawing/model/lasso'
+import { extractRgbaRegion, renderLassoTransform, unionPixelRects } from '@/features/drawing/model/lassoRaster'
 import createLibMyPaintModule from '@/features/drawing/wasm/libmypaint.mjs'
 
 export interface DrawingLayerUpdate {
@@ -43,23 +45,10 @@ function getStrokeBrush(stroke: TabletopDrawingStroke): TabletopDrawingBrushSett
     : LEGACY_PENCIL_BRUSH
 }
 
-function compositeStraightPixel(dest: Uint8Array, di: number, src: Uint8Array, si: number): void {
-  const sa = src[si + 3]!
-  if (sa === 0)
-    return
-  const da = dest[di + 3]!
-  if (sa === 255 || da === 0) {
-    dest[di] = src[si]!
-    dest[di + 1] = src[si + 1]!
-    dest[di + 2] = src[si + 2]!
-    dest[di + 3] = sa
-    return
-  }
-  const dstWeight = da * (255 - sa) / 255
-  const outA = sa + dstWeight
-  for (let c = 0; c < 3; c++)
-    dest[di + c] = Math.round((src[si + c]! * sa + dest[di + c]! * dstWeight) / outA)
-  dest[di + 3] = Math.round(outA)
+interface LassoPreviewState {
+  base: Uint8Array
+  selection: Vec2[]
+  lastRect: PixelRect | null
 }
 
 /**
@@ -79,6 +68,7 @@ export class TabletopDrawingEngine {
   private queue: Promise<void> = Promise.resolve()
   private appliedIds = new Set<string>()
   private activeLocal: ActiveLocalStroke | null = null
+  private lassoPreview: LassoPreviewState | null = null
 
   isReady(): boolean {
     return Boolean(this.module && this.surface)
@@ -187,78 +177,120 @@ export class TabletopDrawingEngine {
     module._ttmp_brush_destroy(brush)
   }
 
-  private applyLassoMoveInternal(move: TabletopDrawingMove): void {
+  private readSurfacePixels(): Uint8Array {
     const module = this.module!
-    const width = DRAWING_SURFACE_WIDTH
-    const height = DRAWING_SURFACE_HEIGHT
-    const raster = rasterizeSelection(move.points, width, height)
-    if (!raster)
-      return
-
-    const { x: sx, y: sy, width: sw, height: sh } = raster.bounds
-    const dx = Math.round(move.dx * width)
-    const dy = Math.round(move.dy * height)
-    const ux0 = Math.max(0, Math.min(sx, sx + dx))
-    const uy0 = Math.max(0, Math.min(sy, sy + dy))
-    const ux1 = Math.min(width, Math.max(sx + sw, sx + sw + dx))
-    const uy1 = Math.min(height, Math.max(sy + sh, sy + sh + dy))
-    const uw = ux1 - ux0
-    const uh = uy1 - uy0
-    if (uw <= 0 || uh <= 0)
-      return
-
-    const bytes = uw * uh * 4
+    const bytes = DRAWING_SURFACE_WIDTH * DRAWING_SURFACE_HEIGHT * 4
     const ptr = module._ttmp_alloc(bytes)
     if (!ptr)
-      throw new Error('Не удалось выделить буфер для перемещения лассо')
+      throw new Error('Не удалось выделить буфер снимка')
     try {
-      if (!module._ttmp_surface_read_rgba8(this.surface, ux0, uy0, uw, uh, ptr))
-        return
-      const original = Uint8Array.from(module.HEAPU8.subarray(ptr, ptr + bytes))
-      const working = new Uint8Array(original)
-      const selected = new Uint8Array(sw * sh * 4)
-
-      for (let y = 0; y < sh; y++) {
-        for (let x = 0; x < sw; x++) {
-          if (!raster.mask[y * sw + x])
-            continue
-          const ui = ((sy + y - uy0) * uw + (sx + x - ux0)) * 4
-          const si = (y * sw + x) * 4
-          selected[si] = original[ui]!
-          selected[si + 1] = original[ui + 1]!
-          selected[si + 2] = original[ui + 2]!
-          selected[si + 3] = original[ui + 3]!
-          working[ui] = 0
-          working[ui + 1] = 0
-          working[ui + 2] = 0
-          working[ui + 3] = 0
-        }
-      }
-
-      for (let y = 0; y < sh; y++) {
-        for (let x = 0; x < sw; x++) {
-          if (!raster.mask[y * sw + x])
-            continue
-          const si = (y * sw + x) * 4
-          if (selected[si + 3] === 0)
-            continue
-          const destX = sx + x + dx
-          const destY = sy + y + dy
-          if (destX < ux0 || destY < uy0 || destX >= ux1 || destY >= uy1)
-            continue
-          const di = ((destY - uy0) * uw + (destX - ux0)) * 4
-          compositeStraightPixel(working, di, selected, si)
-        }
-      }
-
-      module.HEAPU8.set(working, ptr)
-      if (!module._ttmp_surface_write_rgba8(this.surface, ux0, uy0, uw, uh, ptr))
-        return
-      this.appliedIds.add(move.id)
+      if (!module._ttmp_surface_read_rgba8(this.surface, 0, 0, DRAWING_SURFACE_WIDTH, DRAWING_SURFACE_HEIGHT, ptr))
+        throw new Error('Не удалось прочитать поверхность рисования')
+      return Uint8Array.from(module.HEAPU8.subarray(ptr, ptr + bytes))
     }
     finally {
       module._ttmp_free(ptr)
     }
+  }
+
+  private uploadRgbaRect(pixels: Uint8Array, rect: PixelRect): void {
+    const data = extractRgbaRegion(pixels, rect)
+    this.onUpdate?.({
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      pixels: data,
+    })
+  }
+
+  private writeSurfaceRect(pixels: Uint8Array, rect: PixelRect): boolean {
+    const module = this.module!
+    const data = extractRgbaRegion(pixels, rect)
+    const ptr = module._ttmp_alloc(data.length)
+    if (!ptr)
+      throw new Error('Не удалось выделить буфер для трансформации')
+    try {
+      module.HEAPU8.set(data, ptr)
+      return Boolean(module._ttmp_surface_write_rgba8(
+        this.surface,
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+        ptr,
+      ))
+    }
+    finally {
+      module._ttmp_free(ptr)
+    }
+  }
+
+  private restoreLassoPreview(): void {
+    const preview = this.lassoPreview
+    if (!preview)
+      return
+    this.lassoPreview = null
+    if (preview.lastRect)
+      this.uploadRgbaRect(preview.base, preview.lastRect)
+  }
+
+  beginLassoPreview(selection: readonly Vec2[]): Promise<void> {
+    const copy = selection.map(point => ({ ...point }))
+    return this.run(() => {
+      this.restoreLassoPreview()
+      this.lassoPreview = {
+        base: this.readSurfacePixels(),
+        selection: copy,
+        lastRect: null,
+      }
+    })
+  }
+
+  updateLassoPreview(transform: { dx: number, dy: number, rotation: number, scale: number }): Promise<void> {
+    const copy = { ...transform }
+    return this.run(() => {
+      const preview = this.lassoPreview
+      if (!preview)
+        return
+      const result = renderLassoTransform(preview.base, preview.selection, copy)
+      if (!result.rect)
+        return
+      const uploadRect = unionPixelRects(preview.lastRect, result.rect)
+      if (!uploadRect)
+        return
+      this.uploadRgbaRect(result.pixels, uploadRect)
+      preview.lastRect = uploadRect
+    })
+  }
+
+  cancelLassoPreview(): Promise<void> {
+    return this.run(() => this.restoreLassoPreview())
+  }
+
+  commitLassoPreview(operation: TabletopDrawingMove): Promise<void> {
+    return this.run(() => {
+      this.restoreLassoPreview()
+      if (!this.appliedIds.has(operation.id)) {
+        this.applyOperationInternal(operation)
+        this.emitUpdate()
+      }
+    })
+  }
+
+  private applyLassoMoveInternal(move: TabletopDrawingMove): void {
+    const base = this.readSurfacePixels()
+    const result = renderLassoTransform(base, move.points, {
+      dx: move.dx,
+      dy: move.dy,
+      rotation: move.rotation ?? 0,
+      scale: move.scale ?? 1,
+    })
+    if (!result.rect)
+      return
+    if (!this.writeSurfaceRect(result.pixels, result.rect))
+      return
+    this.appliedIds.add(move.id)
   }
 
   private applyOperationInternal(operation: TabletopDrawingOperation): void {
@@ -318,6 +350,7 @@ export class TabletopDrawingEngine {
         this.activeLocal = null
       }
       this.appliedIds.clear()
+      this.lassoPreview = null
       module._ttmp_surface_clear(this.surface)
       for (const operation of copy) {
         if (!operation.undone)
@@ -334,6 +367,33 @@ export class TabletopDrawingEngine {
         return
       this.applyOperationInternal(operation)
       this.emitUpdate()
+    })
+  }
+
+  pickColor(x: number, y: number): Promise<string | null> {
+    return this.run(() => {
+      if (!this.module || x < 0 || y < 0 || x >= 1 || y >= 1)
+        return null
+      const module = this.module
+      const px = Math.min(DRAWING_SURFACE_WIDTH - 1, Math.floor(x * DRAWING_SURFACE_WIDTH))
+      const py = Math.min(DRAWING_SURFACE_HEIGHT - 1, Math.floor(y * DRAWING_SURFACE_HEIGHT))
+      const ptr = module._ttmp_alloc(4)
+      if (!ptr)
+        return null
+      try {
+        if (!module._ttmp_surface_read_rgba8(this.surface, px, py, 1, 1, ptr))
+          return null
+        const r = module.HEAPU8[ptr]!
+        const g = module.HEAPU8[ptr + 1]!
+        const b = module.HEAPU8[ptr + 2]!
+        const a = module.HEAPU8[ptr + 3]!
+        if (a === 0)
+          return null
+        return `#${[r, g, b].map(value => value.toString(16).padStart(2, '0')).join('')}`
+      }
+      finally {
+        module._ttmp_free(ptr)
+      }
     })
   }
 
