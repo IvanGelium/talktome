@@ -1,7 +1,7 @@
 <script setup vapor lang="ts">
 import type { SelectOption } from '@/components/ui/UiSelect.vue'
 import { invoke } from '@tauri-apps/api/core'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -12,6 +12,7 @@ import { useImageInput } from '@/composables/useImageInput'
 import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
 import { useGroupSession } from '@/features/groups/session'
+import { downloadLocaleFile, getCustomLocales, getLocaleOptions, importLocaleFile, localeState, missingKeysCount, removeCustomLocale, setLocale, t, tPlural } from '@/i18n'
 import { playRecordedSample, recordMicSample } from '@/services/audio'
 import { callDbService } from '@/services/db/callDb'
 import { mediaDbService } from '@/services/db/mediaDb'
@@ -40,6 +41,7 @@ const groupSession = useGroupSession()
 
 const isSaving = ref(false)
 const restoreInputRef = ref<HTMLInputElement | null>(null)
+const localeInputRef = ref<HTMLInputElement | null>(null)
 
 const avatarInputRef = ref<HTMLInputElement | null>(null)
 
@@ -61,27 +63,42 @@ function handleAvatarFileChange(event: Event) {
   input.value = ''
 }
 
-const inputOptions = ref<SelectOption[]>([
-  { value: 'default', label: 'По умолчанию' },
+const inputDevices = ref<SelectOption[]>([])
+const outputDevices = ref<SelectOption[]>([])
+const inputOptions = computed<SelectOption[]>(() => [
+  {
+    value: 'default',
+    label: t('settings.audio.defaultDevice'),
+  },
+  ...inputDevices.value,
 ])
-const outputOptions = ref<SelectOption[]>([
-  { value: 'default', label: 'По умолчанию' },
+const outputOptions = computed<SelectOption[]>(() => [
+  {
+    value: 'default',
+    label: t('settings.audio.defaultDevice'),
+  },
+  ...outputDevices.value,
 ])
+const localeOptions = computed(() => getLocaleOptions())
+const customLocales = computed(() => getCustomLocales())
+const selectedCustomLocale = computed(() => customLocales.value
+  .find(locale => locale.locale === localeState.current) ?? null)
+const missingLocaleKeys = computed(() => missingKeysCount(localeState.current))
 
 onMounted(async () => {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices()
     const inputs = devices
       .filter(d => d.kind === 'audioinput')
-      .map((d, i) => ({ value: d.deviceId, label: d.label || `Микрофон ${i + 1}` }))
+      .map((d, i) => ({ value: d.deviceId, label: d.label || t('settings.audio.microphoneFallback', { number: i + 1 }) }))
     const outputs = devices
       .filter(d => d.kind === 'audiooutput')
-      .map((d, i) => ({ value: d.deviceId, label: d.label || `Динамики ${i + 1}` }))
+      .map((d, i) => ({ value: d.deviceId, label: d.label || t('settings.audio.speakersFallback', { number: i + 1 }) }))
 
     if (inputs.length)
-      inputOptions.value = inputs
+      inputDevices.value = inputs
     if (outputs.length)
-      outputOptions.value = outputs
+      outputDevices.value = outputs
   }
   catch (e) {
     console.warn('Не удалось получить список аудиоустройств', e)
@@ -98,7 +115,7 @@ async function handleOpenDownloadsFolder() {
     await invoke('open_downloads_folder')
   }
   catch {
-    toast.show('Не удалось открыть папку загрузок', 'error')
+    toast.show(t('settings.errors.openDownloadsFolder'), 'error')
   }
 }
 
@@ -228,36 +245,130 @@ async function handlePlayTest() {
     isPlayingTest.value = false
   }
 }
+
+function handleLocaleChange(value: string | number) {
+  setLocale(String(value))
+}
+
+function triggerLocaleUpload() {
+  localeInputRef.value?.click()
+}
+
+async function handleLocaleUpload(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file)
+    return
+  try {
+    const result = await importLocaleFile(await file.text())
+    if (!result.ok) {
+      toast.show(t(`settings.language.errors.${result.error}`), 'error')
+      return
+    }
+    toast.show(tPlural('settings.language.imported', result.messageCount, { name: result.locale.name }), 'success')
+    if (result.missingCount > 0)
+      toast.show(tPlural('settings.language.missing', result.missingCount), 'info')
+  }
+  catch (error) {
+    console.warn(`[i18n] ${String(error)}`)
+    toast.show(t('settings.language.errors.invalidJson'), 'error')
+  }
+  finally {
+    input.value = ''
+  }
+}
+
+function handleDownloadLocale(locale: 'ru' | 'en') {
+  if (!downloadLocaleFile(locale))
+    toast.show(t('settings.language.errors.download'), 'error')
+}
+
+async function handleRemoveLocale() {
+  if (!await removeCustomLocale(localeState.current))
+    toast.show(t('settings.language.errors.remove'), 'error')
+  else
+    toast.show(t('settings.language.removed'), 'success')
+}
 </script>
 
 <template>
   <div class="settings-view">
     <header class="settings-header">
-      <h2>Настройки профиля и звука</h2>
+      <h2>{{ t('settings.header.title') }}</h2>
       <UiButton variant="ghost" size="sm" @click="openCall">
         <AppIcon name="x" size="16" />
-        Закрыть
+        {{ t('common.close') }}
       </UiButton>
     </header>
 
     <section class="settings-section">
       <h3 class="settings-section__title">
-        Профиль
+        {{ t('settings.language.title') }}
+      </h3>
+      <UiSelect
+        :model-value="localeState.current"
+        :label="t('settings.language.label')"
+        :options="localeOptions"
+        @update:model-value="handleLocaleChange"
+      />
+      <p class="settings-language__hint">
+        {{ t('settings.language.description') }}
+      </p>
+      <p v-if="missingLocaleKeys > 0" class="settings-language__warning">
+        {{ tPlural('settings.language.missing', missingLocaleKeys) }}
+      </p>
+      <div class="backup-actions" style="display: flex; flex-wrap: wrap; gap: 8px;">
+        <UiButton variant="secondary" size="sm" @click="handleDownloadLocale('ru')">
+          <AppIcon name="download" :size="14" />
+          {{ t('settings.language.downloadRu') }}
+        </UiButton>
+        <UiButton variant="secondary" size="sm" @click="handleDownloadLocale('en')">
+          <AppIcon name="download" :size="14" />
+          {{ t('settings.language.downloadEn') }}
+        </UiButton>
+        <UiButton variant="secondary" size="sm" @click="triggerLocaleUpload">
+          <AppIcon name="upload" :size="14" />
+          {{ t('settings.language.upload') }}
+        </UiButton>
+        <input
+          ref="localeInputRef"
+          type="file"
+          accept=".json,application/json"
+          hidden
+          @change="handleLocaleUpload"
+        >
+        <UiButton
+          v-if="selectedCustomLocale"
+          variant="danger"
+          size="sm"
+          @click="handleRemoveLocale"
+        >
+          {{ t('settings.language.remove') }}: {{ selectedCustomLocale.name }}
+        </UiButton>
+      </div>
+      <p class="settings-language__hint">
+        {{ t('settings.language.uploadHint') }}
+      </p>
+    </section>
+
+    <section class="settings-section">
+      <h3 class="settings-section__title">
+        {{ t('settings.profile.title') }}
       </h3>
 
       <label class="field">
-        <span class="field__label">Никнейм</span>
+        <span class="field__label">{{ t('settings.profile.nickname') }}</span>
         <input
           v-model="nickname"
           type="text"
           class="field__input"
-          placeholder="Введи ник"
+          :placeholder="t('settings.profile.nicknamePlaceholder')"
           @keyup.enter="handleSave"
         >
       </label>
 
       <div class="avatar-picker">
-        <span class="field__label">Аватарка</span>
+        <span class="field__label">{{ t('settings.profile.avatar') }}</span>
         <div class="avatar-grid">
           <button
             v-for="name in AVATARS"
@@ -275,7 +386,7 @@ async function handlePlayTest() {
             type="button"
             class="avatar-item avatar-upload"
             :class="{ active: Boolean(previewUrl) || (!isDefaultAvatar(selectedAvatar) && Boolean(selectedAvatar)) }"
-            title="Загрузить свою картинку"
+            :title="t('settings.profile.uploadAvatar')"
             @click="triggerAvatarUpload"
           >
             <img v-if="previewUrl" :src="previewUrl" alt="custom" class="avatar-upload__img">
@@ -304,32 +415,32 @@ async function handlePlayTest() {
       </h3>
       <UiButton variant="secondary" size="sm" @click="handleOpenDownloadsFolder">
         <AppIcon name="download" :size="14" />
-        Открыть папку загрузок
+        {{ t('settings.desktop.openDownloads') }}
       </UiButton>
     </section>
 
     <section class="settings-section">
       <h3 class="settings-section__title">
-        Голос и звук
+        {{ t('settings.audio.title') }}
       </h3>
 
-      <UiSelect v-model="inputDevice" label="Микрофон (ввод)" :options="inputOptions" />
-      <UiSelect v-model="outputDevice" label="Наушники / динамики (вывод)" :options="outputOptions" />
+      <UiSelect v-model="inputDevice" :label="t('settings.audio.inputDevice')" :options="inputOptions" />
+      <UiSelect v-model="outputDevice" :label="t('settings.audio.outputDevice')" :options="outputOptions" />
 
-      <UiSlider v-model="micVolume" label="Громкость моего микрофона" :min="0" :max="200" />
+      <UiSlider v-model="micVolume" :label="t('settings.audio.micVolume')" :min="0" :max="200" />
 
-      <UiSlider v-model="sfxVolume" label="Громкость звуков игры" :min="0" :max="100" />
+      <UiSlider v-model="sfxVolume" :label="t('settings.audio.sfxVolume')" :min="0" :max="100" />
 
       <UiToggle
         v-model="noiseSuppression"
-        label="Шумоподавление (RNNoise)"
-        description="Фильтрует фоновый шум и стук клавиатуры в реальном времени"
+        :label="t('settings.audio.noiseSuppression')"
+        :description="t('settings.audio.noiseSuppressionDescription')"
       />
 
       <UiToggle
         v-model="useCompressor"
-        label="Подключать компрессор для звонков"
-        description="Выравнивает громкость голоса: усиливает тихую речь и сглаживает крики"
+        :label="t('settings.audio.compressor')"
+        :description="t('settings.audio.compressorDescription')"
       />
 
       <div class="mic-test">
@@ -340,7 +451,7 @@ async function handlePlayTest() {
           @click="handleRecordTest"
         >
           <AppIcon name="mic" :size="14" />
-          {{ isRecordingTest ? 'Запись (3 сек)...' : 'Записать (3 сек)' }}
+          {{ isRecordingTest ? t('settings.audio.recording') : t('settings.audio.record') }}
         </UiButton>
 
         <UiButton
@@ -351,7 +462,7 @@ async function handlePlayTest() {
           @click="handlePlayTest"
         >
           <AppIcon name="play" :size="14" />
-          {{ isPlayingTest ? 'Играет...' : 'Прослушать' }}
+          {{ isPlayingTest ? t('settings.audio.playing') : t('settings.audio.listen') }}
         </UiButton>
 
         <div class="mic-test__meter">
@@ -366,19 +477,19 @@ async function handlePlayTest() {
     <!-- Новая секция: Кэш медиа и резервное копирование БД -->
     <section class="settings-section">
       <h3 class="settings-section__title">
-        Кэш и хранилище
+        {{ t('settings.storage.title') }}
       </h3>
 
       <UiToggle
         v-model="cacheChatImages"
-        label="Кэшировать изображения в чатах"
-        description="Сохраняет входящие и отправленные картинки в IndexedDB для просмотра после обновления страницы"
+        :label="t('settings.storage.cacheImages')"
+        :description="t('settings.storage.cacheImagesDescription')"
       />
 
       <UiSlider
         v-if="cacheChatImages"
         v-model="maxCachedImages"
-        label="Максимум изображений в кэше (ротация старых)"
+        :label="t('settings.storage.maxImages')"
         :min="10"
         :max="500"
       />
@@ -386,12 +497,12 @@ async function handlePlayTest() {
       <div class="backup-actions" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;">
         <UiButton variant="secondary" size="sm" @click="handleDownloadBackup">
           <AppIcon name="download" :size="14" />
-          Скачать паспорт (.json)
+          {{ t('settings.storage.downloadPassport') }}
         </UiButton>
 
         <UiButton variant="secondary" size="sm" @click="triggerRestoreFile">
           <AppIcon name="upload" :size="14" />
-          Восстановить из файла
+          {{ t('settings.storage.restore') }}
         </UiButton>
         <input
           ref="restoreInputRef"
@@ -403,30 +514,30 @@ async function handlePlayTest() {
 
         <UiButton variant="danger" size="sm" @click="handleWipeDatabase">
           <AppIcon name="trash" :size="14" />
-          {{ confirmWipeStep ? 'Нажмите ещё раз для подтверждения!' : 'Сбросить все данные' }}
+          {{ confirmWipeStep ? t('settings.storage.confirmWipe') : t('settings.storage.wipe') }}
         </UiButton>
       </div>
     </section>
 
     <section class="settings-section">
       <h3 class="settings-section__title">
-        Виртуальный стол
+        {{ t('settings.tabletop.title') }}
       </h3>
 
       <div class="backup-actions" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;">
         <UiButton variant="secondary" size="sm" @click="openTabletopPackEditor">
           <AppIcon name="dices" :size="14" />
-          Открыть редактор игровых наборов виртуального стола
+          {{ t('settings.tabletop.openEditor') }}
         </UiButton>
       </div>
     </section>
 
     <footer class="settings-footer">
       <UiButton variant="ghost" @click="openCall">
-        Отмена
+        {{ t('settings.footer.cancel') }}
       </UiButton>
       <UiButton variant="primary" :disabled="isSaving" @click="handleSave">
-        {{ isSaving ? 'Сохранение...' : 'Сохранить изменения' }}
+        {{ isSaving ? t('settings.footer.saving') : t('settings.footer.save') }}
       </UiButton>
     </footer>
   </div>
@@ -441,6 +552,20 @@ async function handlePlayTest() {
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
+}
+
+.settings-language__hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.settings-language__warning {
+  margin: 0;
+  color: var(--status-danger);
+  font-size: var(--text-xs);
+  line-height: 1.45;
 }
 
 .settings-header {
