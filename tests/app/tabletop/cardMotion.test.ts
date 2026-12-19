@@ -15,6 +15,12 @@ describe('card throw orientation', () => {
     expect(getCardThrowRotation(2, 3, 0, 0)).toBeNull()
   })
 
+  it('does not turn a card when movement is shorter than the minimum distance', () => {
+    expect(getCardThrowRotation(2, 3, 1.9, 0, 2)).toBeNull()
+    expect(getCardThrowRotation(2, 3, 0, -1.99, 2)).toBeNull()
+    expect(getCardThrowRotation(2, 3, 2, 0, 2)).toBe(270)
+  })
+
   it('snaps arbitrary angles to a 15-degree quantum', () => {
     expect(snapRotationDeg(7)).toBe(0)
     expect(snapRotationDeg(8)).toBe(15)

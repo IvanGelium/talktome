@@ -212,6 +212,23 @@ function playEntitySequence(
   }
 }
 
+/** Короткий шафл: фиксированное число голосов, не зависит от размера колоды. */
+function playShuffleDeckSound(ctx: AudioContext, type: EntitySoundType) {
+  const start = ctx.currentTime + 0.008
+  const voices = 5
+  for (let i = 0; i < voices; i++) {
+    const progress = i / (voices - 1)
+    playEntityVoice(
+      ctx,
+      type,
+      start + progress * 0.12,
+      0.92 + progress * 0.12,
+      0.85,
+      0.8,
+    )
+  }
+}
+
 function playEntityAction(
   ctx: AudioContext,
   type: EntitySoundType,
@@ -395,7 +412,7 @@ export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: Ta
           )
         }
         else if (cmd.isFlipped === undefined && cmd.items.length > 1) {
-          playEntityAction(ctx, type, cmd.items.length, 'neutral')
+          playShuffleDeckSound(ctx, type)
         }
         else if (cmd.isFlipped !== undefined) {
           playEntitySingle(ctx, type)

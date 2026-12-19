@@ -2202,11 +2202,15 @@ class TabletopApplication {
       .sort((a, b) => a.zIndex - b.zIndex)
 
     const updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
+    const cellUnits = session.grid.cellUnits > 0
+      ? session.grid.cellUnits
+      : 1
+    const cardThrowMinDistance = cellUnits * 2
 
     for (const c of selectedChips) {
       maxChipZ += 1
       const rotation = c.entityType === 'card'
-        ? getCardThrowRotation(c.config.aspectW, c.config.aspectH, dx, dy)
+        ? getCardThrowRotation(c.config.aspectW, c.config.aspectH, dx, dy, cardThrowMinDistance)
         : null
       updates.push({
         id: c.instanceId,
@@ -2220,16 +2224,13 @@ class TabletopApplication {
 
     for (const s of selectedStacks) {
       maxStackZ += 1
-      const rotation = s.entityType === 'card'
-        ? getCardThrowRotation(s.aspectW, s.aspectH, dx, dy)
-        : null
+      // Стопка двигается как фишка: без доворота по направлению броска.
       updates.push({
         id: s.instanceId,
         kind: 'stack',
         x: s.worldPos.x + dx,
         y: s.worldPos.y + dy,
         zIndex: maxStackZ,
-        rotation: rotation ?? undefined,
       })
     }
 

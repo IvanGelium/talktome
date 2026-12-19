@@ -23,7 +23,7 @@ const items = [
 ]
 
 describe('gesture math', () => {
-  it('uses recommendedHandSize at 40% and full stack at 50% of half the screen height', () => {
+  it('uses recommendedHandSize at 40% and full stack at 90% of half the screen height', () => {
     const at = (distance: number) => stackHoldCountByDistance({
       distance,
       height: 400,
@@ -35,8 +35,8 @@ describe('gesture math', () => {
     expect(at(50)).toBe(3)
     expect(at(60)).toBe(4)
     expect(at(80)).toBe(6)
-    expect(at(90)).toBe(29)
-    expect(at(100)).toBe(52)
+    expect(at(90)).toBe(10)
+    expect(at(180)).toBe(52)
     expect(at(250)).toBe(52)
   })
 

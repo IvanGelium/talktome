@@ -48,12 +48,12 @@ export function readInputModifiers(e: Pick<MouseEvent, 'shiftKey' | 'altKey' | '
   }
 }
 
-export const STACK_HOLD_FULL_FRACTION = 0.5
+export const STACK_HOLD_FULL_FRACTION = 0.9
 export const STACK_HOLD_RECOMMENDED_FRACTION = 0.4
 
 /**
  * Пороги считаются от половины высоты экрана и не зависят от ширины или направления.
- * До 40% — линейно до recommendedHandSize, к 50% — полная стопка.
+ * До 40% — линейно до recommendedHandSize, к 90% — полная стопка.
  */
 export function stackHoldCountByDistance(params: {
   distance: number

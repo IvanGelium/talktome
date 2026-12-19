@@ -341,12 +341,13 @@ export class TabletopAnimationDirector {
     const ids = cmd.updates.map(update => update.id)
     this.removeEntriesFor(ids)
 
+    // Стопки двигаются по chip-анимации, даже если состоят из карт.
     const chipUpdates = cmd.updates.filter((update) => {
       if (update.kind === 'field' || update.kind === 'frame')
         return false
-      const entity = update.kind === 'chip'
-        ? sessionBefore.chips.find(item => item.instanceId === update.id)
-        : sessionBefore.stacks.find(item => item.instanceId === update.id)
+      if (update.kind === 'stack')
+        return true
+      const entity = sessionBefore.chips.find(item => item.instanceId === update.id)
       return entityTypeOf(entity) === 'chip'
     })
     const chipCount = chipUpdates.length
@@ -389,7 +390,9 @@ export class TabletopAnimationDirector {
       if (!entity)
         continue
 
-      const type = entitySoundType(entity.entityType)
+      const type = update.kind === 'stack'
+        ? 'chip'
+        : entitySoundType(entity.entityType)
       const isMultiChip = type === 'chip' && chipCount > 1
       const delay = isMultiChip
         ? Math.round(hashUnit(update.id) * CHIP_MULTI_DELAY_MS)
@@ -408,18 +411,14 @@ export class TabletopAnimationDirector {
         ease: easeFor(type),
         lift: type === 'field'
           ? 0
-          : update.kind === 'stack'
-            ? 2.2
-            : type === 'card'
-              ? 3.2
-              : 2.6,
+          : type === 'card'
+            ? 3.2
+            : 2.6,
         scaleBump: type === 'field'
           ? 0
-          : update.kind === 'stack'
-            ? 0.025
-            : type === 'card'
-              ? 0.08
-              : 0.065,
+          : type === 'card'
+            ? 0.08
+            : 0.065,
       }
       entries.push(entry)
 
@@ -493,7 +492,9 @@ export class TabletopAnimationDirector {
 
     ordered.forEach((update, index) => {
       const source = sources[index]!.source
-      const entityType = entitySoundType(source.entityType)
+      const entityType = update.kind === 'stack'
+        ? 'chip'
+        : entitySoundType(source.entityType)
       types.push(entityType)
       const endRotation = update.rotation ?? source.rotation
       const startX = source.worldPos.x
@@ -668,7 +669,7 @@ export class TabletopAnimationDirector {
           kind: 'stack',
           entity: cloneStack(stack),
         },
-        type: entitySoundType(stack.entityType),
+        type: 'chip',
         x: stack.worldPos.x,
         y: stack.worldPos.y,
         rotation: stack.rotation,

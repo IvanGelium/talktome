@@ -7,12 +7,15 @@ export function getCardThrowRotation(
   aspectH: number,
   dx: number,
   dy: number,
+  minDistance = 0,
 ): number | null {
   if (
     !Number.isFinite(aspectW)
     || !Number.isFinite(aspectH)
     || !Number.isFinite(dx)
     || !Number.isFinite(dy)
+    || !Number.isFinite(minDistance)
+    || Math.hypot(dx, dy) < minDistance
     || aspectW <= 0
     || aspectH <= 0
     || aspectW === aspectH
