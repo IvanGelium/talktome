@@ -1,5 +1,4 @@
 <script setup vapor lang="ts">
-import type { RulerShape } from '@/features/tabletop/model/ruler'
 import { computed } from 'vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
@@ -104,25 +103,6 @@ const activeDistanceBadge = computed(() => {
   return null
 })
 
-const rulerShapeOptions = computed<Array<{ label: string, value: RulerShape }>>(() => [
-  {
-    label: t('tabletop.line_beam'),
-    value: 'line',
-  },
-  {
-    label: t('tabletop.circle_radius'),
-    value: 'circle',
-  },
-  {
-    label: t('tabletop.cone_60'),
-    value: 'cone',
-  },
-  {
-    label: t('tabletop.die_square'),
-    value: 'cube',
-  },
-])
-
 // Защита от подглядывания названия перевернутой карты
 const inspectedTitle = computed(() => {
   const target = menu.value.inspectedTarget
@@ -183,11 +163,6 @@ function toggleInspectedFieldLock(val: boolean) {
     id: target.id,
     patch: { locked: val },
   })
-}
-
-function selectRulerShape(shape: RulerShape) {
-  TtApp.state.ruler.shape = shape
-  menu.value.visible = false
 }
 </script>
 
@@ -426,24 +401,6 @@ function selectRulerShape(shape: RulerShape) {
         >
           {{ t('tabletop.ruler_radii_3') }}
         </UiButton>
-
-        <!-- Подменю выбора формы шаблона, когда выбрана линейка -->
-        <template v-if="TtApp.state.activeTool === 'ruler'">
-          <div class="menu-divider" />
-          <div class="menu-header">
-            {{ t('tabletop.template_shape') }}
-          </div>
-          <UiButton
-            v-for="opt in rulerShapeOptions"
-            :key="opt.value"
-            theme="tabletop"
-            class="menu-btn"
-            :class="{ active: TtApp.state.ruler.shape === opt.value }"
-            @click="selectRulerShape(opt.value)"
-          >
-            {{ opt.label }}
-          </UiButton>
-        </template>
 
         <template v-if="TtApp.state.activeTool === 'paint'">
           <div class="menu-divider" />

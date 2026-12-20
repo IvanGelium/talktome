@@ -25,6 +25,7 @@ import HandTray from '@/features/tabletop/ui/HandTray.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
 import TabletopHelpPanel from '@/features/tabletop/ui/TabletopHelpPanel.vue'
 import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
+import TabletopRulerToolbar from '@/features/tabletop/ui/TabletopRulerToolbar.vue'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { useUserStore } from '@/store/useUserStore'
@@ -647,6 +648,8 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
         <AppIcon name="maximize" :size="19" />
       </button>
     </div>
+
+    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.activeTool === 'ruler'" />
 
     <div
       v-if="TtApp.state.session && artInterfaceVisible"

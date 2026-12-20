@@ -27,6 +27,14 @@ const groups: HelpGroup[] = [
     ],
   },
   {
+    title: 'tabletop.help_group_ruler',
+    rows: [
+      { keys: '3', label: 'tabletop.help_tool_ruler' },
+      { keys: 'Top-left', label: 'tabletop.help_ruler_shapes' },
+      { keys: 'LMB + drag', label: 'tabletop.help_ruler_drag' },
+    ],
+  },
+  {
     title: 'tabletop.help_group_card',
     rows: [
       { keys: 'LMB', label: 'tabletop.help_move' },

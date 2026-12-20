@@ -3062,7 +3062,7 @@ export class GraphicsContext {
     gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
     gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
     gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
-    gl.uniform1f(this.solidUniforms.u_rectRot, 0)
+    gl.uniform1f(this.solidUniforms.u_rectRot, ((path.rotation ?? 0) * Math.PI) / 180)
     gl.uniform4fv(this.solidUniforms.u_color, [0.85, 0.48, 0.16, 0.35])
 
     const cellSize = session.grid.cellUnits
@@ -3103,7 +3103,7 @@ export class GraphicsContext {
       gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
       gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
       gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
-      gl.uniform1f(this.solidUniforms.u_rectRot, 0)
+      gl.uniform1f(this.solidUniforms.u_rectRot, ((ghost.path.rotation ?? 0) * Math.PI) / 180)
       gl.uniform4fv(this.solidUniforms.u_color, [0.23, 0.43, 0.65, 0.28])
 
       const cellSize = session.grid.cellUnits

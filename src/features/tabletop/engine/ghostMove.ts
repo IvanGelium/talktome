@@ -3,6 +3,8 @@ import type { Vec2 } from '@/types/basic'
 
 export interface GhostPathPreview {
   gridType: 'quad' | 'hex'
+  /** Поворот сетки в градусах; клетки нарисованы с учётом него. */
+  rotation: number
   cells: Vec2[] // для quad: левый верхний угол клетки; для hex: центр гекса
   directCells: number // прямая дистанция в клетках (float, 1 знак)
   stepCells: number // дистанция по правилам сетки (целое число: D&D 5-10-5 для quad, гексы для hex)
@@ -10,8 +12,46 @@ export interface GhostPathPreview {
 
 const SQRT3 = Math.sqrt(3)
 
+function gridRotationRadians(grid: TabletopGrid): number {
+  return ((grid.rotation ?? 0) * Math.PI) / 180
+}
+
+/** Мир → координаты сетки без offset/rotation (как uv в GRID_FS). */
+export function worldToGridLocal(world: Vec2, grid: TabletopGrid): Vec2 {
+  const x = world.x - grid.offset.x
+  const y = world.y - grid.offset.y
+  const angle = -gridRotationRadians(grid)
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  return { x: x * cos - y * sin, y: x * sin + y * cos }
+}
+
+/** Локальные координаты сетки → мир. */
+export function gridLocalToWorld(local: Vec2, grid: TabletopGrid): Vec2 {
+  const angle = gridRotationRadians(grid)
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  return {
+    x: grid.offset.x + local.x * cos - local.y * sin,
+    y: grid.offset.y + local.x * sin + local.y * cos,
+  }
+}
+
+/** Шаги по 5-10-5 для квадратной сетки. */
+export function squareGridSteps(dx: number, dy: number): number {
+  const diagonal = Math.min(Math.abs(dx), Math.abs(dy))
+  const straight = Math.abs(Math.abs(dx) - Math.abs(dy))
+  return straight + diagonal + Math.floor(diagonal / 2)
+}
+
+/** Шаги по гексагональной сетке (аксиальные координаты). */
+export function hexGridSteps(dq: number, dr: number): number {
+  return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr))
+}
+
 // Перевод мировых координат в аксиальные координаты гекса (pointy-top, ширина гекса = unit)
-function worldToAxialHex(wx: number, wy: number, unit: number): { q: number, r: number } {
+/** Локальные координаты сетки → аксиальные координаты гекса. */
+export function worldToAxialHex(wx: number, wy: number, unit: number): { q: number, r: number } {
   // В нашем шейдере r_shader = vec2(1.0, 1.7320508), ширина гекса = 1.0, радиус = 1 / sqrt(3)
   const size = unit / SQRT3
   const qFrac = ((SQRT3 / 3) * wx - (1 / 3) * wy) / size
@@ -39,7 +79,8 @@ function worldToAxialHex(wx: number, wy: number, unit: number): { q: number, r: 
   return { q: rx, r: rz }
 }
 
-function axialHexToWorld(q: number, r: number, unit: number): Vec2 {
+/** Аксиальные координаты гекса → локальные координаты сетки. */
+export function axialHexToWorld(q: number, r: number, unit: number): Vec2 {
   const size = unit / SQRT3
   return {
     x: size * SQRT3 * (q + r * 0.5),
@@ -53,8 +94,8 @@ export function computeGhostPath(
   grid: TabletopGrid,
 ): GhostPathPreview {
   const unit = Math.max(0.5, grid.cellUnits)
-  const ox = grid.offset.x
-  const oy = grid.offset.y
+  const startLocal = worldToGridLocal(startWorld, grid)
+  const endLocal = worldToGridLocal(endWorld, grid)
 
   // Прямая дистанция в клетках (округленная до десятых)
   const rawDist = Math.hypot(endWorld.x - startWorld.x, endWorld.y - startWorld.y) / unit
@@ -62,8 +103,8 @@ export function computeGhostPath(
 
   // --- РЕЖИМ ГЕКСОВ ---
   if (grid.gridType === 'hex') {
-    const startHex = worldToAxialHex(startWorld.x - ox, startWorld.y - oy, unit)
-    const endHex = worldToAxialHex(endWorld.x - ox, endWorld.y - oy, unit)
+    const startHex = worldToAxialHex(startLocal.x, startLocal.y, unit)
+    const endHex = worldToAxialHex(endLocal.x, endLocal.y, unit)
 
     const dq = endHex.q - startHex.q
     const dr = endHex.r - startHex.r
@@ -94,12 +135,13 @@ export function computeGhostPath(
       else if (rd > sd)
         rr = -rq - rs
 
-      const center = axialHexToWorld(rq, rr, unit)
-      cells.push({ x: ox + center.x, y: oy + center.y })
+      const center = gridLocalToWorld(axialHexToWorld(rq, rr, unit), grid)
+      cells.push(center)
     }
 
     return {
       gridType: 'hex',
+      rotation: grid.rotation ?? 0,
       cells,
       directCells,
       stepCells,
@@ -107,10 +149,10 @@ export function computeGhostPath(
   }
 
   // --- РЕЖИМ КВАДРАТОВ (D&D 5-10-5) ---
-  const c0x = Math.floor((startWorld.x - ox) / unit)
-  const c0y = Math.floor((startWorld.y - oy) / unit)
-  const c1x = Math.floor((endWorld.x - ox) / unit)
-  const c1y = Math.floor((endWorld.y - oy) / unit)
+  const c0x = Math.floor(startLocal.x / unit)
+  const c0y = Math.floor(startLocal.y / unit)
+  const c1x = Math.floor(endLocal.x / unit)
+  const c1y = Math.floor(endLocal.y / unit)
 
   const dx = Math.abs(c1x - c0x)
   const dy = Math.abs(c1y - c0y)
@@ -134,7 +176,8 @@ export function computeGhostPath(
   let safety = 0
   while (safety < 500) {
     safety += 1
-    cells.push({ x: ox + x * unit, y: oy + y * unit })
+    const center = gridLocalToWorld({ x: (x + 0.5) * unit, y: (y + 0.5) * unit }, grid)
+    cells.push({ x: center.x - unit * 0.5, y: center.y - unit * 0.5 })
     if (x === c1x && y === c1y)
       break
     const e2 = 2 * err
@@ -150,6 +193,7 @@ export function computeGhostPath(
 
   return {
     gridType: 'quad',
+    rotation: grid.rotation ?? 0,
     cells,
     directCells,
     stepCells,

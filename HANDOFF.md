@@ -205,6 +205,12 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   update_stack_items со spawnedHandItems тоже даёт ghost из стопки к аватару;
   play_from_hand летит из аватара к новой фишке (move-entry по instanceId). Контекст
   playerTarget берёт slot.worldPos.
+- Линейка: `computeRulerArea` считает области по клеткам, а не по мировому радиусу:
+  square — 5-10-5 steps, hex — cube distance; поддерживаются grid.offset/rotation
+  (GhostPathPreview.rotation, отрисовка клеток с поворотом). Shapes: line, circle и
+  cone15/30/45/60/90/120 (getRulerConeAngle); cube удалён. Форма выбирается верхне-левой
+  панелью `TabletopRulerToolbar` в режиме линейки (контекстное меню больше не содержит
+  выбор формы).
 - Рука: обычный клик по карте/фишке вызывает `playHandItemToTable` с флагом quick=false:
   карта создаётся в центре вида, сразу включается ghost-move и следующий клик ставит её.
   Alt(Opt)+клик — quick: сразу в центр вида. Удержание (>360 мс) — то же рубашкой вниз

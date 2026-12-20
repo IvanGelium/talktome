@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
+import { computeGhostPath, gridLocalToWorld } from '@/features/tabletop/engine/ghostMove'
 import { computeRulerArea } from '@/features/tabletop/model/ruler'
 import { makeSession } from './fixtures'
 
@@ -14,13 +14,53 @@ describe('computeRulerArea', () => {
     )
   })
 
-  it('collects square-grid cells inside a cube area', () => {
+  it('collects square-grid cells by 5-10-5 steps for a circle radius', () => {
     const grid = makeSession().grid
-    const area = computeRulerArea('cube', { x: 0.2, y: 0.2 }, { x: 1.8, y: 1.8 }, grid)
+    const area = computeRulerArea('circle', { x: 0.5, y: 0.5 }, { x: 2.5, y: 0.5 }, grid)
 
-    expect(area.cells).toHaveLength(4)
+    expect(area.stepCells).toBe(2)
+    expect(area.cells).toHaveLength(21)
     expect(area.cells).toContainEqual({ x: 0, y: 0 })
-    expect(area.cells).toContainEqual({ x: 1, y: 1 })
+    expect(area.cells).toContainEqual({ x: 2, y: 1 })
+    expect(area.cells).not.toContainEqual({ x: 2, y: 2 })
+  })
+
+  it('collects hex cells by hex distance for a circle radius', () => {
+    const grid = {
+      ...makeSession().grid,
+      gridType: 'hex' as const,
+    }
+    const area = computeRulerArea('circle', { x: 0, y: 0 }, { x: 1, y: 0 }, grid)
+
+    expect(area.stepCells).toBe(1)
+    expect(area.cells).toHaveLength(7)
+    expect(area.cells).toContainEqual({ x: 0, y: 0 })
+  })
+
+  it('uses the selected cone angle against the grid-distance radius', () => {
+    const grid = makeSession().grid
+    const start = { x: 0.5, y: 0.5 }
+    const end = { x: 3.5, y: 0.5 }
+    const cone90 = computeRulerArea('cone90', start, end, grid)
+    const cone60 = computeRulerArea('cone60', start, end, grid)
+
+    expect(cone90.cells).toContainEqual({ x: 2, y: 2 })
+    expect(cone60.cells).not.toContainEqual({ x: 2, y: 2 })
+    expect(cone90.cells.length).toBeGreaterThan(cone60.cells.length)
+  })
+
+  it('keeps cell highlights aligned to a rotated grid', () => {
+    const grid = {
+      ...makeSession().grid,
+      rotation: 90,
+    }
+    const start = gridLocalToWorld({ x: 0.5, y: 0.5 }, grid)
+    const end = gridLocalToWorld({ x: 2.5, y: 0.5 }, grid)
+    const area = computeRulerArea('line', start, end, grid)
+
+    expect(area.rotation).toBe(90)
+    expect(area.cells).toHaveLength(3)
+    expect(area.cells[0]).toEqual({ x: start.x - 0.5, y: start.y - 0.5 })
   })
 
   it('returns no cells for a zero-radius area', () => {
