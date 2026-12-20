@@ -15,7 +15,10 @@ export interface DrawingLayerUpdate {
   y: number
   width: number
   height: number
+  /** Временный view на память WASM: читать только синхронно внутри onUpdate. */
   pixels: Uint8Array
+  /** Промежуточное обновление активного локального штриха: mipmap можно отложить. */
+  deferMipmaps?: boolean
 }
 
 interface ActiveLocalStroke {
@@ -65,6 +68,7 @@ interface LassoPreviewState {
  * pointer events can outrun WASM initialization, and order must be preserved.
  */
 export class TabletopDrawingEngine {
+  /** Вызывается синхронно; pixels валиден только на время вызова. */
   onUpdate?: (update: DrawingLayerUpdate) => void
 
   private module: MyPaintWasmModule | null = null
@@ -273,6 +277,7 @@ export class TabletopDrawingEngine {
       width: rect.width,
       height: rect.height,
       pixels: data,
+      deferMipmaps: this.activeLocal !== null,
     })
   }
 
@@ -437,7 +442,9 @@ export class TabletopDrawingEngine {
         y,
         width,
         height,
-        pixels: Uint8Array.from(module.HEAPU8.subarray(ptr, ptr + bytes)),
+        // Копирование не нужно: onUpdate синхронно загружает view в WebGL.
+        pixels: module.HEAPU8.subarray(ptr, ptr + bytes),
+        deferMipmaps: this.activeLocal !== null,
       })
     }
     finally {

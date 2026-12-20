@@ -972,6 +972,7 @@ export class GraphicsContext {
   private avatarTextures = new Map<string, CachedTexture>()
   private loadingAvatars = new Set<string>()
   private drawingTextures = new Map<string, { texture: WebGLTexture, width: number, height: number }>()
+  private drawingMipmapStale = new Set<string>()
 
   private bakedChips = new Map<string, CachedTexture>()
   private bakingKeys = new Set<string>()
@@ -3229,7 +3230,39 @@ export class GraphicsContext {
     return entry
   }
 
-  setDrawingSurface(layerId: string, width: number, height: number, pixels: Uint8Array): void {
+  private finishDrawingUpload(layerId: string, deferMipmaps: boolean): void {
+    const { gl } = this
+    if (deferMipmaps) {
+      // Пока идёт штрих, не пересобираем всю mip-цепочку на каждую точку пера.
+      // На время частая отрисовка без мипмапов идёт по level 0 (LINEAR).
+      if (!this.drawingMipmapStale.has(layerId)) {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        this.drawingMipmapStale.add(layerId)
+      }
+      return
+    }
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    this.drawingMipmapStale.delete(layerId)
+  }
+
+  /** Пересобрать mipmap, если после серии промежуточных обновлений он остался устаревшим. */
+  refreshDrawingMipmaps(layerId: string): void {
+    if (!this.drawingMipmapStale.has(layerId))
+      return
+    const entry = this.drawingTextures.get(layerId)
+    if (!entry) {
+      this.drawingMipmapStale.delete(layerId)
+      return
+    }
+    const { gl } = this
+    gl.bindTexture(gl.TEXTURE_2D, entry.texture)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    this.drawingMipmapStale.delete(layerId)
+  }
+
+  setDrawingSurface(layerId: string, width: number, height: number, pixels: Uint8Array, deferMipmaps = false): void {
     if (width <= 0 || height <= 0 || pixels.length < width * height * 4)
       return
     const { gl } = this
@@ -3239,6 +3272,7 @@ export class GraphicsContext {
     if (entry.width !== width || entry.height !== height) {
       gl.deleteTexture(entry.texture)
       this.drawingTextures.delete(layerId)
+      this.drawingMipmapStale.delete(layerId)
       entry = this.ensureDrawingTexture(layerId)
       if (!entry)
         return
@@ -3246,10 +3280,10 @@ export class GraphicsContext {
     gl.bindTexture(gl.TEXTURE_2D, entry.texture)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-    gl.generateMipmap(gl.TEXTURE_2D)
+    this.finishDrawingUpload(layerId, deferMipmaps)
   }
 
-  updateDrawingRegion(layerId: string, x: number, y: number, width: number, height: number, pixels: Uint8Array): void {
+  updateDrawingRegion(layerId: string, x: number, y: number, width: number, height: number, pixels: Uint8Array, deferMipmaps = false): void {
     if (width <= 0 || height <= 0 || pixels.length < width * height * 4)
       return
     const entry = this.ensureDrawingTexture(layerId)
@@ -3259,7 +3293,7 @@ export class GraphicsContext {
     gl.bindTexture(gl.TEXTURE_2D, entry.texture)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
     gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-    gl.generateMipmap(gl.TEXTURE_2D)
+    this.finishDrawingUpload(layerId, deferMipmaps)
   }
 
   retainDrawingLayers(layerIds: ReadonlySet<string>): void {
@@ -3268,6 +3302,7 @@ export class GraphicsContext {
         continue
       this.gl.deleteTexture(entry.texture)
       this.drawingTextures.delete(layerId)
+      this.drawingMipmapStale.delete(layerId)
     }
   }
 
@@ -3430,6 +3465,7 @@ export class GraphicsContext {
     for (const entry of this.drawingTextures.values())
       this.gl.deleteTexture(entry.texture)
     this.drawingTextures.clear()
+    this.drawingMipmapStale.clear()
     this.disposeShadowTarget(this.shadowMaskA)
     this.disposeShadowTarget(this.shadowMaskLocal)
     this.shadowMaskA = null

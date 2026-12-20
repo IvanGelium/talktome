@@ -236,16 +236,17 @@ class TabletopApplication {
     this.drawing.onUpdate = (update) => {
       if (!this.gfx)
         return
+      const deferMipmaps = update.deferMipmaps === true
       if (
         update.x === 0
         && update.y === 0
         && update.width === DRAWING_SURFACE_WIDTH
         && update.height === DRAWING_SURFACE_HEIGHT
       ) {
-        this.gfx.setDrawingSurface(update.layerId, update.width, update.height, update.pixels)
+        this.gfx.setDrawingSurface(update.layerId, update.width, update.height, update.pixels, deferMipmaps)
       }
       else {
-        this.gfx.updateDrawingRegion(update.layerId, update.x, update.y, update.width, update.height, update.pixels)
+        this.gfx.updateDrawingRegion(update.layerId, update.x, update.y, update.width, update.height, update.pixels, deferMipmaps)
       }
       this.invalidateRender()
     }
@@ -906,8 +907,14 @@ class TabletopApplication {
     this.drawingStroke = null
     this.drawingStabilized = null
     const stroke = active.stroke
+    const layerId = stroke.layerId ?? this.state.activeDrawingLayerId
     void (async () => {
-      await this.drawing.endLocalStroke()
+      try {
+        await this.drawing.endLocalStroke()
+      }
+      finally {
+        this.gfx?.refreshDrawingMipmaps(layerId)
+      }
       const applied = await this.dispatch({ type: 'draw_stroke', stroke })
       if (!applied)
         this.syncDrawingDocument()

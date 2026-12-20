@@ -230,6 +230,13 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   отправкой точки в libmypaint app вызывает `applyPressureSensitivity(pressure, brush.pressure)`:
   1 — фактическое давление, 0 — постоянное полное. Поле входит в snapshot кисти штриха
   и валидируется authority.
+- Производительность рисования: промежуточные `DrawingLayerUpdate` активного
+  локального штриха несут `deferMipmaps: true`. Рендерер при этом обновляет только
+  level 0 (`texSubImage2D`) и временно ставит `TEXTURE_MIN_FILTER = LINEAR`, не
+  вызывая `generateMipmap` на каждую точку пера. После `endLocalStroke` app в
+  `finally` вызывает `refreshDrawingMipmaps(layerId)`; обычные (не deferred)
+  обновления пересобирают mipmap сразу, как раньше. `pixels` в onUpdate теперь
+  синхронный view на память WASM без лишней копии (читать только внутри callback).
 - Ввод пером/планшетом: `.tabletop-canvas` имеет `touch-action: none` и
   `-webkit-touch-callout: none` (без этого Chrome может прислать pointercancel на
   первых точках и штрих обрывается); `getDrawingPressure` для мыши даёт 0.5, для
