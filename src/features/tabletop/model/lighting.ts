@@ -12,6 +12,9 @@ export const LIGHT_FLICKER_SPEED_MAX = 4
 export const SHADOW_SAMPLES_MIN = 48
 export const SHADOW_SAMPLES_MAX = 160
 export const DEFAULT_SHADOW_SAMPLES = 48
+export const SHADOW_WORLD_RESOLUTION_MAX = 2048
+export const LIGHT_FLICKER_FPS = 30
+export const LIGHT_FLICKER_REFRESH_MS = 1000 / LIGHT_FLICKER_FPS
 /** Максимальная длина тени относительно расстояния от кастера до источника. */
 export const SHADOW_LENGTH_SCALE = 0.7
 /** Насколько расширяется силуэт на дальнем конце тени. */
@@ -277,11 +280,22 @@ export function getShadowTailFade(t: number, ambientPercent: number): number {
   return 1 - smooth
 }
 
-/** Shadow-маски размыты, поэтому их можно строить в половинном разрешении. */
-export function getShadowTargetSize(bufferWidth: number, bufferHeight: number): { width: number, height: number } {
+/**
+ * Разрешение мировой shadow-маски: она покрывает весь прямоугольник мира,
+ * поэтому панорама/зум камеры не требуют перестройки. Длинная сторона
+ * фиксируется на 2048 px — это одинаково удобно и для мира 50×30, и для 200×200.
+ */
+export function getShadowWorldResolution(worldSize: Vec2): { width: number, height: number } {
+  const worldW = Number.isFinite(worldSize.x)
+    ? Math.max(1, worldSize.x)
+    : 1
+  const worldH = Number.isFinite(worldSize.y)
+    ? Math.max(1, worldSize.y)
+    : 1
+  const scale = SHADOW_WORLD_RESOLUTION_MAX / Math.max(worldW, worldH)
   return {
-    width: Math.max(1, Math.ceil(bufferWidth / 2)),
-    height: Math.max(1, Math.ceil(bufferHeight / 2)),
+    width: Math.max(1, Math.round(worldW * scale)),
+    height: Math.max(1, Math.round(worldH * scale)),
   }
 }
 

@@ -25,7 +25,7 @@ import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
 import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
-import { hasAnimatedLighting, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
+import { hasAnimatedLighting, LIGHT_FLICKER_REFRESH_MS, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 import {
   canGroupSelectedIntoStack,
@@ -42,9 +42,9 @@ import {
 import { normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { t } from '@/i18n'
 import { assetVersions, mediaDbService } from '@/services/db/mediaDb'
+import { getEffectiveRenderDpr } from './renderBudget'
 import { GraphicsContext } from './renderer'
 
-const RENDER_DPR_CAP = 1.5
 const FRAME_IMAGE_MAX_TEXTURE_SIDE = 2048
 
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -173,6 +173,7 @@ class TabletopApplication {
   private rafId: number | null = null
 
   private lastTime = 0
+  private lastLightingRenderAt = Number.NEGATIVE_INFINITY
   private renderDirty = true
   private stateWatchStop: (() => void) | null = null
   private assetWatchStop: (() => void) | null = null
@@ -1537,18 +1538,23 @@ class TabletopApplication {
     }
 
     this.lastTime = performance.now()
+    this.lastLightingRenderAt = Number.NEGATIVE_INFINITY
     const loop = (now: number) => {
       const dt = Math.min((now - this.lastTime) / 1000, 0.1)
       this.lastTime = now
 
       this.game_update(dt)
+      const animatedLighting = hasAnimatedLighting(this.state.session?.lighting)
+      const lightingFrameDue = animatedLighting
+        && now - this.lastLightingRenderAt >= LIGHT_FLICKER_REFRESH_MS
       if (
         this.renderDirty
         || this.animations.hasActive()
-        || hasAnimatedLighting(this.state.session?.lighting)
+        || lightingFrameDue
       ) {
         this.render_update()
         this.renderDirty = false
+        this.lastLightingRenderAt = now
       }
 
       this.rafId = requestAnimationFrame(loop)
@@ -1606,7 +1612,7 @@ class TabletopApplication {
     this.gfx.resize(
       rect.width,
       rect.height,
-      Math.min(window.devicePixelRatio || 1, RENDER_DPR_CAP),
+      getEffectiveRenderDpr(rect.width, rect.height, window.devicePixelRatio || 1),
     )
     const animationFrame = this.animations.getFrame()
     if (this.state.ghostMove.active) {

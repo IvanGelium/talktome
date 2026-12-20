@@ -8,7 +8,7 @@ import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawin
 import { bakeSvgToAlphaMask, bakeSvgToBitmap, buildChipSideSvg, buildChipStampMaskSvg } from '@/features/tabletop/engine/chipBaker'
 import { createMaterialDetailTexture } from '@/features/tabletop/engine/materialTextures'
 import { getFrameSide } from '@/features/tabletop/model/frame'
-import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowTailFade, getShadowTargetSize, getStackHeight, LIGHTING_EXPOSURE, SHADOW_LENGTH_SCALE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
+import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowWorldResolution, getStackHeight, LIGHT_FLICKER_REFRESH_MS, LIGHTING_EXPOSURE, SHADOW_LENGTH_SCALE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
 import { getStagingRect, normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
@@ -17,7 +17,6 @@ import { mediaDbService } from '@/services/db/mediaDb'
 // заметных ступеней; распределение сэмплов для них же становится равномернее.
 const SHADOW_BLUR_EXTRA_LOD = 1.5
 const SHADOW_BLUR_MAX_LOD = 6
-const SHADOW_BLUR_RAMP = 1.15
 const SHADOW_SAMPLE_EXPONENT_MAX = 1.8
 const SHADOW_SAMPLE_EXPONENT_MIN = 1.05
 const SHADOW_SAMPLE_EXPONENT_REDUCTION = 0.75
@@ -277,6 +276,7 @@ uniform float u_lightHeights[3];
 uniform float u_lightPowers[3];
 uniform float u_ambient;
 uniform float u_exposure;
+uniform vec2 u_worldSize;
 
 float surfaceShadowAt(int index, vec2 uv) {
   if (index == 0) return texture(u_shadowA, uv).r;
@@ -337,6 +337,11 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask, float
   vec3 N = normalize(normal);
   // Слегка псевдоперспективный взгляд: блик чуть ползёт при движении камеры.
   vec3 V = normalize(vec3((v_shadowUV - 0.5) * 0.35, 1.0));
+  // Мировая shadow-маска не зависит от камеры: панорама/зум её не перестраивают.
+  vec2 shadowCoord = vec2(
+    v_worldPos.x / max(u_worldSize.x, 0.0001),
+    1.0 - v_worldPos.y / max(u_worldSize.y, 0.0001)
+  );
   vec3 diffuseSum = vec3(0.0);
   vec3 specSum = vec3(0.0);
   float a = roughness * roughness;
@@ -351,7 +356,7 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask, float
     float radius = max(2.0, u_lightHeights[i] * 1.9);
     float falloff = clamp(1.0 - distanceToLight / radius, 0.0, 1.0);
     falloff *= falloff;
-    float shadow = surfaceShadowAt(i, v_shadowUV);
+    float shadow = surfaceShadowAt(i, shadowCoord);
     vec3 radiance = u_lightColors[i] * (u_lightPowers[i] * falloff * (1.0 - shadow));
     float NdotL = max(dot(N, L), 0.0);
     diffuseSum += radiance * NdotL;
@@ -491,6 +496,93 @@ void main() {
 }
 `
 
+const SHADOW_SAMPLE_VS = `#version 300 es
+layout(location = 0) in vec2 a_pos;
+
+uniform vec2 u_resolution;
+uniform vec2 u_camPos;
+uniform float u_camZoom;
+uniform float u_camRot;
+uniform vec2 u_center;
+uniform vec2 u_size;
+uniform float u_rotation;
+uniform vec2 u_offset;
+uniform float u_expansion;
+uniform float u_exponent;
+uniform float u_steps;
+uniform float u_minDimension;
+uniform float u_offsetLength;
+uniform float u_ambient;
+uniform float u_opacity;
+uniform float u_maxBlurLod;
+
+out vec2 v_uv;
+out float v_alpha;
+out float v_lod;
+
+float shadowTailFade(float t, float ambientPercent) {
+  float amb = clamp(ambientPercent / 100.0, 0.0, 1.0);
+  if (amb <= 0.0) return 1.0;
+  float cut = 1.0 - amb * 0.45;
+  float fadeWidth = amb * 0.45 * 0.5;
+  float start = cut - fadeWidth;
+  float progress = clamp((t - start) / max(fadeWidth, 0.000001), 0.0, 1.0);
+  return 1.0 - progress * progress * (3.0 - 2.0 * progress);
+}
+
+void main() {
+  v_uv = a_pos;
+  float denom = max(1.0, u_steps - 1.0);
+  float u = float(gl_InstanceID) / denom;
+  float t = pow(max(u, 0.0), u_exponent);
+  float prevU = max(0.0, u - 1.0 / denom);
+  float nextU = min(1.0, u + 1.0 / denom);
+  float prevT = pow(prevU, u_exponent);
+  float nextT = pow(nextU, u_exponent);
+  float localT;
+  if (gl_InstanceID == 0) localT = nextT - t;
+  else if (gl_InstanceID == int(u_steps + 0.5) - 1) localT = t - prevT;
+  else localT = (nextT - prevT) * 0.5;
+
+  float interval = max(0.0001, localT * u_offsetLength);
+  float overlap = max(1.0, u_minDimension / interval);
+  float baseAlpha = min(0.35, 0.7 / overlap);
+  v_alpha = baseAlpha * (1.0 - 0.8 * t) * shadowTailFade(t, u_ambient) * u_opacity;
+  v_lod = u_maxBlurLod * pow(t, 1.15);
+
+  float scale = 1.0 + u_expansion * t;
+  vec2 local = (a_pos - 0.5) * u_size * scale;
+  float c = cos(u_rotation);
+  float s = sin(u_rotation);
+  vec2 rotatedLocal = vec2(local.x * c - local.y * s, local.x * s + local.y * c);
+  vec2 worldPos = u_center + u_offset * t + rotatedLocal;
+
+  vec2 rel = worldPos - u_camPos;
+  float cc = cos(u_camRot);
+  float cs = sin(u_camRot);
+  vec2 rotatedCam = vec2(rel.x * cc - rel.y * cs, rel.x * cs + rel.y * cc);
+  vec2 ndc = (rotatedCam * u_camZoom) / (u_resolution * 0.5);
+  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+}
+`
+
+const SHADOW_SAMPLE_FS = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+in float v_alpha;
+in float v_lod;
+uniform sampler2D u_tex;
+out vec4 outColor;
+
+void main() {
+  if (v_alpha <= 0.0001) discard;
+  float a = textureLod(u_tex, v_uv, v_lod).a;
+  if (a < 0.03) discard;
+  outColor = vec4(1.0, 1.0, 1.0, v_alpha * a);
+}
+`
+
 const FIELD_VS = `#version 300 es
 layout(location = 0) in vec2 a_pos; // 0..1
 
@@ -597,6 +689,27 @@ interface SurfaceLightUniforms {
   u_lightPowers: WebGLUniformLocation | null
   u_ambient: WebGLUniformLocation | null
   u_exposure: WebGLUniformLocation | null
+  u_worldSize: WebGLUniformLocation | null
+}
+
+interface ShadowSampleUniforms {
+  u_resolution: WebGLUniformLocation | null
+  u_camPos: WebGLUniformLocation | null
+  u_camZoom: WebGLUniformLocation | null
+  u_camRot: WebGLUniformLocation | null
+  u_center: WebGLUniformLocation | null
+  u_size: WebGLUniformLocation | null
+  u_rotation: WebGLUniformLocation | null
+  u_offset: WebGLUniformLocation | null
+  u_expansion: WebGLUniformLocation | null
+  u_exponent: WebGLUniformLocation | null
+  u_steps: WebGLUniformLocation | null
+  u_minDimension: WebGLUniformLocation | null
+  u_offsetLength: WebGLUniformLocation | null
+  u_ambient: WebGLUniformLocation | null
+  u_opacity: WebGLUniformLocation | null
+  u_maxBlurLod: WebGLUniformLocation | null
+  u_tex: WebGLUniformLocation | null
 }
 
 interface SurfaceFieldUniforms extends FieldUniforms, SurfaceLightUniforms {
@@ -702,12 +815,14 @@ export class GraphicsContext {
   private gridProgram: WebGLProgram
   private surfaceFieldProgram: WebGLProgram
   private surfaceSolidProgram: WebGLProgram
+  private shadowSampleProgram: WebGLProgram
   private quadVao: WebGLVertexArrayObject
   private solidUniforms: SolidUniforms
   private fieldUniforms: FieldUniforms
   private gridUniforms: GridUniforms
   private surfaceFieldUniforms: SurfaceFieldUniforms
   private surfaceSolidUniforms: SurfaceSolidUniforms
+  private shadowSampleUniforms: ShadowSampleUniforms
 
   private textures = new Map<string, CachedTexture>()
   private loadingKeys = new Set<string>()
@@ -743,6 +858,7 @@ export class GraphicsContext {
     this.gridProgram = this.createProgram(GRID_VS, GRID_FS)
     this.surfaceFieldProgram = this.createProgram(SURFACE_FIELD_VS, SURFACE_FIELD_FS)
     this.surfaceSolidProgram = this.createProgram(SURFACE_SOLID_VS, SURFACE_SOLID_FS)
+    this.shadowSampleProgram = this.createProgram(SHADOW_SAMPLE_VS, SHADOW_SAMPLE_FS)
     this.quadVao = this.createQuadVao()
 
     this.solidUniforms = {
@@ -795,6 +911,7 @@ export class GraphicsContext {
 
     this.surfaceFieldUniforms = this.createSurfaceFieldUniforms()
     this.surfaceSolidUniforms = this.createSurfaceSolidUniforms()
+    this.shadowSampleUniforms = this.createShadowSampleUniforms()
     this.materialDetailTexture = this.createMaterialDetailTexture()
   }
 
@@ -827,6 +944,7 @@ export class GraphicsContext {
       u_lightPowers: loc('u_lightPowers[0]'),
       u_ambient: loc('u_ambient'),
       u_exposure: loc('u_exposure'),
+      u_worldSize: loc('u_worldSize'),
       u_stampMask: loc('u_stampMask'),
       u_hasStampMask: loc('u_hasStampMask'),
       u_material: loc('u_material'),
@@ -861,12 +979,38 @@ export class GraphicsContext {
       u_lightPowers: loc('u_lightPowers[0]'),
       u_ambient: loc('u_ambient'),
       u_exposure: loc('u_exposure'),
+      u_worldSize: loc('u_worldSize'),
       u_material: loc('u_material'),
       u_bevelMode: loc('u_bevelMode'),
       u_bevelStrength: loc('u_bevelStrength'),
       u_bevelWidth: loc('u_bevelWidth'),
       u_bevelDarken: loc('u_bevelDarken'),
       u_bevelSheen: loc('u_bevelSheen'),
+    }
+  }
+
+  private createShadowSampleUniforms(): ShadowSampleUniforms {
+    const { gl } = this
+    const program = this.shadowSampleProgram
+    const loc = (name: string) => gl.getUniformLocation(program, name)
+    return {
+      u_resolution: loc('u_resolution'),
+      u_camPos: loc('u_camPos'),
+      u_camZoom: loc('u_camZoom'),
+      u_camRot: loc('u_camRot'),
+      u_center: loc('u_center'),
+      u_size: loc('u_size'),
+      u_rotation: loc('u_rotation'),
+      u_offset: loc('u_offset'),
+      u_expansion: loc('u_expansion'),
+      u_exponent: loc('u_exponent'),
+      u_steps: loc('u_steps'),
+      u_minDimension: loc('u_minDimension'),
+      u_offsetLength: loc('u_offsetLength'),
+      u_ambient: loc('u_ambient'),
+      u_opacity: loc('u_opacity'),
+      u_maxBlurLod: loc('u_maxBlurLod'),
+      u_tex: loc('u_tex'),
     }
   }
 
@@ -927,7 +1071,7 @@ export class GraphicsContext {
     // Свет на поверхностях: shadow-маски нужны до отрисовки сцены, потому что
     // surface-шейдеры сэмплируют их сами.
     if (lightingEnabled) {
-      this.renderShadowMasks(session, camera, cssWidth, cssHeight, animation)
+      this.renderShadowMasks(session, animation)
       this.applySurfaceLighting(session, camera, cssWidth, cssHeight)
     }
 
@@ -1442,6 +1586,8 @@ export class GraphicsContext {
     light: TabletopSession['lighting']['lights'][number],
     sampleCount: number,
     ambientPercent: number,
+    worldWidth: number,
+    worldHeight: number,
   ) {
     const { gl } = this
     const { stretch, expansion } = getShadowProjection(caster.elevation, light.height, light.power)
@@ -1450,6 +1596,17 @@ export class GraphicsContext {
     const offsetLength = Math.hypot(offsetX, offsetY)
     if (offsetLength < 0.04)
       return
+    // Тень вне прямоугольника мира некому показать — не тратим на неё сэмплы.
+    const shadowReach = Math.hypot(caster.width, caster.height) * 0.5 * (1 + expansion)
+      + offsetLength
+    if (
+      caster.x + shadowReach < 0
+      || caster.y + shadowReach < 0
+      || caster.x - shadowReach > worldWidth
+      || caster.y - shadowReach > worldHeight
+    ) {
+      return
+    }
 
     const steps = Number.isFinite(sampleCount)
       ? Math.max(2, Math.round(sampleCount))
@@ -1467,63 +1624,40 @@ export class GraphicsContext {
       SHADOW_SAMPLE_EXPONENT_MAX
       - SHADOW_SAMPLE_EXPONENT_REDUCTION * Math.min(1, stretch / SHADOW_LENGTH_SCALE),
     )
-    const sampleT = (value: number) => value ** sampleExponent
 
-    this.bindShadowTexture(caster)
-    for (let i = 0; i < steps; i++) {
-      const u = i / (steps - 1)
-      // Плотнее у контакта, реже на дальнем конце: там уже работает blur.
-      const t = sampleT(u)
-      const previousU = i === 0
-        ? 0
-        : (i - 1) / (steps - 1)
-      const nextU = i === steps - 1
-        ? 1
-        : (i + 1) / (steps - 1)
-      const previousT = sampleT(previousU)
-      const nextT = sampleT(nextU)
-      const localT = i === 0
-        ? nextT - t
-        : i === steps - 1
-          ? t - previousT
-          : (nextT - previousT) * 0.5
-      // Нормируем вклад по локальному шагу, чтобы сгущение не меняло яркость.
-      const interval = Math.max(0.0001, localT * offsetLength)
-      const overlap = Math.max(1, minDimension / interval)
-      const baseAlpha = Math.min(0.35, 0.7 / overlap)
-      // Ambient не ослабляет всю тень, а плавно стирает только её дальний хвост.
-      const alpha = baseAlpha * (1 - 0.8 * t) * getShadowTailFade(t, ambientPercent) * caster.opacity
-      if (alpha <= 0.0001)
-        continue
-      const scale = 1 + expansion * t
-      const blurLod = maxBlurLod * t ** SHADOW_BLUR_RAMP
-      gl.uniform1f(this.fieldUniforms.u_tintLod, blurLod)
-      gl.uniform4f(this.fieldUniforms.u_tintColor, 1, 1, 1, alpha)
-      this.setShadowRect(caster, caster.x + offsetX * t, caster.y + offsetY * t, scale)
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-    }
+    // Один instanced-draw на кастера и лампу: индекс инстанса — номер сэмпла.
+    const u = this.shadowSampleUniforms
+    gl.uniform2f(u.u_center, caster.x, caster.y)
+    gl.uniform2f(u.u_size, caster.width, caster.height)
+    gl.uniform1f(u.u_rotation, (caster.rotation * Math.PI) / 180)
+    gl.uniform2f(u.u_offset, offsetX, offsetY)
+    gl.uniform1f(u.u_expansion, expansion)
+    gl.uniform1f(u.u_exponent, sampleExponent)
+    gl.uniform1f(u.u_steps, steps)
+    gl.uniform1f(u.u_minDimension, minDimension)
+    gl.uniform1f(u.u_offsetLength, offsetLength)
+    gl.uniform1f(u.u_ambient, ambientPercent)
+    gl.uniform1f(u.u_opacity, caster.opacity)
+    gl.uniform1f(u.u_maxBlurLod, maxBlurLod)
+
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, caster.texture.texture)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, steps)
   }
 
   private renderShadowMasks(
     session: TabletopSession,
-    camera: Camera2D,
-    cssWidth: number,
-    cssHeight: number,
     animation?: TabletopAnimationFrame,
   ) {
-    const { gl } = this
-    const width = gl.drawingBufferWidth
-    const height = gl.drawingBufferHeight
-    if (width < 1 || height < 1)
-      return
-
-    const targetSize = getShadowTargetSize(width, height)
+    const targetSize = getShadowWorldResolution(session.worldSize)
     const target = this.ensureShadowTarget(targetSize.width, targetSize.height)
     const casters = this.collectShadowCasters(session, animation)
     const activeLights = session.lighting.lights
       .filter(light => light.enabled && light.power > 0)
       .slice(0, TABLETOP_MAX_LIGHTS)
-    const hasFields = casters.some(caster => caster.isField)
+    const fieldCasters = casters.filter(caster => caster.isField)
+    const localCasters = casters.filter(caster => !caster.isField)
+    const hasFields = fieldCasters.length > 0
     let localTarget: ShadowTarget | null = null
     if (hasFields) {
       if (
@@ -1537,14 +1671,13 @@ export class GraphicsContext {
       localTarget = this.shadowMaskLocal
     }
     this.shadowLocalActive = Boolean(localTarget)
+
     const signature = this.buildShadowMaskSignature(
       casters,
       activeLights,
       session.lighting.shadowSamples,
       session.lighting.ambient,
-      camera,
-      cssWidth,
-      cssHeight,
+      session.worldSize,
       target.width,
       target.height,
     )
@@ -1552,14 +1685,40 @@ export class GraphicsContext {
       return
     this.shadowMaskSignature = signature
 
-    // Полная маска (с полями) применяется к столу: так поле отбрасывает тень на стол.
-    this.renderShadowMaskFor(target, casters, activeLights, session, camera, cssWidth, cssHeight)
-    // Маска без полей применяется к лежащим поверх стола сущностям. Без неё
-    // проход «стереть силуэт кастера» от поля стирал бы чужие тени на всей доске.
-    if (localTarget) {
-      const localCasters = casters.filter(caster => !caster.isField)
-      this.renderShadowMaskFor(localTarget, localCasters, activeLights, session, camera, cssWidth, cssHeight)
+    if (hasFields && localTarget) {
+      // Один раз считаем всех не-полевых кастеров — эта маска идёт поверхностям
+      // на поле. Копируем её и добавляем только тени полей для стола: так
+      // не-полевые кастеры не считаются дважды.
+      this.renderShadowMaskFor(localTarget, localCasters, activeLights, session)
+      this.copyShadowMask(localTarget, target)
+      this.renderShadowMaskFor(target, fieldCasters, activeLights, session, false, false)
     }
+    else {
+      this.renderShadowMaskFor(target, casters, activeLights, session)
+    }
+  }
+
+  private copyShadowMask(from: ShadowTarget, to: ShadowTarget): void {
+    const { gl } = this
+    gl.colorMask(true, true, true, true)
+    gl.disable(gl.BLEND)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from.framebuffer)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.framebuffer)
+    gl.blitFramebuffer(
+      0,
+      0,
+      from.width,
+      from.height,
+      0,
+      0,
+      to.width,
+      to.height,
+      gl.COLOR_BUFFER_BIT,
+      gl.NEAREST,
+    )
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
   }
 
   private renderShadowMaskFor(
@@ -1567,28 +1726,34 @@ export class GraphicsContext {
     casters: ShadowCaster[],
     activeLights: TabletopSession['lighting']['lights'],
     session: TabletopSession,
-    camera: Camera2D,
-    cssWidth: number,
-    cssHeight: number,
+    clear = true,
+    clearSilhouettes = true,
   ) {
     const { gl } = this
     gl.colorMask(true, true, true, true)
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
     gl.viewport(0, 0, target.width, target.height)
-    gl.clearColor(0, 0, 0, 0)
-    gl.clear(gl.COLOR_BUFFER_BIT)
+    if (clear) {
+      gl.clearColor(0, 0, 0, 0)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+    }
 
-    gl.useProgram(this.fieldProgram)
+    gl.useProgram(this.shadowSampleProgram)
     gl.bindVertexArray(this.quadVao)
-    gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
-    gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
-    gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
-    gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
-    gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
-    gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+    // Ортографическая проекция всего мира в текстуру маски — без участия камеры.
+    gl.uniform2f(this.shadowSampleUniforms.u_resolution, session.worldSize.x, session.worldSize.y)
+    gl.uniform2f(this.shadowSampleUniforms.u_camPos, session.worldSize.x * 0.5, session.worldSize.y * 0.5)
+    gl.uniform1f(this.shadowSampleUniforms.u_camZoom, 1)
+    gl.uniform1f(this.shadowSampleUniforms.u_camRot, 0)
+    gl.uniform1i(this.shadowSampleUniforms.u_tex, 0)
     gl.enable(gl.BLEND)
     gl.blendEquation(gl.FUNC_ADD)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
+
+    const pixelsPerUnit = target.width / Math.max(session.worldSize.x, 0.0001)
+    const visibleCasters = casters.filter(caster =>
+      Math.min(caster.width, caster.height) * pixelsPerUnit >= 1.5,
+    )
 
     for (let i = 0; i < activeLights.length; i++) {
       if (i === 0)
@@ -1599,19 +1764,34 @@ export class GraphicsContext {
         gl.colorMask(false, false, true, false)
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
 
-      for (const caster of casters)
-        this.drawShadowForLight(caster, activeLights[i]!, session.lighting.shadowSamples, session.lighting.ambient)
+      for (const caster of visibleCasters) {
+        this.drawShadowForLight(
+          caster,
+          activeLights[i]!,
+          session.lighting.shadowSamples,
+          session.lighting.ambient,
+          session.worldSize.x,
+          session.worldSize.y,
+        )
+      }
     }
 
     // Кастеры не получают собственную тень. Очищаем только их силуэт, а не
     // весь прямоугольник, чтобы не стирать тени в прозрачных углах фигур.
-    if (casters.length > 0) {
+    if (clearSilhouettes && visibleCasters.length > 0) {
+      gl.useProgram(this.fieldProgram)
+      gl.uniform2f(this.fieldUniforms.u_resolution, session.worldSize.x, session.worldSize.y)
+      gl.uniform2f(this.fieldUniforms.u_camPos, session.worldSize.x * 0.5, session.worldSize.y * 0.5)
+      gl.uniform1f(this.fieldUniforms.u_camZoom, 1)
+      gl.uniform1f(this.fieldUniforms.u_camRot, 0)
+      gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
       gl.disable(gl.BLEND)
       gl.colorMask(true, true, true, true)
       gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
       gl.uniform4f(this.fieldUniforms.u_tintColor, 0, 0, 0, 0)
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
-      for (const caster of casters) {
+      for (const caster of visibleCasters) {
         this.bindShadowTexture(caster)
         this.setShadowRect(caster, caster.x, caster.y, 1)
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -1631,9 +1811,7 @@ export class GraphicsContext {
     activeLights: TabletopSession['lighting']['lights'],
     sampleCount: number,
     ambientPercent: number,
-    camera: Camera2D,
-    cssWidth: number,
-    cssHeight: number,
+    worldSize: TabletopSession['worldSize'],
     targetWidth: number,
     targetHeight: number,
   ): string {
@@ -1649,15 +1827,12 @@ export class GraphicsContext {
         caster.rotation,
         caster.elevation,
         caster.texture.uid,
+        caster.isField ? 1 : 0,
       ].join(','))
       .join(';')
     return [
-      camera.x,
-      camera.y,
-      camera.zoom,
-      camera.rotation,
-      cssWidth,
-      cssHeight,
+      worldSize.x,
+      worldSize.y,
       targetWidth,
       targetHeight,
       sampleCount,
@@ -1693,7 +1868,10 @@ export class GraphicsContext {
     const positions = new Float32Array(TABLETOP_MAX_LIGHTS * 2)
     const heights = new Float32Array(TABLETOP_MAX_LIGHTS)
     const powers = new Float32Array(TABLETOP_MAX_LIGHTS)
-    const time = performance.now() / 1000
+    // Мерцание обновляем шагами по 30 Гц, даже если кадры рисуются чаще
+    // (например, при движении камеры или анимации).
+    const time = Math.floor(performance.now() / LIGHT_FLICKER_REFRESH_MS)
+      * LIGHT_FLICKER_REFRESH_MS / 1000
     for (let i = 0; i < count; i++) {
       const light = activeLights[i]!
       const [r, g, b] = hexToRgba(light.color)
@@ -1717,6 +1895,7 @@ export class GraphicsContext {
       gl.uniform1fv(u.u_lightPowers, powers)
       gl.uniform1f(u.u_ambient, lighting.ambient / 100)
       gl.uniform1f(u.u_exposure, LIGHTING_EXPOSURE)
+      gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
     }
 
     // 1 — shadow-маска (RGBA-каналы по источникам), 2 — detail-текстура,
@@ -2591,6 +2770,7 @@ export class GraphicsContext {
     this.gl.deleteProgram(this.gridProgram)
     this.gl.deleteProgram(this.surfaceFieldProgram)
     this.gl.deleteProgram(this.surfaceSolidProgram)
+    this.gl.deleteProgram(this.shadowSampleProgram)
     for (const item of this.bakedChips.values()) {
       this.gl.deleteTexture(item.texture)
       if (item.stampMask)

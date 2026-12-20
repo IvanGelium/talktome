@@ -7,7 +7,7 @@ import {
   getShadowPowerScale,
   getShadowProjection,
   getShadowTailFade,
-  getShadowTargetSize,
+  getShadowWorldResolution,
   getStackHeight,
   hasAnimatedLighting,
   normalizeLightingConfig,
@@ -181,9 +181,9 @@ describe('tabletop shadow light coupling', () => {
     expect(getShadowTailFade(0.1, 70)).toBeGreaterThan(getShadowTailFade(0.7, 70))
   })
 
-  it('builds shadow targets at half resolution', () => {
-    expect(getShadowTargetSize(1920, 1080)).toEqual({ width: 960, height: 540 })
-    expect(getShadowTargetSize(1919, 1079)).toEqual({ width: 960, height: 540 })
-    expect(getShadowTargetSize(1, 1)).toEqual({ width: 1, height: 1 })
+  it('maps the world-space shadow mask to up to 2048 px on its long side', () => {
+    expect(getShadowWorldResolution({ x: 50, y: 30 })).toEqual({ width: 2048, height: 1229 })
+    expect(getShadowWorldResolution({ x: 200, y: 200 })).toEqual({ width: 2048, height: 2048 })
+    expect(getShadowWorldResolution({ x: 200, y: 30 })).toEqual({ width: 2048, height: 307 })
   })
 })
