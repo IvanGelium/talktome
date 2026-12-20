@@ -113,6 +113,29 @@ describe('stack movement animation', () => {
     now.mockRestore()
   })
 
+  it('starts a move animation from the provided hand origin instead of the chip position', () => {
+    const director = new TabletopAnimationDirector()
+    const session = makeSession()
+    session.chips.push(makeChip('played-card', {
+      worldPos: { x: 50, y: 50 },
+    }))
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    expect(director.enqueueCommand({
+      type: 'move_entities',
+      updates: [
+        {
+          id: 'played-card',
+          kind: 'chip',
+          x: 80,
+          y: 60,
+        },
+      ],
+      animationOriginWorld: { x: 5, y: 6 },
+    }, session)).toBe(true)
+    expect(director.getFrame(1000).transforms.get('played-card')).toMatchObject({ x: 5, y: 6 })
+    now.mockRestore()
+  })
+
   it('flies a card drawn from a stack to the player avatar', () => {
     const director = new TabletopAnimationDirector()
     const session = makeSession()

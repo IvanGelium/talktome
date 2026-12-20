@@ -136,6 +136,7 @@ class TabletopApplication {
       screenY: 0,
       path: null,
       line: null,
+      animationOriginWorld: null,
     },
     stackPopup: {
       visible: false,
@@ -1157,6 +1158,7 @@ class TabletopApplication {
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
     this.state.ghostMove.line = null
+    this.state.ghostMove.animationOriginWorld = null
     this.animations.clear()
     this.clearPeekView()
     this.state.session = snapshot
@@ -1192,6 +1194,7 @@ class TabletopApplication {
     this.state.stackPopup.visible = false
     this.state.ghostMove.active = false
     this.state.ghostMove.line = null
+    this.state.ghostMove.animationOriginWorld = null
     this.animations.clear()
     this.clearPeekState()
     this.state.session = null
@@ -1446,7 +1449,13 @@ class TabletopApplication {
       const screenY = rect && options?.clientY !== undefined
         ? options.clientY - rect.top
         : undefined
-      this.startGhostMove(screenX, screenY, { alignCenterToPointer: true })
+      const animationOriginWorld = this.getPlayerSlotWorldTarget(slotId)
+      this.startGhostMove(screenX, screenY, {
+        alignCenterToPointer: true,
+        ...(animationOriginWorld
+          ? { animationOriginWorld }
+          : {}),
+      })
     }
   }
 
@@ -2488,7 +2497,7 @@ class TabletopApplication {
     await this.dispatch({ type: 'remove_pack_instance', packInstanceId })
   }
 
-  startGhostMove = (screenX?: number, screenY?: number, options?: { alignCenterToPointer?: boolean }) => {
+  startGhostMove = (screenX?: number, screenY?: number, options?: { alignCenterToPointer?: boolean, animationOriginWorld?: Vec2 }) => {
     const session = this.state.session
     if (!session || this.state.selectedIds.length === 0)
       return
@@ -2557,6 +2566,9 @@ class TabletopApplication {
       screenY: startScreenY,
       path: null,
       line: null,
+      animationOriginWorld: options?.animationOriginWorld
+        ? { ...options.animationOriginWorld }
+        : null,
     }
   }
 
@@ -2653,8 +2665,18 @@ class TabletopApplication {
     }
 
     let dispatchPromise: Promise<TabletopCommand | null> | null = null
-    if (updates.length > 0)
-      dispatchPromise = this.dispatch({ type: 'move_entities', updates })
+    if (updates.length > 0) {
+      const animationOriginWorld = gm.animationOriginWorld
+      dispatchPromise = this.dispatch({
+        type: 'move_entities',
+        updates,
+        ...(animationOriginWorld
+          ? {
+              animationOriginWorld: { ...animationOriginWorld },
+            }
+          : {}),
+      })
+    }
     this.cancelGhostMove()
     if (this.state.selectedIds.length === 1) {
       this.state.selectedIds = []
@@ -2786,6 +2808,7 @@ class TabletopApplication {
     this.state.ghostMove.active = false
     this.state.ghostMove.path = null
     this.state.ghostMove.line = null
+    this.state.ghostMove.animationOriginWorld = null
     if (this.state.selectedIds.length === 1)
       this.state.selectedIds = []
   }

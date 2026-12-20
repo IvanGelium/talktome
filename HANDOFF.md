@@ -253,6 +253,11 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   отправкой точки в libmypaint app вызывает `applyPressureSensitivity(pressure, brush.pressure)`:
   1 — фактическое давление, 0 — постоянное полное. Поле входит в snapshot кисти штриха
   и валидируется authority.
+- Анимация карты из руки: для обычного (не quick) клика по руке
+  `playHandItemToTable` передаёт `animationOriginWorld` точки аватара в ghostMove;
+  `commitGhostMove` прокидывает её в `move_entities` как необязательный hint.
+  `enqueueMove` использует эту точку для старта чипа, не меняя его координаты и
+  поворот. При `cancelGhostMove`/снапшоте/очистке поле сбрасывается.
 - Производительность рисования: промежуточные `DrawingLayerUpdate` активного
   локального штриха несут `deferMipmaps: true`. Рендерер при этом обновляет только
   level 0 (`texSubImage2D`) и временно ставит `TEXTURE_MIN_FILTER = LINEAR`, не

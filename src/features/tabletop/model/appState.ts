@@ -35,6 +35,8 @@ export interface GhostMoveState {
   screenY: number
   path: GhostPathPreview | null
   line: GhostLinePreviewState | null
+  /** Для карты, взятой из руки: откуда визуально стартует бросок (точка аватара). */
+  animationOriginWorld?: Vec2 | null
 }
 
 export interface StackPopupState {

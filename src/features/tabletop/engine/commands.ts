@@ -28,6 +28,8 @@ export type TabletopCommand
     updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack' | 'player', x: number, y: number, zIndex?: number, rotation?: number }>
     /** Необязательная подсказка для анимации линейной выкладки; состояние не меняет. */
     lineOrder?: string[]
+    /** Необязательная подсказка: откуда визуально начинает лететь чип (например, от аватара). */
+    animationOriginWorld?: Vec2
   }
 
   | {

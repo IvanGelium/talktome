@@ -453,13 +453,16 @@ export class TabletopAnimationDirector {
       const delay = isMultiChip
         ? Math.round(hashUnit(update.id) * CHIP_MULTI_DELAY_MS)
         : 0
+      const animationOrigin = update.kind === 'chip'
+        ? cmd.animationOriginWorld
+        : undefined
       const entry: MoveEntry = {
         kind: 'move',
         id: update.id,
         startTime: now + delay,
         duration: durationFor(type),
-        startX: entity.worldPos.x,
-        startY: entity.worldPos.y,
+        startX: animationOrigin?.x ?? entity.worldPos.x,
+        startY: animationOrigin?.y ?? entity.worldPos.y,
         endX: update.x,
         endY: update.y,
         startRotation: entity.rotation,
