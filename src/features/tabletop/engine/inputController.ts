@@ -79,6 +79,8 @@ export interface TabletopInputHost {
   flipHandItem: (itemId: string) => void
   /** Клик по аватару игрока: открыть/переключить его руку. */
   handlePlayerAvatarClick?: (slotId: string) => void
+  /** Открыть быстрый ввод текста для видимой стороны фрейма. */
+  openFrameContentEditor?: (frameId: string) => void
   /** Клик по пустому месту: закрыть открытую руку игрока. */
   closePlayerHand?: () => void
 }
@@ -649,6 +651,15 @@ export class TabletopInputController {
 
     // 5. ЛКМ в режиме "Рука"
     if (e.button === 0 && this.host.state.activeTool === 'hand') {
+      if (e.altKey) {
+        const frameHit = this.hitTestTopAt(world, { ignoreLockedFields: true })
+        if (frameHit?.kind === 'frame'
+          && (isGameMaster(this.host.state.session, this.host.state.localPeerId) || frameHit.item.playersCanEdit)) {
+          this.host.openFrameContentEditor?.(frameHit.item.instanceId)
+          this.host.closePlayerHand?.()
+          return
+        }
+      }
       const player = hitTestPlayerToken(this.host.state.session, world)
       if (player?.worldPos) {
         this.clearHoldTimer()

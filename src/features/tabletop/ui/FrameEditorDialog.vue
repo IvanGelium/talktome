@@ -4,11 +4,12 @@ import { computed, reactive, ref, watch } from 'vue'
 import IdbImage from '@/components/ui/IdbImage.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import UiNumberInput from '@/components/ui/UiNumberInput.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { useToast } from '@/composables/useToast'
 import { TtApp } from '@/features/tabletop/engine/app'
-import { createEmptyFrameSide, FRAME_FONT_FAMILIES, FRAME_TEXT_MAX_LENGTH, isFrameSize } from '@/features/tabletop/model/frame'
+import { createEmptyFrameSide, FRAME_FONT_FAMILIES, isFrameSize } from '@/features/tabletop/model/frame'
 import { t } from '@/i18n'
 
 type SideKey = 'front' | 'back'
@@ -97,16 +98,11 @@ function setContentType(value: string) {
     : 'empty'
 }
 
-function onTextInput(event: Event) {
-  side.value.text = (event.target as HTMLTextAreaElement).value.slice(0, FRAME_TEXT_MAX_LENGTH)
-}
-
 function onFontFamilyChange(value: string) {
   side.value.textStyle.fontFamily = value
 }
 
-function onFontSizeInput(event: Event) {
-  const value = Number((event.target as HTMLInputElement).value)
+function onFontSizeInput(value: number) {
   if (Number.isFinite(value))
     side.value.textStyle.fontSize = Math.max(4, Math.min(96, Math.round(value)))
 }
@@ -220,14 +216,28 @@ async function save() {
       </div>
 
       <div class="grid-2">
-        <label class="field-group">
+        <div class="field-group">
           <span class="field-label">{{ t('tabletop.frame_width') }}</span>
-          <input v-model.number="draft.size.x" type="number" min="1" max="200" step="1" class="num-input">
-        </label>
-        <label class="field-group">
+          <UiNumberInput
+            v-model="draft.size.x"
+            theme="tabletop"
+            :min="1"
+            :max="200"
+            :step="1"
+            :aria-label="t('tabletop.frame_width')"
+          />
+        </div>
+        <div class="field-group">
           <span class="field-label">{{ t('tabletop.frame_height') }}</span>
-          <input v-model.number="draft.size.y" type="number" min="1" max="200" step="1" class="num-input">
-        </label>
+          <UiNumberInput
+            v-model="draft.size.y"
+            theme="tabletop"
+            :min="1"
+            :max="200"
+            :step="1"
+            :aria-label="t('tabletop.frame_height')"
+          />
+        </div>
       </div>
 
       <div v-if="isHost" class="frame-editor__flags">
@@ -260,23 +270,6 @@ async function save() {
       </label>
 
       <template v-if="side.contentType === 'text'">
-        <textarea
-          class="frame-editor__textarea"
-          :value="side.text"
-          :maxlength="FRAME_TEXT_MAX_LENGTH"
-          :style="{
-            fontFamily: side.textStyle.fontFamily,
-            fontSize: `${side.textStyle.fontSize}px`,
-            color: side.textStyle.color,
-            textAlign: side.textStyle.align,
-          }"
-          :placeholder="t('tabletop.frame_text_placeholder')"
-          @input="onTextInput"
-        />
-        <div class="frame-editor__counter">
-          {{ side.text.length }} / {{ FRAME_TEXT_MAX_LENGTH }}
-        </div>
-
         <div class="grid-2">
           <label class="field-group">
             <span class="field-label">{{ t('tabletop.frame_font') }}</span>
@@ -287,18 +280,18 @@ async function save() {
               @update:model-value="onFontFamilyChange"
             />
           </label>
-          <label class="field-group">
+          <div class="field-group">
             <span class="field-label">{{ t('tabletop.frame_font_size') }}</span>
-            <input
-              :value="side.textStyle.fontSize"
-              type="number"
-              min="4"
-              max="96"
-              step="1"
-              class="num-input"
-              @input="onFontSizeInput"
-            >
-          </label>
+            <UiNumberInput
+              :model-value="side.textStyle.fontSize"
+              theme="tabletop"
+              :min="4"
+              :max="96"
+              :step="1"
+              :aria-label="t('tabletop.frame_font_size')"
+              @update:model-value="onFontSizeInput"
+            />
+          </div>
           <label class="field-group">
             <span class="field-label">{{ t('tabletop.text_color') }}</span>
             <input
@@ -320,6 +313,9 @@ async function save() {
         </div>
         <div class="empty-hint">
           {{ t('tabletop.frame_text_autoshrink_hint') }}
+        </div>
+        <div class="frame-editor__quick-hint">
+          {{ t('tabletop.frame_text_quick_hint') }}
         </div>
       </template>
 
@@ -369,7 +365,64 @@ async function save() {
 .frame-editor {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: 14px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-sm);
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+}
+
+.field-label {
+  color: var(--tt-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.color-picker {
+  width: 42px;
+  height: 28px;
+  padding: 2px;
+  background: var(--tt-input);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.color-picker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.color-picker::-webkit-color-swatch {
+  border: 0;
+  border-radius: 2px;
+}
+
+.frame-editor__quick-hint {
+  padding: 7px 10px;
+  color: var(--tt-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  background-color: color-mix(in srgb, var(--tt-accent) 8%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--tt-border) 80%, transparent);
+  border-radius: var(--tt-radius-sm);
 }
 
 .frame-editor__tabs {
@@ -409,26 +462,6 @@ async function save() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
-}
-
-.frame-editor__textarea {
-  width: 100%;
-  min-height: 150px;
-  max-height: 45vh;
-  padding: var(--space-sm);
-  resize: vertical;
-  color: var(--tt-text);
-  background-color: var(--tt-surface);
-  border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-sm);
-}
-
-.frame-editor__counter {
-  align-self: flex-end;
-  margin-top: -8px;
-  color: var(--tt-text-muted);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
 }
 
 .frame-editor__image-preview {

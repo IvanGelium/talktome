@@ -112,14 +112,85 @@ function onItemUnhover(itemId: string) {
     TtApp.state.hoveredHandItemId = null
 }
 
-function playHandItem(originalIndex: number) {
+const LONG_PRESS_MS = 360
+
+interface PendingItemPress {
+  pointerId: number
+  itemId: string
+  originalIndex: number
+  altKey: boolean
+  clientX: number
+  clientY: number
+  timer: number
+}
+let pendingItemPress: PendingItemPress | null = null
+
+function cancelPendingItemPress() {
+  if (!pendingItemPress)
+    return
+  window.clearTimeout(pendingItemPress.timer)
+  pendingItemPress = null
+}
+
+function playHandItem(
+  originalIndex: number,
+  options: { faceDown?: boolean, quick?: boolean, clientX?: number, clientY?: number } = {},
+) {
   if (isCarrying.value)
     return
   TtApp.state.hoveredHandItemId = null
-  void TtApp.playHandItemToTable(originalIndex)
+  void TtApp.playHandItemToTable(originalIndex, options)
+}
+
+function onItemPointerDown(entry: IndexedHandItem, event: PointerEvent) {
+  if (isCarrying.value || event.button !== 0)
+    return
+  cancelPendingItemPress()
+  const pointerId = event.pointerId
+  const itemId = entry.item.id
+  const originalIndex = entry.originalIndex
+  pendingItemPress = {
+    pointerId,
+    itemId,
+    originalIndex,
+    altKey: event.altKey,
+    clientX: event.clientX,
+    clientY: event.clientY,
+    timer: window.setTimeout(() => {
+      const pending = pendingItemPress
+      if (!pending || pending.pointerId !== pointerId || pending.itemId !== itemId)
+        return
+      pendingItemPress = null
+      playHandItem(originalIndex, {
+        faceDown: true,
+        quick: pending.altKey,
+        clientX: pending.clientX,
+        clientY: pending.clientY,
+      })
+    }, LONG_PRESS_MS),
+  }
+}
+
+function onItemPointerUp(entry: IndexedHandItem, event: PointerEvent) {
+  const pending = pendingItemPress
+  if (!pending || pending.pointerId !== event.pointerId || pending.itemId !== entry.item.id)
+    return
+  cancelPendingItemPress()
+  playHandItem(entry.originalIndex, {
+    quick: pending.altKey,
+    clientX: event.clientX,
+    clientY: event.clientY,
+  })
+}
+
+function onItemPointerLeave(itemId: string) {
+  if (pendingItemPress?.itemId === itemId)
+    cancelPendingItemPress()
+  onItemUnhover(itemId)
 }
 
 onUnmounted(() => {
+  cancelPendingItemPress()
   TtApp.state.hoveredHandItemId = null
 })
 
@@ -195,8 +266,10 @@ function onCarouselWheel(e: WheelEvent) {
             }"
             :title="t('tabletop.item_controls_hint', { name: (entry.item.name) })"
             @pointerenter="onItemHover(entry.item.id)"
-            @pointerleave="onItemUnhover(entry.item.id)"
-            @click.stop="playHandItem(entry.originalIndex)"
+            @pointerleave="onItemPointerLeave(entry.item.id)"
+            @pointerdown.stop="onItemPointerDown(entry, $event)"
+            @pointerup.stop="onItemPointerUp(entry, $event)"
+            @pointercancel="cancelPendingItemPress"
             v-html="entry.svg"
           />
         </div>
@@ -227,8 +300,10 @@ function onCarouselWheel(e: WheelEvent) {
                 :class="{ center: chipItems.length > 3 && entry.originalIndex === chipItems[activeChipIndex]?.originalIndex }"
                 :title="entry.item.name"
                 @pointerenter="onItemHover(entry.item.id)"
-                @pointerleave="onItemUnhover(entry.item.id)"
-                @click.stop="playHandItem(entry.originalIndex)"
+                @pointerleave="onItemPointerLeave(entry.item.id)"
+                @pointerdown.stop="onItemPointerDown(entry, $event)"
+                @pointerup.stop="onItemPointerUp(entry, $event)"
+                @pointercancel="cancelPendingItemPress"
                 v-html="entry.svg"
               />
             </div>
@@ -392,6 +467,8 @@ function onCarouselWheel(e: WheelEvent) {
   position: relative;
   height: 96px;
   cursor: pointer;
+  user-select: none;
+  touch-action: none;
   transition: transform var(--transition-fast);
 }
 
@@ -439,6 +516,8 @@ function onCarouselWheel(e: WheelEvent) {
   height: 50px;
   opacity: 0.8;
   cursor: pointer;
+  user-select: none;
+  touch-action: none;
   transition:
     transform var(--transition-fast),
     opacity var(--transition-fast);

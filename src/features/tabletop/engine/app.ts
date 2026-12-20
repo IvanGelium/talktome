@@ -106,6 +106,7 @@ class TabletopApplication {
     isHoveringHandZone: false,
     editingChipId: null,
     editingFrameId: null,
+    editingFrameContent: null,
     localPeerId: 'local-host',
     localNickname: '',
     activeTool: 'hand',
@@ -1399,7 +1400,10 @@ class TabletopApplication {
     }
   }
 
-  playHandItemToTable = async (handIndex: number) => {
+  playHandItemToTable = async (
+    handIndex: number,
+    options?: { faceDown?: boolean, quick?: boolean, clientX?: number, clientY?: number },
+  ) => {
     const session = this.state.session
     if (!session)
       return
@@ -1410,11 +1414,12 @@ class TabletopApplication {
     if (!item)
       return
 
-    // Клик по карте в руке сразу выкладывает её в центр текущего вида.
     const spawnedChip = createPlacedChipFromHand(session, item, {
       x: this.camera.x,
       y: this.camera.y,
-    })
+    }, options?.faceDown === true
+      ? true
+      : undefined)
     this.state.isHoveringHandZone = false
     this.state.hoveredHandItemId = null
     const accepted = await this.dispatch({
@@ -1426,6 +1431,16 @@ class TabletopApplication {
     if (!accepted)
       return
     this.state.selectedIds = [spawnedChip.instanceId]
+    if (!options?.quick) {
+      const rect = this.canvas?.getBoundingClientRect()
+      const screenX = rect && options?.clientX !== undefined
+        ? options.clientX - rect.left
+        : undefined
+      const screenY = rect && options?.clientY !== undefined
+        ? options.clientY - rect.top
+        : undefined
+      this.startGhostMove(screenX, screenY, { alignCenterToPointer: true })
+    }
   }
 
   rollDice = (groups: DiceGroup[], modifier = 0, presetName?: string, hidden = false) => {
@@ -2236,6 +2251,55 @@ class TabletopApplication {
     if (!session)
       return false
     return session.hostPeerId === this.state.localPeerId || frame.playersCanEdit
+  }
+
+  openFrameContentEditor(frameId: string): void {
+    const session = this.state.session
+    const frame = session?.frames.find(item => item.instanceId === frameId)
+    if (!session || !frame || !this.canEditFrame(frame))
+      return
+    this.state.editingFrameContent = {
+      frameId,
+      side: frame.isFlipped ? 'back' : 'front',
+    }
+    this.state.contextMenu.visible = false
+  }
+
+  async saveFrameContent(
+    frameId: string,
+    sideKey: TabletopFrameSideKey,
+    value: string,
+  ): Promise<boolean> {
+    const session = this.state.session
+    const frame = session?.frames.find(item => item.instanceId === frameId)
+    if (!session || !frame || !this.canEditFrame(frame))
+      return false
+    const text = value.replace(/\r\n?/g, '\n')
+    if (text.length > FRAME_TEXT_MAX_LENGTH)
+      throw new Error(t('tabletop.frame_text_too_long', { count: FRAME_TEXT_MAX_LENGTH }))
+    const current = normalizeFrameSide(JSON.parse(JSON.stringify(frame[sideKey])) as TabletopFrameSide)
+    const next: TabletopFrameSide = text.trim()
+      ? {
+          ...current,
+          contentType: 'text',
+          text,
+          imageAssetKey: undefined,
+        }
+      : {
+          ...current,
+          contentType: 'empty',
+          text: '',
+          imageAssetKey: undefined,
+        }
+    return this.saveFrameEdit(
+      frameId,
+      sideKey === 'front'
+        ? next
+        : frame.front,
+      sideKey === 'back'
+        ? next
+        : frame.back,
+    )
   }
 
   updateFrame(id: string, patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'isFlipped' | 'front' | 'back' | 'playersCanControl' | 'playersCanEdit'>>): void {

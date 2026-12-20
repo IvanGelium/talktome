@@ -5,6 +5,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import UiNumberInput from '@/components/ui/UiNumberInput.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
@@ -18,9 +19,11 @@ import { DEFAULT_SHADOW_SAMPLES, LIGHT_FLICKER_OPTIONS, SHADOW_SAMPLES_MAX, SHAD
 import { notifyTabletopSessionReloaded } from '@/features/tabletop/net/session'
 import ChipBattleInspector from '@/features/tabletop/ui/ChipBattleInspector.vue'
 import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
+import FrameContentDialog from '@/features/tabletop/ui/FrameContentDialog.vue'
 import FrameEditorDialog from '@/features/tabletop/ui/FrameEditorDialog.vue'
 import HandTray from '@/features/tabletop/ui/HandTray.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
+import TabletopHelpPanel from '@/features/tabletop/ui/TabletopHelpPanel.vue'
 import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
@@ -351,16 +354,12 @@ function setFrameColor(event: Event) {
     TtApp.updateFrame(frame.instanceId, { color: value })
 }
 
-function setFrameSize(axis: 'x' | 'y', event: Event) {
+function setFrameSize(axis: 'x' | 'y', value: number) {
   const frame = selectedFrame.value
-  const input = event.target as HTMLInputElement
-  const value = Number(input.value)
   if (!frame)
     return
-  if (!Number.isInteger(value) || value < 1 || value > 200) {
-    input.value = String(frame.size[axis])
+  if (!Number.isInteger(value) || value < 1 || value > 200)
     return
-  }
   TtApp.updateFrame(frame.instanceId, {
     size: { ...frame.size, [axis]: value },
   })
@@ -1546,30 +1545,30 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     >
                   </div>
                   <div class="grid-2">
-                    <label class="field-group">
+                    <div class="field-group">
                       <span class="field-label">{{ t('tabletop.width_units') }}</span>
-                      <input
-                        type="number"
-                        min="1"
-                        max="200"
-                        step="1"
-                        class="num-input"
-                        :value="selectedFrame.size.x"
-                        @change="setFrameSize('x', $event)"
-                      >
-                    </label>
-                    <label class="field-group">
+                      <UiNumberInput
+                        :model-value="selectedFrame.size.x"
+                        theme="tabletop"
+                        :min="1"
+                        :max="200"
+                        :step="1"
+                        :aria-label="t('tabletop.width_units')"
+                        @update:model-value="setFrameSize('x', $event)"
+                      />
+                    </div>
+                    <div class="field-group">
                       <span class="field-label">{{ t('tabletop.height_units') }}</span>
-                      <input
-                        type="number"
-                        min="1"
-                        max="200"
-                        step="1"
-                        class="num-input"
-                        :value="selectedFrame.size.y"
-                        @change="setFrameSize('y', $event)"
-                      >
-                    </label>
+                      <UiNumberInput
+                        :model-value="selectedFrame.size.y"
+                        theme="tabletop"
+                        :min="1"
+                        :max="200"
+                        :step="1"
+                        :aria-label="t('tabletop.height_units')"
+                        @update:model-value="setFrameSize('y', $event)"
+                      />
+                    </div>
                   </div>
                   <div class="empty-hint">
                     {{ t('tabletop.frame_edit_hint') }}
@@ -1730,8 +1729,10 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     </UiDialog>
     <HandTray v-if="gameInterfaceVisible" />
     <DicePanel v-if="gameInterfaceVisible" />
+    <TabletopHelpPanel v-if="TtApp.state.session" />
     <ChipBattleInspector v-if="gameInterfaceVisible" />
     <FrameEditorDialog v-if="TtApp.state.session" />
+    <FrameContentDialog v-if="TtApp.state.session" />
     <TabletopContextMenu />
   </div>
 </template>

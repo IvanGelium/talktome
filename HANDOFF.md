@@ -205,6 +205,23 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   update_stack_items со spawnedHandItems тоже даёт ghost из стопки к аватару;
   play_from_hand летит из аватара к новой фишке (move-entry по instanceId). Контекст
   playerTarget берёт slot.worldPos.
+- Рука: обычный клик по карте/фишке вызывает `playHandItemToTable` с флагом quick=false:
+  карта создаётся в центре вида, сразу включается ghost-move и следующий клик ставит её.
+  Alt(Opt)+клик — quick: сразу в центр вида. Удержание (>360 мс) — то же рубашкой вниз
+  (faceDown=true), Alt+удержание — быстро рубашкой вниз. `createPlacedChipFromHand`
+  принимает faceDown. Локальные take_to_hand/добор из стопки/play_from_hand
+  анимируются от/к аватару; отложенные move/ghost-анимации до старта отдают стартовый
+  кадр (фикс сетевого мигания).
+- Фреймы: FrameEditorDialog теперь только настройки (размер, цвет, флаги, стиль/тип
+  контента, картинка), текст вынесен в FrameContentDialog (Alt+Opt+клик по фрейму,
+  видимая сторона; «Очистить сторону» делает её empty). Состояние
+  `AppState.editingFrameContent = { frameId, side }`; `saveFrameContent` сохраняет текст
+  или очищает сторону. Числа — новый `UiNumberInput` (−/+ без нативных спиннеров),
+  в диалоге добавлены недостающие grid/gap/field-label/color-picker стили; textarea
+  быстрого редактора красится темой (не цветом текста фрейма).
+- Справка: `TabletopHelpPanel` — полупрозрачная ? в правом нижнем углу, при клике
+  открывается прокручиваемая панель с группами (инструменты, карта/фишка, стак, рука,
+  игрок, фрейм, камера/выделение, рисование). Esc/клик снаружи закрывают.
 - Игроки — новый вид сущностей вне chips/stacks/fields/frames: необязательные
   `PlayerSlot.worldPos`/`rotation`, нормализуются `normalizePlayerTokenLayout`.
   Круглая аватарка 8×8 (`PLAYER_TOKEN_SIZE`) рисуется lit surface-шейдером

@@ -2,7 +2,7 @@ import type { LinePlacement, StackHoldDirection } from '@/features/tabletop/engi
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { HitTarget } from '@/features/tabletop/engine/hitTest'
 import type { RulerState } from '@/features/tabletop/model/ruler'
-import type { HandItem, TabletopDrawingBrushSettings, TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
+import type { HandItem, TabletopDrawingBrushSettings, TabletopFrameSideKey, TabletopPeekPair, TabletopSession } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 
 export interface ContextMenuState {
@@ -49,6 +49,11 @@ export interface StackPopupState {
   fullRadius: number
 }
 
+export interface FrameContentEditState {
+  frameId: string
+  side: TabletopFrameSideKey
+}
+
 export interface PeekState {
   targetSlotId: string | null
   hand: HandItem[] | null
@@ -80,6 +85,7 @@ export interface TabletopAppState {
   isHoveringHandZone: boolean
   editingChipId: string | null
   editingFrameId: string | null
+  editingFrameContent: FrameContentEditState | null
   ruler: RulerState
   peek: PeekState
 }

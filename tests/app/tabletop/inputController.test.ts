@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
+import { createEmptyFrameSide } from '@/features/tabletop/model/frame'
 import { makeChip, makeStack } from './fixtures'
 
 function makeState(): TabletopAppState {
@@ -61,6 +62,7 @@ function makeState(): TabletopAppState {
     isHoveringHandZone: false,
     editingChipId: null,
     editingFrameId: null,
+    editingFrameContent: null,
     ruler: {
       active: false,
       shape: 'line',
@@ -686,6 +688,39 @@ describe('tabletop input controller', () => {
     expect(slot.worldPos).toEqual(start)
     canvas.dispatch('pointerup', createPointerEvent(0, 50, 50))
     expect(host.dispatch).not.toHaveBeenCalled()
+    controller.unbind()
+  })
+
+  it('opens the quick frame text editor on Alt+click', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const openFrameContentEditor = vi.fn()
+    const host = makeHost({ openFrameContentEditor })
+    host.state.session!.frames.push({
+      instanceId: 'frame-1',
+      entityType: 'frame',
+      name: 'Frame',
+      worldPos: { x: 1, y: 1 },
+      size: { x: 4, y: 4 },
+      rotation: 0,
+      zIndex: 0,
+      color: '#f2ead8',
+      front: createEmptyFrameSide(),
+      back: createEmptyFrameSide(),
+      isFlipped: false,
+      playersCanControl: false,
+      playersCanEdit: false,
+    })
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 110, 110),
+      altKey: true,
+    })
+    expect(openFrameContentEditor).toHaveBeenCalledWith('frame-1')
     controller.unbind()
   })
 })

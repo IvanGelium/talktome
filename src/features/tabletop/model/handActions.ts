@@ -22,6 +22,7 @@ export function createPlacedChipFromHand(
   session: TabletopSession,
   item: HandItem,
   worldPos: Vec2,
+  faceDown?: boolean,
 ): PlacedChip {
   const maxZ = session.chips.reduce((max, chip) => Math.max(max, chip.zIndex), -1)
 
@@ -38,7 +39,7 @@ export function createPlacedChipFromHand(
     flippable: item.flippable,
     canTakeToHand: item.canTakeToHand,
     recommendedHandSize: item.recommendedHandSize,
-    isFlipped: item.isFlipped === true && item.flippable,
+    isFlipped: (faceDown ?? item.isFlipped === true) && item.flippable,
     gmOnly: item.gmOnly,
     worldPos: { ...worldPos },
     rotation: 0,
