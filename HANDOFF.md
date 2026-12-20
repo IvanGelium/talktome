@@ -211,6 +211,11 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   cone15/30/45/60/90/120 (getRulerConeAngle); cube удалён. Форма выбирается верхне-левой
   панелью `TabletopRulerToolbar` в режиме линейки (контекстное меню больше не содержит
   выбор формы).
+- Давление пера: `TabletopDrawingBrushSettings.pressure?: number` (0..1, default 1)
+  задаётся слайдером «Нажатие пера» в левой панели (pencil/eraser/smudge). Перед
+  отправкой точки в libmypaint app вызывает `applyPressureSensitivity(pressure, brush.pressure)`:
+  1 — фактическое давление, 0 — постоянное полное. Поле входит в snapshot кисти штриха
+  и валидируется authority.
 - Ввод пером/планшетом: `.tabletop-canvas` имеет `touch-action: none` и
   `-webkit-touch-callout: none` (без этого Chrome может прислать pointercancel на
   первых точках и штрих обрывается); `getDrawingPressure` для мыши даёт 0.5, для

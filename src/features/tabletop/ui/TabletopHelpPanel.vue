@@ -108,6 +108,7 @@ const groups: HelpGroup[] = [
       { keys: '[ / ]', label: 'tabletop.help_brush_size' },
       { keys: 'Ctrl (⌘) + N', label: 'tabletop.help_new_layer' },
       { keys: '1', label: 'tabletop.help_back_to_hand' },
+      { keys: 'Left panel', label: 'tabletop.help_pen_pressure' },
     ],
   },
 ]

@@ -77,6 +77,8 @@ export interface TabletopDrawingBrushSettings {
   opacity: number
   /** Сила входного сглаживания движения кисти: 0 — выключено, 1 — максимум. */
   stabilization?: number
+  /** Чувствительность к давлению пера: 0 — игнорировать, 1 — фактическое давление. */
+  pressure?: number
 }
 
 export interface TabletopDrawingStroke {

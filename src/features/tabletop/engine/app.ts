@@ -9,7 +9,7 @@ import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingFill, Tableto
 import type { Vec2 } from '@/types/basic'
 import { reactive, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
-import { createDrawingDocument, createDrawingLayer, createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MIN_DRAWING_BRUSH_SIZE, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
+import { applyPressureSensitivity, createDrawingDocument, createDrawingLayer, createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MIN_DRAWING_BRUSH_SIZE, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
 import { getLassoCenter, getLassoFramePoints, getTransformedLassoPoints, IDENTITY_LASSO_TRANSFORM, isIdentityLassoTransform, LASSO_ASPECT, normalizeLassoRotation, pointInPolygon, transformLassoPoint } from '@/features/drawing/model/lasso'
 import { playTabletopCommandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
@@ -659,12 +659,12 @@ class TabletopApplication {
       y: Math.min(1, Math.max(0, world.y / session.worldSize.y)),
     }
     this.drawingStabilized = { ...normalized }
+    const brush = { ...this.state.drawingBrush }
     const point: TabletopDrawingPoint = {
       ...normalized,
-      p: Math.min(1, Math.max(0, pressure)),
+      p: applyPressureSensitivity(pressure, brush.pressure ?? 1),
       dt: 0,
     }
-    const brush = { ...this.state.drawingBrush }
     const layerId = this.state.activeDrawingLayerId
     const clip = this.lassoSelection
       ? getTransformedLassoPoints(this.lassoSelection, this.lassoTransform)
@@ -722,7 +722,7 @@ class TabletopApplication {
     this.drawingStabilized = { ...position }
     const point: TabletopDrawingPoint = {
       ...position,
-      p: Math.min(1, Math.max(0, pressure)),
+      p: applyPressureSensitivity(pressure, active.stroke.brush?.pressure ?? 1),
       dt: dtMs / 1000,
     }
     active.stroke.points.push(point)

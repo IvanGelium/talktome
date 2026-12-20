@@ -56,6 +56,7 @@ const artistUsesColor = computed(() => ['pencil', 'fill'].includes(TtApp.state.d
 const artistUsesBrushSize = computed(() => ['pencil', 'eraser', 'smudge'].includes(TtApp.state.drawingTool))
 const artistUsesOpacity = computed(() => ['pencil', 'eraser', 'smudge', 'fill'].includes(TtApp.state.drawingTool))
 const artistUsesStabilization = computed(() => ['pencil', 'eraser', 'smudge'].includes(TtApp.state.drawingTool))
+const artistUsesPenPressure = computed(() => ['pencil', 'eraser', 'smudge'].includes(TtApp.state.drawingTool))
 const isHost = computed(() => {
   const session = TtApp.state.session
   return Boolean(session && session.hostPeerId === userStore.profile.value?.id)
@@ -156,7 +157,7 @@ function formatSessionDate(timestamp: number): string {
   })
 }
 
-function setBrushNumber(field: 'size' | 'hardness' | 'opacity' | 'stabilization', event: Event) {
+function setBrushNumber(field: 'size' | 'hardness' | 'opacity' | 'stabilization' | 'pressure', event: Event) {
   const input = event.target as HTMLInputElement
   const value = Number(input.value)
   if (!Number.isFinite(value))
@@ -794,6 +795,22 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
             @input="setBrushNumber('stabilization', $event)"
           >
         </label>
+
+        <label class="artist-field">
+          <span>{{ t('tabletop.pen_pressure') }} <b>{{ Math.round((TtApp.state.drawingBrush.pressure ?? 1) * 100) }}%</b></span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            :value="TtApp.state.drawingBrush.pressure ?? 1"
+            :disabled="!artistUsesPenPressure"
+            @input="setBrushNumber('pressure', $event)"
+          >
+        </label>
+        <div v-if="artistUsesPenPressure" class="artist-hint">
+          {{ t('tabletop.pen_pressure_hint') }}
+        </div>
 
         <label v-if="TtApp.state.drawingTool === 'fill'" class="artist-field">
           <span>{{ t('tabletop.fill_tolerance') }} <b>{{ Math.round(TtApp.state.drawingFillTolerance * 100) }}%</b></span>

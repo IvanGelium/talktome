@@ -16,6 +16,18 @@ export const DEFAULT_DRAWING_BRUSH: TabletopDrawingBrushSettings = {
   hardness: 0.8,
   opacity: 1,
   stabilization: 0.2,
+  pressure: 1,
+}
+
+/** Смешивает сырое давление пера с заданной чувствительностью. */
+export function applyPressureSensitivity(pressure: number, sensitivity: number): number {
+  const raw = Math.min(1, Math.max(0, Number.isFinite(pressure)
+    ? pressure
+    : 0))
+  const amount = Math.min(1, Math.max(0, Number.isFinite(sensitivity)
+    ? sensitivity
+    : 1))
+  return 1 - amount + raw * amount
 }
 
 /** Максимум последних собственных действий, которые вообще доступны для undo. */

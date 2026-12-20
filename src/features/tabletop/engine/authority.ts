@@ -338,6 +338,10 @@ export function validateTabletopCommand(
           && (!Number.isFinite(brush.stabilization) || brush.stabilization < 0 || brush.stabilization > 1)) {
           return t('tabletop.incorrect_hand_stabilization')
         }
+        if (brush.pressure !== undefined
+          && (!Number.isFinite(brush.pressure) || brush.pressure < 0 || brush.pressure > 1)) {
+          return t('tabletop.incorrect_brush_pressure')
+        }
       }
       if (stroke.clip !== undefined) {
         if (!Array.isArray(stroke.clip) || stroke.clip.length < 3 || stroke.clip.length > MAX_DRAWING_LASSO_POINTS)
