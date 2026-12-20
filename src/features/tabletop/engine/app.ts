@@ -2095,6 +2095,7 @@ class TabletopApplication {
           gmOnly: first.gmOnly,
           teamId: first.teamId,
           items: list.map(c => ({
+            packInstanceId,
             name: c.name,
             entityType: c.entityType,
             config: c.config,

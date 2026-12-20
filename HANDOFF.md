@@ -205,6 +205,15 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   update_stack_items со spawnedHandItems тоже даёт ghost из стопки к аватару;
   play_from_hand летит из аватара к новой фишке (move-entry по instanceId). Контекст
   playerTarget берёт slot.worldPos.
+- Привязка стопок к паку: `ChipStackItem.packInstanceId?` хранит пак элемента.
+  `chipToStackItem`/`stackItemsWithPack` переносят его через сборку/слияние/разбиение;
+  новая стопка получает общий пак, если все элементы из одного пака. `createDrawnChips`
+  и выдача в руку берут `item.packInstanceId ?? stack.packInstanceId`. Удаление пака
+  (`remove_pack_instance`) фильтрует элементы внутри стопок (legacy fallback на пак
+  стопки), удаляет опустевшие стопки и пересчитывает packId частично очищенной.
+- Ghost-удержание: `ghostRotate` исключён из старой ветки отмены long-press при
+  движении >6px. Иначе `startGhostMove` вызывался повторно и сбрасывал точку старта
+  (карта «возвращалась»). Во время 250 мс pointermove просто ведёт призрак.
 - Фокус и хоткеи: `isTypingTarget` блокирует только текстовые поля/textarea/contenteditable
   (range, checkbox, radio, color, file, select — не блокируют). После `change` не-текстовых
   контролов в `tabletopStage` снимается фокус; pointerdown по canvas сбрасывает фокус

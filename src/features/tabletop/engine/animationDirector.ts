@@ -208,7 +208,7 @@ function cloneStack(stack: PlacedStack): PlacedStack {
 function chipGhostFromStackItem(stack: PlacedStack, item: ChipStackItem, index: number): PlacedChip {
   return {
     instanceId: `split-ghost-${stack.instanceId}-${index}`,
-    packInstanceId: stack.packInstanceId,
+    packInstanceId: item.packInstanceId ?? stack.packInstanceId,
     name: item.name,
     entityType: item.entityType,
     kind: stack.kind,

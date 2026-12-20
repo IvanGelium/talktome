@@ -1,5 +1,6 @@
 import type { ChipStackItem } from '@/features/tabletop/types/session'
 import { describe, expect, it } from 'vitest'
+import { applyCommandToSession } from '@/features/tabletop/engine/commands'
 import {
   createDrawnChips,
   planDrawFromStack,
@@ -119,6 +120,65 @@ describe('stack action planners', () => {
     expect(coin.stack.worldPos.y).toBe(1)
     expect(token.stack.worldPos.y).toBe(1)
     expect(token.stack.worldPos.x - coin.stack.worldPos.x).toBeCloseTo((coinWidth + tokenWidth) / 2)
+  })
+
+  it('keeps pack provenance when a stack is drawn out and regrouped, so pack removal cleans it', () => {
+    const session = makeSession()
+    session.stacks.push(makeStack('deck', {
+      packInstanceId: 'pack-a',
+      kind: 'card',
+      items: [
+        makeItem('a'),
+        makeItem('b'),
+      ],
+    }))
+    const draw = planDrawFromStack(session, 'deck', 2, 'top')
+    if (!draw || draw.command.type !== 'ungroup_stack')
+      throw new Error('Expected an ungroup_stack command')
+    applyCommandToSession(session, draw.command)
+    expect(session.stacks).toHaveLength(0)
+    expect(session.chips).toHaveLength(2)
+    expect(session.chips.every(chip => chip.packInstanceId === 'pack-a')).toBe(true)
+
+    const commands = planGroupSelectedIntoStacks(session, session.chips.map(chip => chip.instanceId))
+    expect(commands).toHaveLength(1)
+    const group = commands[0]!
+    if (group.type !== 'group_into_stack')
+      throw new Error('Expected a group_into_stack command')
+    expect(group.stack.packInstanceId).toBe('pack-a')
+    expect(group.stack.items.map(item => item.packInstanceId)).toEqual(['pack-a', 'pack-a'])
+    applyCommandToSession(session, group)
+
+    applyCommandToSession(session, { type: 'remove_pack_instance', packInstanceId: 'pack-a' })
+    expect(session.stacks).toHaveLength(0)
+    expect(session.chips).toHaveLength(0)
+  })
+
+  it('removes only the matching pack items from a mixed stack and updates its pack id', () => {
+    const session = makeSession()
+    session.stacks.push(makeStack('mixed', {
+      packInstanceId: 'pack-a',
+      kind: 'card',
+      items: [
+        {
+          ...makeItem('from-a'),
+          packInstanceId: 'pack-a',
+        },
+        {
+          ...makeItem('from-b'),
+          packInstanceId: 'pack-b',
+        },
+        {
+          ...makeItem('plain'),
+          packInstanceId: '',
+        },
+      ],
+    }))
+
+    applyCommandToSession(session, { type: 'remove_pack_instance', packInstanceId: 'pack-a' })
+    expect(session.stacks).toHaveLength(1)
+    expect(session.stacks[0]!.items.map(item => item.name)).toEqual(['from-b', 'plain'])
+    expect(session.stacks[0]!.packInstanceId).toBe('')
   })
 
   it('plans drawing the top item and keeps the stack when more than one remains', () => {

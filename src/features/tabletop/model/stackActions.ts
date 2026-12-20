@@ -29,6 +29,7 @@ type GroupSource = {
 
 function chipToStackItem(chip: PlacedChip): ChipStackItem {
   return {
+    packInstanceId: chip.packInstanceId,
     name: chip.name,
     entityType: chip.entityType,
     config: JSON.parse(JSON.stringify(chip.config)),
@@ -42,6 +43,23 @@ function chipToStackItem(chip: PlacedChip): ChipStackItem {
     teamId: chip.teamId,
     label: chip.label,
   }
+}
+
+/** Клонирует элементы стопки, подставляя legacy-элементам пак самой стопки. */
+function stackItemsWithPack(stack: PlacedStack): ChipStackItem[] {
+  return (JSON.parse(JSON.stringify(stack.items)) as ChipStackItem[]).map(item => ({
+    ...item,
+    packInstanceId: item.packInstanceId ?? stack.packInstanceId,
+  }))
+}
+
+function commonPackInstanceId(items: readonly ChipStackItem[]): string {
+  const first = items[0]?.packInstanceId ?? ''
+  if (!first)
+    return ''
+  return items.every(item => (item.packInstanceId ?? '') === first)
+    ? first
+    : ''
 }
 
 /**
@@ -129,7 +147,7 @@ export function planGroupSelectedIntoStacks(
       else {
         const stack = unit.stack
         removedStackIds.push(stack.instanceId)
-        items.push(...JSON.parse(JSON.stringify(stack.items)) as ChipStackItem[])
+        items.push(...stackItemsWithPack(stack))
         gmOnly ||= stack.gmOnly
         if (stack.teamId)
           teamId = stack.teamId
@@ -147,7 +165,7 @@ export function planGroupSelectedIntoStacks(
       stack: {
         instanceId: crypto.randomUUID(),
         name: t('tabletop.stack_label', { kind }),
-        packInstanceId: '',
+        packInstanceId: commonPackInstanceId(items),
         entityType: items[0]?.entityType ?? 'chip',
         kind,
         worldPos: { x: 0, y: 0 },
@@ -237,7 +255,7 @@ export function planDrawFromStack(
       ? [
           {
             instanceId: crypto.randomUUID(),
-            packInstanceId: stack.packInstanceId,
+            packInstanceId: lastItem.packInstanceId ?? stack.packInstanceId,
             name: lastItem.name,
             entityType: lastItem.entityType,
             kind: stack.kind,
@@ -299,7 +317,7 @@ export function planDrawTopToHand(
 
   const handItem: HandItem = {
     id: crypto.randomUUID(),
-    packInstanceId: stack.packInstanceId,
+    packInstanceId: top.packInstanceId ?? stack.packInstanceId,
     name: top.name,
     entityType: top.entityType,
     kind: stack.kind,
@@ -336,7 +354,7 @@ export function createDrawnChips(
     maxZ += 1
     return {
       instanceId: crypto.randomUUID(),
-      packInstanceId: stack.packInstanceId,
+      packInstanceId: item.packInstanceId ?? stack.packInstanceId,
       entityType: stack.entityType,
       name: item.name,
       kind: stack.kind,
@@ -379,27 +397,17 @@ export function planMergeSelectedIntoStack(
     const chip = session.chips.find(c => c.instanceId === id)
     if (chip && chip.kind === target.kind) {
       removedChipIds.push(chip.instanceId)
-      incomingItems.push({
-        name: chip.name,
-        config: chip.config,
-        entityType: chip.entityType,
-        backConfig: chip.backConfig,
-        flippable: chip.flippable,
-        canTakeToHand: chip.canTakeToHand,
-        recommendedHandSize: chip.recommendedHandSize,
-        gmOnly: chip.gmOnly,
-        teamId: chip.teamId,
-        label: chip.label,
-      })
+      incomingItems.push(chipToStackItem(chip))
       continue
     }
     const stack = session.stacks.find(s => s.instanceId === id)
     if (stack && stack.kind === target.kind) {
       removedStackIds.push(stack.instanceId)
       // Если подмешиваемая стопка лежала другой стороной — разворачиваем порядок её карт
+      const sourceItems = stackItemsWithPack(stack)
       const itemsToAdd = stack.isFlipped !== target.isFlipped
-        ? [...stack.items].reverse()
-        : [...stack.items]
+        ? sourceItems.reverse()
+        : sourceItems
       incomingItems.push(...itemsToAdd)
     }
   }
@@ -439,8 +447,9 @@ export function planSplitStack(
     return null
 
   const mid = Math.floor(stack.items.length / 2)
-  const bottomHalf = stack.items.slice(0, mid)
-  const topHalf = stack.items.slice(mid)
+  const normalizedItems = stackItemsWithPack(stack)
+  const bottomHalf = normalizedItems.slice(0, mid)
+  const topHalf = normalizedItems.slice(mid)
 
   const newStack: PlacedStack = {
     ...JSON.parse(JSON.stringify(stack)) as PlacedStack,
@@ -505,20 +514,7 @@ export function planMergeSelectedWithChip(
 
   // Сначала кладем целевую фишку (она оказывается снизу), затем все несомые сверху
   const items: ChipStackItem[] = [
-    {
-      name: targetChip.name,
-      entityType: targetChip.entityType,
-      config: JSON.parse(JSON.stringify(targetChip.config)),
-      backConfig: targetChip.backConfig
-        ? JSON.parse(JSON.stringify(targetChip.backConfig))
-        : undefined,
-      flippable: targetChip.flippable,
-      canTakeToHand: targetChip.canTakeToHand,
-      recommendedHandSize: targetChip.recommendedHandSize,
-      gmOnly: targetChip.gmOnly,
-      teamId: targetChip.teamId,
-      label: targetChip.label,
-    },
+    chipToStackItem(targetChip),
   ]
 
   const removedChipIds: string[] = [targetChip.instanceId]
@@ -531,27 +527,14 @@ export function planMergeSelectedWithChip(
     const chip = session.chips.find(c => c.instanceId === id)
     if (chip && chip.kind === targetChip.kind) {
       removedChipIds.push(chip.instanceId)
-      items.push({
-        name: chip.name,
-        entityType: chip.entityType,
-        config: JSON.parse(JSON.stringify(chip.config)),
-        backConfig: chip.backConfig
-          ? JSON.parse(JSON.stringify(chip.backConfig))
-          : undefined,
-        flippable: chip.flippable,
-        canTakeToHand: chip.canTakeToHand,
-        recommendedHandSize: chip.recommendedHandSize,
-        gmOnly: chip.gmOnly,
-        teamId: chip.teamId,
-        label: chip.label,
-      })
+      items.push(chipToStackItem(chip))
       continue
     }
 
     const stack = session.stacks.find(s => s.instanceId === id)
     if (stack && stack.kind === targetChip.kind) {
       removedStackIds.push(stack.instanceId)
-      items.push(...JSON.parse(JSON.stringify(stack.items)))
+      items.push(...stackItemsWithPack(stack))
     }
   }
 
@@ -565,7 +548,7 @@ export function planMergeSelectedWithChip(
     instanceId: crypto.randomUUID(),
     entityType: targetChip.entityType,
     name: t('tabletop.stack_label', { kind: (targetChip.kind) }),
-    packInstanceId: targetChip.packInstanceId,
+    packInstanceId: commonPackInstanceId(items),
     kind: targetChip.kind,
     worldPos: { ...targetChip.worldPos },
     aspectW: targetChip.config.aspectW,

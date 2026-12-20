@@ -899,7 +899,9 @@ export class TabletopInputController {
       return
     }
 
-    if (this.holdTimer !== null && this.holdKind !== 'line' && this.canvas) {
+    // ghostRotate не отменяется движением: курсор во время удержания продолжает
+    // вести призрак; иначе повторный startGhostMove сбрасывает точку старта.
+    if (this.holdTimer !== null && this.holdKind !== 'line' && this.holdKind !== 'ghostRotate' && this.canvas) {
       const rect = this.canvas.getBoundingClientRect()
       const sx = e.clientX - rect.left
       const sy = e.clientY - rect.top

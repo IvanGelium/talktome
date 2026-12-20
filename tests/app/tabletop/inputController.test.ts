@@ -745,6 +745,10 @@ describe('tabletop input controller', () => {
     controller.bind(canvas as unknown as HTMLCanvasElement)
 
     canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    // Небольшое движение во время ожидания не должно сбрасывать начало переноса.
+    canvas.dispatch('pointermove', createPointerEvent(0, 70, 50))
+    expect(host.startGhostMove).not.toHaveBeenCalled()
+    expect(host.state.ghostMove.currentWorld.x).toBe(1)
     await vi.advanceTimersByTimeAsync(250)
     expect(host.commitGhostMove).toHaveBeenCalledWith({ forRotation: true })
     canvas.dispatch('pointermove', createPointerEvent(0, 60, 50))

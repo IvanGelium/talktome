@@ -700,7 +700,25 @@ export function applyCommandToSession(
     case 'remove_pack_instance': {
       session.fields = session.fields.filter(f => f.packInstanceId !== cmd.packInstanceId)
       session.chips = session.chips.filter(c => c.packInstanceId !== cmd.packInstanceId)
-      session.stacks = session.stacks.filter(s => s.packInstanceId !== cmd.packInstanceId)
+      const remainingStacks: PlacedStack[] = []
+      for (const stack of session.stacks) {
+        const keptItems = stack.items.filter(item => (item.packInstanceId ?? stack.packInstanceId) !== cmd.packInstanceId)
+        if (keptItems.length === 0)
+          continue
+        if (keptItems.length === stack.items.length) {
+          remainingStacks.push(stack)
+          continue
+        }
+        const nextStack: PlacedStack = { ...stack, items: keptItems }
+        if (nextStack.packInstanceId === cmd.packInstanceId) {
+          const firstPack = keptItems[0]?.packInstanceId ?? ''
+          nextStack.packInstanceId = firstPack && keptItems.every(item => item.packInstanceId === firstPack)
+            ? firstPack
+            : ''
+        }
+        remainingStacks.push(nextStack)
+      }
+      session.stacks = remainingStacks
       session.spawnedPacks = session.spawnedPacks.filter(pack => pack.instanceId !== cmd.packInstanceId)
       for (const handId of Object.keys(session.hands)) {
         session.hands[handId] = (session.hands[handId] ?? []).filter(

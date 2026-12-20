@@ -252,6 +252,8 @@ export interface PlacedChip {
 }
 
 export interface ChipStackItem {
+  /** Заспавненный пак, из которого пришёл элемент (чтобы удаление пака чистило содержимое стопок). */
+  packInstanceId?: string
   name: string
   config: TabletopChipConfig
   backConfig?: ChipSideConfig
