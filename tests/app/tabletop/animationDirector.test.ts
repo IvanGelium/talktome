@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { playTabletopEntityLandingSound, playTabletopFrameFlipSound, playTabletopTakeToHandSound } from '@/features/tabletop/audio/tabletopSounds'
 import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationDirector'
-import { makeSession, makeStack } from './fixtures'
+import { makeChip, makeSession, makeStack } from './fixtures'
 
 vi.mock('@/features/tabletop/audio/tabletopSounds', () => ({
   playTabletopEntityLandingSound: vi.fn(),
@@ -46,6 +46,116 @@ function addFrame(session: ReturnType<typeof makeSession>, id: string, size: { x
 }
 
 describe('stack movement animation', () => {
+  it('keeps delayed multi-chip moves at their start position until their animation begins', () => {
+    const director = new TabletopAnimationDirector()
+    const session = makeSession()
+    session.chips.push(
+      makeChip('a', {
+        worldPos: { x: 0, y: 0 },
+      }),
+      makeChip('b', {
+        worldPos: { x: 0, y: 0 },
+      }),
+    )
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    expect(director.enqueueCommand({
+      type: 'move_entities',
+      updates: [
+        { id: 'a', kind: 'chip', x: 10, y: 0 },
+        { id: 'b', kind: 'chip', x: 10, y: 0 },
+      ],
+    }, session)).toBe(true)
+
+    // Обе фишки имеют задержку старта (62–63 мс), но не должны мигнуть в (10, 0).
+    const frame = director.getFrame(1000)
+    expect(frame.transforms.get('a')).toMatchObject({ x: 0, y: 0 })
+    expect(frame.transforms.get('b')).toMatchObject({ x: 0, y: 0 })
+    now.mockRestore()
+  })
+
+  it('flies a locally taken chip into the local avatar', () => {
+    const director = new TabletopAnimationDirector()
+    const session = makeSession()
+    session.chips.push(makeChip('chip-1', {
+      worldPos: { x: 2, y: 3 },
+    }))
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    expect(director.enqueueCommand({
+      type: 'take_to_hand',
+      slotId: 'slot-0',
+      chipIds: ['chip-1'],
+    }, session, {
+      localSlotId: 'slot-0',
+      playerTarget: () => ({ x: 25, y: 38 }),
+    })).toBe(true)
+    expect(director.getFrame(1110).ghosts[0]?.transform).toMatchObject({ x: 7.75, y: 11.75 })
+    expect(director.getFrame(1221).ghosts).toHaveLength(0)
+    now.mockRestore()
+  })
+
+  it('flies a played hand card from the player avatar to the table', () => {
+    const director = new TabletopAnimationDirector()
+    const session = makeSession()
+    const played = makeChip('played-card', {
+      worldPos: { x: 10, y: 4 },
+    })
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    expect(director.enqueueCommand({
+      type: 'play_from_hand',
+      slotId: 'slot-0',
+      itemIndex: 0,
+      chip: played,
+    }, session, {
+      playerTarget: () => ({ x: 0, y: 0 }),
+    })).toBe(true)
+    expect(director.getFrame(1110).transforms.get('played-card')).toMatchObject({ x: 2.5, y: 1 })
+    expect(director.getFrame(1221).transforms.has('played-card')).toBe(false)
+    now.mockRestore()
+  })
+
+  it('flies a card drawn from a stack to the player avatar', () => {
+    const director = new TabletopAnimationDirector()
+    const session = makeSession()
+    const item = {
+      name: 'Ace',
+      entityType: 'card' as const,
+      config: { aspectW: 2, aspectH: 3, scale: 1 } as never,
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }
+    session.stacks.push(makeStack('deck', {
+      worldPos: { x: 2, y: 3 },
+      items: [item],
+    }))
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    expect(director.enqueueCommand({
+      type: 'update_stack_items',
+      stackId: 'deck',
+      items: [],
+      spawnedHandItems: [
+        {
+          slotId: 'slot-0',
+          item: {
+            id: 'hand-card',
+            name: 'Ace',
+            entityType: 'card',
+            config: { aspectW: 2, aspectH: 3, scale: 1 } as never,
+            flippable: true,
+            canTakeToHand: true,
+            gmOnly: false,
+            teamId: null,
+          },
+        },
+      ],
+    }, session, {
+      playerTarget: () => ({ x: 22, y: 33 }),
+    })).toBe(true)
+    expect(director.getFrame(1110).ghosts[0]?.transform).toMatchObject({ x: 7, y: 10.5 })
+    now.mockRestore()
+  })
+
   it('moves a card stack with chip easing, duration and landing sound', () => {
     const director = new TabletopAnimationDirector()
     const session = makeSession()

@@ -197,6 +197,14 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   прямоугольника от каждой лампы (BACKGROUND_TABLE_HEIGHT, _SHADOW_SOFTNESS, _FLOOR_GAIN).
   При выключенном свете — прежний плоский outColor. Фон также получает аналитическую
   тень от коробки staging (u_box* в BACKGROUND_GLSL, только у игроков).
+- Вокруг локального аватара (localSlotId из app → renderScene → drawPlayerTokens) рисуется
+  круговая рамка цвета слота: отдельная кэшированная ring-текстура через unlit-field path.
+- Аниматор: отложенные (delay) move/ghost-записи до своего startTime отдают стартовый
+  кадр progress 0 — иначе после применения команды сущность на миг мигает в целевой
+  точке. Локальный take_to_hand больше не отключает анимацию: карта летит к аватару;
+  update_stack_items со spawnedHandItems тоже даёт ghost из стопки к аватару;
+  play_from_hand летит из аватара к новой фишке (move-entry по instanceId). Контекст
+  playerTarget берёт slot.worldPos.
 - Игроки — новый вид сущностей вне chips/stacks/fields/frames: необязательные
   `PlayerSlot.worldPos`/`rotation`, нормализуются `normalizePlayerTokenLayout`.
   Круглая аватарка 8×8 (`PLAYER_TOKEN_SIZE`) рисуется lit surface-шейдером

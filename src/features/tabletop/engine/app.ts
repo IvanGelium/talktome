@@ -1679,6 +1679,7 @@ class TabletopApplication {
       rect.height,
       animationFrame,
       this.state.session.hostPeerId !== this.state.localPeerId,
+      this.getLocalSlotId(),
     )
     this.gfx.renderSelectionOverlay(this.state.session, this.camera, rect.width, rect.height, {
       // Во время переноса исходники скрыты, а призрак рисуется отдельно в renderGhostMoveOverlay.

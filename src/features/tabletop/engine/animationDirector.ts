@@ -279,18 +279,20 @@ export class TabletopAnimationDirector {
     if (cmd.type === 'steal_from_hand')
       return this.enqueueStealFromHand(cmd, context)
     if (cmd.type === 'take_to_hand') {
-      if (cmd.slotId === context?.localSlotId)
-        return false
       const target = context?.playerTarget?.(cmd.slotId)
       if (!target)
         return false
       return this.enqueueTakeToHand(cmd, sessionBefore, target)
     }
+    if (cmd.type === 'play_from_hand')
+      return this.enqueuePlayFromHand(cmd, context)
     if (cmd.type === 'update_stack_items') {
       if (cmd.isFlipped !== undefined)
         return this.enqueueStackFlip(cmd, sessionBefore)
       if (cmd.spawnedStacks?.length)
         return this.enqueueSplit(cmd, sessionBefore)
+      if (cmd.spawnedHandItems?.length)
+        return this.enqueueStackDrawToHand(cmd, sessionBefore, context)
       if (this.isShuffleCommand(cmd))
         this.enqueueShuffle(cmd.stackId, cmd.items.length, sessionBefore)
     }
@@ -316,6 +318,19 @@ export class TabletopAnimationDirector {
     for (const entry of this.entries) {
       if (now < entry.startTime) {
         remaining.push(entry)
+        // У отложенных записей (например, разлёт нескольких фишек) до старта
+        // уже применено новое состояние. Показываем стартовый кадр, иначе
+        // сущность успеет мигнуть в целевой точке до начала анимации.
+        if (entry.kind === 'move' && !transforms.has(entry.id)) {
+          const transform = this.entryTransform(entry, 0)
+          if (transform)
+            transforms.set(entry.id, transform)
+        }
+        else if (entry.kind === 'ghost') {
+          const transform = this.entryTransform(entry, 0)
+          if (transform)
+            ghosts.push({ ...entry.ghost, transform })
+        }
         continue
       }
       const raw = (now - entry.startTime) / entry.duration
@@ -978,6 +993,76 @@ export class TabletopAnimationDirector {
         endY: target.y,
         startRotation: chip.rotation,
         endRotation: chip.rotation,
+        ease: 'hand',
+      })
+    }
+    playTabletopTakeToHandSound(HAND_FLY_DURATION / 1000)
+    return true
+  }
+
+  private enqueuePlayFromHand(
+    cmd: Extract<TabletopCommand, { type: 'play_from_hand' }>,
+    context: TabletopAnimationContext | undefined,
+  ): boolean {
+    const source = context?.playerTarget?.(cmd.slotId)
+    if (!source)
+      return false
+    this.removeEntriesFor([cmd.chip.instanceId])
+    this.entries.push({
+      kind: 'move',
+      id: cmd.chip.instanceId,
+      startTime: performance.now(),
+      duration: HAND_FLY_DURATION,
+      startX: source.x,
+      startY: source.y,
+      endX: cmd.chip.worldPos.x,
+      endY: cmd.chip.worldPos.y,
+      startRotation: cmd.chip.rotation,
+      endRotation: cmd.chip.rotation,
+      ease: 'hand',
+      lift: 0,
+      scaleBump: 0.06,
+    })
+    playTabletopEntityLandingSound(
+      entitySoundType(cmd.chip.entityType),
+      HAND_FLY_DURATION / 1000,
+    )
+    return true
+  }
+
+  private enqueueStackDrawToHand(
+    cmd: Extract<TabletopCommand, { type: 'update_stack_items' }>,
+    sessionBefore: TabletopSession,
+    context: TabletopAnimationContext | undefined,
+  ): boolean {
+    const entries = cmd.spawnedHandItems ?? []
+    const stack = sessionBefore.stacks.find(item => item.instanceId === cmd.stackId)
+    if (!stack || entries.length === 0)
+      return false
+    const targets = entries.map(entry => context?.playerTarget?.(entry.slotId))
+    if (targets.some(target => !target))
+      return false
+    const now = performance.now()
+    for (let index = 0; index < entries.length; index++) {
+      const itemIndex = Math.max(0, stack.items.length - entries.length + index)
+      const item = stack.items[itemIndex] ?? stack.items[stack.items.length - 1]
+      if (!item)
+        continue
+      const target = targets[index]!
+      this.entries.push({
+        kind: 'ghost',
+        ghost: {
+          kind: 'chip',
+          entity: chipGhostFromStackItem(stack, item, index),
+        },
+        startTime: now,
+        duration: HAND_FLY_DURATION,
+        startX: stack.worldPos.x,
+        startY: stack.worldPos.y,
+        endX: target.x,
+        endY: target.y,
+        startRotation: stack.rotation,
+        endRotation: stack.rotation,
         ease: 'hand',
       })
     }

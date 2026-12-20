@@ -4,7 +4,7 @@ import type { LinePlacement } from '@/features/tabletop/engine/gestureMath'
 import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { StagingRect } from '@/features/tabletop/model/staging'
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
-import type { PlacedChip, PlacedField, PlacedStack, TabletopFrame, TabletopSession } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedField, PlacedStack, PlayerSlot, TabletopFrame, TabletopSession } from '@/features/tabletop/types/session'
 import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
 import { bakeSvgToAlphaMask, bakeSvgToBitmap, buildChipSideSvg, buildChipStampMaskSvg } from '@/features/tabletop/engine/chipBaker'
 import { createMaterialDetailTexture } from '@/features/tabletop/engine/materialTextures'
@@ -49,6 +49,7 @@ const PLAYER_AVATAR_TEXTURE_SIZE = 256
 const PLAYER_AVATAR_BEVEL_STRENGTH = 1.5
 const PLAYER_AVATAR_BEVEL_DARKEN = 0.28
 const PLAYER_AVATAR_BEVEL_SHEEN = 0.55
+const PLAYER_RING_SIZE = PLAYER_TOKEN_SIZE + 1.6
 const STAGING_BOX_ELEVATION = 4
 const STAGING_BOX_BEVEL_WIDTH = 0.35
 const STAGING_BOX_BEVEL_STRENGTH = 1.5
@@ -983,6 +984,7 @@ export class GraphicsContext {
   private nextTextureUid = 1
   private materialDetailTexture: WebGLTexture | null = null
   private stagingBoxTexture: CachedTexture | null = null
+  private playerRingTexture: CachedTexture | null = null
   private stagingBoxKey: string | null = null
 
   constructor(canvas: HTMLCanvasElement) {
@@ -1229,6 +1231,7 @@ export class GraphicsContext {
     cssHeight: number,
     animation?: TabletopAnimationFrame,
     stagingBoxVisible = false,
+    localSlotId: string | null = null,
   ) {
     const { gl } = this
     const transforms = animation?.transforms
@@ -1459,7 +1462,7 @@ export class GraphicsContext {
       }
     }
 
-    this.drawPlayerTokens(session, camera, cssWidth, cssHeight, lightingEnabled)
+    this.drawPlayerTokens(session, camera, cssWidth, cssHeight, lightingEnabled, localSlotId)
   }
 
   /** Фоновый градиент: AO-кольцо у стола и слабые вклады ламп. Только при включённом свете. */
@@ -1519,6 +1522,9 @@ export class GraphicsContext {
       return this.stagingBoxTexture
     if (this.stagingBoxTexture)
       this.gl.deleteTexture(this.stagingBoxTexture.texture)
+    if (this.playerRingTexture)
+      this.gl.deleteTexture(this.playerRingTexture.texture)
+    this.playerRingTexture = null
     this.stagingBoxTexture = this.bakeStagingBoxTexture(rect, config.boxColor, config.borderColor, decorated, label)
     this.stagingBoxKey = key
     return this.stagingBoxTexture
@@ -2737,6 +2743,7 @@ export class GraphicsContext {
     cssWidth: number,
     cssHeight: number,
     lit: boolean,
+    localSlotId: string | null = null,
   ): void {
     if (!session.playerSlots.some(slot => slot.peerId && slot.worldPos))
       return
@@ -2767,6 +2774,77 @@ export class GraphicsContext {
         lit,
       )
     }
+    if (localSlotId) {
+      const local = session.playerSlots.find(slot => slot.slotId === localSlotId)
+      if (local?.peerId && local.worldPos)
+        this.drawPlayerRing(local, camera, cssWidth, cssHeight)
+    }
+  }
+
+  private getPlayerRingTexture(): CachedTexture {
+    if (this.playerRingTexture)
+      return this.playerRingTexture
+    const size = 256
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')!
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)'
+    ctx.lineWidth = 18
+    ctx.beginPath()
+    ctx.arc(size * 0.5, size * 0.5, size * 0.43, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 1)'
+    ctx.lineWidth = 8
+    ctx.beginPath()
+    ctx.arc(size * 0.5, size * 0.5, size * 0.43, 0, Math.PI * 2)
+    ctx.stroke()
+    const { gl } = this
+    const texture = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    this.playerRingTexture = {
+      texture,
+      width: size,
+      height: size,
+      uid: this.nextTextureUid++,
+    }
+    return this.playerRingTexture
+  }
+
+  private drawPlayerRing(slot: PlayerSlot, camera: Camera2D, cssWidth: number, cssHeight: number): void {
+    if (!slot.worldPos)
+      return
+    const cached = this.getPlayerRingTexture()
+    const { gl } = this
+    gl.useProgram(this.fieldProgram)
+    gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, cached.texture)
+    gl.uniform1i(this.fieldUniforms.u_tex, 0)
+    gl.uniform2f(
+      this.fieldUniforms.u_rectPos,
+      slot.worldPos.x - PLAYER_RING_SIZE * 0.5,
+      slot.worldPos.y - PLAYER_RING_SIZE * 0.5,
+    )
+    gl.uniform2f(this.fieldUniforms.u_rectSize, PLAYER_RING_SIZE, PLAYER_RING_SIZE)
+    gl.uniform1f(this.fieldUniforms.u_rectRot, 0)
+    gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
+    gl.uniform1i(this.fieldUniforms.u_patternType, 0)
+    gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
+    gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+    gl.uniform4fv(this.fieldUniforms.u_tintColor, hexToRgba(slot.color, 0.95))
+    gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+    gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
 
   private drawPlayerToken(
@@ -3344,6 +3422,9 @@ export class GraphicsContext {
     this.materialDetailTexture = null
     if (this.stagingBoxTexture)
       this.gl.deleteTexture(this.stagingBoxTexture.texture)
+    if (this.playerRingTexture)
+      this.gl.deleteTexture(this.playerRingTexture.texture)
+    this.playerRingTexture = null
     this.stagingBoxTexture = null
     this.stagingBoxKey = null
     for (const entry of this.drawingTextures.values())
