@@ -1,0 +1,346 @@
+# HANDOFF — TalkToMe / Tabletop
+
+**Снимок на:** 20.12.2026  
+**Рабочая копия:** `/Users/leonid/reps/talktome`  
+**Ветка:** `main`  
+**HEAD кода:** `f1e7052` — `feat(tabletop): add context default packs and D&D theme stamps`; сам HANDOFF добавлен следующим docs-коммитом.  
+**Состояние:** рабочее дерево чистое; `main` опережает `origin/main` на 26 коммитов, **не запушено**.
+
+Этот файл — краткая карта проекта для следующего агента. Подробный список возможностей и планов лежит в
+[ROADMAP.md](/Users/leonid/reps/talktome/ROADMAP.md); общее описание приложения — в
+[README.md](/Users/leonid/reps/talktome/README.md). У ROADMAP в шапке ещё стоит старая дата и ветка `ds` — фактически актуальны дата и ветка из этого файла.
+
+## 1. Снимок состояния
+
+- Проект — **TalkToMe**: локальное P2P-приложение (Vue 3 Vapor + TypeScript + Vite) для звонков,
+  экрана, чата, групп и встроенного виртуального стола **Tabletop**.
+- Tabletop развивался последние сессии и сейчас является основной рабочей зоной. Изменения за эти сессии
+  в основном лежат в `src/features/tabletop/*` и тестах `tests/app/tabletop/*`.
+- Последняя подтверждённая валидация на HEAD:
+  - `bun run type-check` — OK;
+  - `bun run test` — **44 test files / 186 tests passed**;
+  - `bun run build` — OK;
+  - `bun run build:native` — OK.
+- `dist/` и `dist-native/` — результаты сборки, руками не редактировать.
+- Сеть/бэкенда для Tabletop нет: источник истины — хост-авторитетная сессия и P2P-репликация.
+
+## 2. Быстрый старт и проверка
+
+Используется Bun (в README могут встречаться устаревшие `npm`-команды).
+
+```bash
+cd /Users/leonid/reps/talktome
+bun run dev              # Vite dev server
+bun run type-check       # vue-tsc --build
+bun run test             # vitest run
+bun run build            # production web/PWA
+bun run build:native     # vite build --mode native
+bunx eslint --fix <файлы> # ESLint правит импорты/форматирование
+```
+
+- `bun run build:native` — это **Vite-сборка в native-режиме**, а не полная сборка Tauri-приложения.
+- `bun run build:drawing-wasm` — пересборка libmypaint WASM; без изменения drawing-движка не нужна.
+- Перед коммитом полезно прогнать ESLint по изменённым файлам, type-check, полный `bun run test`,
+  `bun run build` и `bun run build:native`.
+- В тестах `vitest` окружение `node`, алиас `@` указывает на `src` (см. `vitest.config.ts`).
+
+## 3. Карта репозитория
+
+- `src/features/tabletop/engine/` — Tabletop-логика и рендер:
+  - `app.ts` — singleton `TtApp`, состояние приложения, `dispatch`, undo/redo, сборка команд,
+    ассеты, колбэки для UI.
+  - `commands.ts` — типы `TabletopCommand` и `applyCommandToSession` / `buildInverseCommand`.
+  - `authority.ts` — проверка прав команд (`validateTabletopCommand`).
+  - `hostIntents.ts` — превращение клиентских `request_*` в детерминированные команды хоста
+    (кубики, shuffle, draw-to-hand, merge и др.).
+  - `sessionActions.ts` — спавн, руки, команды/join/teams, вспомогательные действия.
+  - `renderer.ts` — WebGL2-рендер, текстуры, поля, фишки, фреймы, свет/тени, оверлеи.
+  - `animationDirector.ts` — визуальные анимации и звуки, не меняющие авторитетное состояние.
+  - `inputController.ts`, `hitTest.ts`, `gestureMath.ts`, `ghostMove.ts`, `camera2d.ts` — ввод/камера.
+  - `chipBaker.ts` — SVG → текстура фишки/карты; `chipsDefaults.ts` — дефолтные конфиги.
+  - `shapesRegistry.ts` — встроенная библиотека форм/штампов (сейчас 132 формы).
+  - `defaultPacks.ts` / `contextPacks.ts` — встроенные игровые паки и их первичное заполнение.
+  - `packEditor.ts` — контроллер редактора паков.
+- `src/features/tabletop/model/` — чистые/почти чистые хелперы:
+  `defaultSession.ts`, `selectors.ts`, `stackActions.ts`, `handActions.ts`, `playerSlots.ts`,
+  `lighting.ts`, `frame.ts`, `staging.ts`, `ruler.ts`, `handSize.ts`, `cardMotion.ts`,
+  `diceActions.ts`, `appState.ts`.
+- `src/features/tabletop/types/` — `session.ts` (вся игровая сессия), `chipEditor.ts`,
+  `gamepack.ts`, `dice.ts`.
+- `src/features/tabletop/net/` — P2P-протокол и сериализация/снимки Tabletop.
+- `src/features/tabletop/audio/tabletopSounds.ts` — процедурные Web Audio звуки стола.
+- `src/features/tabletop/ui/` — `tabletopStage.vue` (основной экран и панель мастера),
+  `HandTray.vue`, `DicePanel.vue`, `TabletopContextMenu.vue`, `FrameEditorDialog.vue`,
+  `ChipEditorPanel.vue`, `ChipBattleInspector.vue`, `GamepackEditor.vue`,
+  `TabletopPlayerStrip.vue`.
+- `src/features/drawing/` — отдельный WASM-движок рисования (libmypaint), используется Tabletop.
+- `src/components/ui/` — общие UI-компоненты (`UiDialog`, `UiButton`, `UiToggle`, `UiSelect`, `UiSlider`).
+- `src/i18n/locales/{ru,en}.json` — переводы; интерфейсные подписи всегда через `t('...')`.
+- `tests/app/tabletop/` — unit-тесты Tabletop; `tests/app/tabletop/fixtures.ts` — фабрики сессии/чипов.
+
+В основном приложении вне Tabletop: `src/features/{call,chat,direct,groups}`, `src/network/*`,
+`src/services/*`, `src/store/*`, `src/core/*`.
+
+## 4. Как устроен Tabletop
+
+### Состояние
+
+- **`TabletopSession`** (`types/session.ts`) — авторитетное синхронизируемое состояние:
+  `worldSize`, `baseColor`, `outColor`, `grid`, `staging`, `lighting`, `drawing`, `chips`, `stacks`,
+  `hands`, `fields`, `frames`, `playerSlots`, `teams`, `dicePresets`, `gmDiceHistory` и др.
+- **`TabletopAppState`** (`model/appState.ts`) — локальное UI-состояние: выделение, hover, ghostMove,
+  контекстное меню, peek, `editingChipId`, `editingFrameId`, `isHoveringHandZone` и т.п.
+  Не реплицируется целиком.
+- `TtApp` (`engine/app.ts`) — singleton; хранит state, камеру, network adapter, gfx, анимации,
+  undo/redo. UI-компоненты обращаются к нему напрямую (`TtApp.state`, `TtApp.dispatch(...)`,
+  методы вроде `updateFrame`, `flipSelected`, `startGhostMove`).
+- `PackEditorApp` (`engine/packEditor.ts`) — singleton редактора паков.
+
+### Команды, права, сеть
+
+- Все действия выражаются `TabletopCommand` (`engine/commands.ts`).
+- Хост авторитетен:
+  - локальный хост проверяет команду через `validateTabletopCommand` → применяет её через
+    `applyCommandToSession` → увеличивает `session.revision` → рассылает commit;
+  - клиент отправляет intent/команду через `network.submitIntent`, хост применяет и возвращает
+    применённую команду;
+  - `request_*` (dice/shuffle/draw/merge) разрешает только хост в `hostIntents.ts`, чтобы клиент
+    не мог подделать случайность;
+  - снимки состояния для клиентов собираются `net/session.ts`: в них попадает только своя рука
+    (чужие руки скрыты), `gmDiceHistory` также чистится для не-хоста. **Не добавлять туда
+    фильтрацию staging**: по договорённости staging не защищается на сетевом уровне, он только
+    рисуется поверх у не-мастера.
+- Inverse для undo строится в `buildInverseCommand`; стек хранит до 30 шагов.
+  У `update_frame` теперь тоже есть inverse (цвет/размер/стороны/флаг/поворот).
+- При изменении команды/полей сессии проверять оба места:
+  - `validateTabletopCommand` (включая права),
+  - `applyCommandToSession` (и при необходимости inverse),
+  - а также normalize при загрузке снимка/session.
+- При добавлении новых действий в UI помнить: первичная проверка прав должна быть в authority,
+  а не только в v-if кнопок.
+
+### Рендер и эффекты
+
+- `render_update` в `engine/app.ts`:
+  1. `gfx.renderScene(...)` — поля/сетка, фреймы, фишки/стопки, свет/тени;
+  2. overlay выделения/лассо/линейки/ghost-move;
+  3. **после всего** для не-хоста рисуется staging mask (`renderStagingMask`), затем для всех
+     `renderStagingBorder`.
+  Этот порядок важен: mask должен быть поверх теней/света/оверлеев, не внутри `renderScene`.
+- В слое фишек: обычные одиночные фишки рисуются **под** стопками, анимируемые/летящие — **над**.
+  `hitTestTopEntity` проверяет стопки раньше фишек — не менять без причины.
+- `animationDirector.ts` хранит только визуальные transforms/ghosts и сам проигрывает звуки по
+  командам; авторитетное состояние им не меняется. Новые анимации должны добавляться в
+  `enqueueCommand` + `entryTransform` и не мутировать session.
+- `renderStagingMask`/`renderStagingBorder` работают через `solidProgram` и `quadVao`;
+  `hexToRgba(session.outColor)` — цвет фона; рамка — configurable thickness/color.
+
+### UI стола
+
+- `ui/tabletopStage.vue` — самый большой компонент: canvas, toolbar, правая панель мастера,
+  настройки стола (стол/сетка/свет/staging/фреймы/рисование/паки/кубики) и модальные окна.
+  В нём же `handleFramePaste` (Ctrl/Cmd+V для фрейма) и `handleMasterPanelKey` (Tab).
+- `HandTray.vue` — рука игрока; расширяется при наведении, кидает/берёт карты.
+- `TabletopContextMenu.vue` — ПКМ-меню; у фрейма есть «Редактировать фрейм» и «Перевернуть фрейм (F)».
+- `FrameEditorDialog.vue` — редактор двух сторон фрейма; флаги прав видны только хосту.
+- `TabletopPlayerStrip.vue` — аватары/руки/peek-панель.
+- `ChipEditorPanel.vue` / `GamepackEditor.vue` — редакторы фишек и паков.
+- Горячие клавиши и правила действий — в `hotkeys.ts` и `inputController.ts`.
+- Reference drag/pointer обработка: canvas слушает pointerdown/move/up; `HandTray` перекрывает
+  canvas, поэтому `inputController` дополнительно слушает `window.pointermove` и обновляет ghost
+  через `updateGhostPointerPosition`, если `event.target !== canvas`.
+
+### UI-конвенции
+
+- Vue SFC пишутся с `<script setup vapor lang="ts">`.
+- Стили Tabletop — через `--tt-*` CSS-переменные, см. `src/assets/css/tabletop.css`.
+- Новые строки интерфейса — только в оба locale-файла (`ru.json` и `en.json`), ключи вида
+  `tabletop.*`; JSON держится отсортированным.
+- Названия штампа/формы: `tabletop.shape.<id>` — у каждой новой формы в `shapesRegistry.ts`
+  должны быть обе переводные подписи, иначе в селекте будет ключ.
+
+## 5. Что сейчас есть в Tabletop
+
+Полный перечень — в ROADMAP, здесь важное для контекста:
+
+- Canvas-стол: камера/зум/поворот, сетка, поля (в т.ч. паттерны/картинки), фишки,
+  стопки, руки, кубики с пресетами, общая история бросков, скрытые броски мастера.
+- Хост-авторитетная P2P-синхронизация, revision/snapshots, undo/redo; ленивая загрузка ассетов.
+- До 10 слотов игроков (хост = мастер), команды, назначение слотов мастером.
+- Подглядывание рук, инверсия видимости руки и кражи карт; peek-сигналы и live-обновление.
+- Рисование: libmypaint WASM, кисти, ластик, smudge, fill, слои, лассо и undo по автору.
+- Свет: до 5 ламп, цветные тени, мерцание; отключаемый.
+- Звуки Web Audio (клик, шелест, thud поля, стопки, рука, кубики и т.д.).
+- Анимации: move, стопки, перевороты, shuffle, раздача/сбор, полёт карты в чужую руку,
+  переворот фрейма.
+- Редактор паков и редактор фишек; встроенная библиотека форм/штампов.
+- Сохранение/загрузка сессий через IndexedDB.
+
+### Staging-зона (коммиты `9a60869`, `8cb2f8e`)
+
+- `TabletopSession.staging`: `{ enabled, axis: 'x' | 'y', cells, borderWidth, borderColor }`.
+- `model/staging.ts`:
+  - `getStagingRect(session)` — **X = правая полоса**, **Y = нижняя полоса**; ширина
+    `cells * grid.cellUnits`, ограничивается размером мира;
+  - `isPointInStaging`, `normalizeStagingConfig`.
+- UI: аккордеон «Staging-зона мастера» в настройках стола (`tabletopStage.vue`):
+  включение, ось, ширина в клетках, толщина рамки (px, 0..12), цвет.
+- Рендер: для всех кроме мастера после всей сцены и оверлеев рисуется opaquely заливка
+  `outColor`; после неё для всех рисуется рамка. Мастер видит зону и рамку.
+- Hit test/выделение/hover: не-мастеру staging полностью исключён из hit-test и box selection
+  (`inputController.ts`); мастер может выделять/перемещать.
+- Звуки не фильтруются — это осознанное решение пользователя (suspense).
+- Старые сессии получают дефолтный staging при `normalizeStagingConfig` в snapshot load.
+- `update_environment` поддерживает частичный patch `staging` и `grid` — при правках не затирать
+  соседние поля.
+
+### Фреймы (коммиты `609b6e4`, `c60a208`)
+
+- Модель: `TabletopFrame` с `front: TabletopFrameSide`, `back: TabletopFrameSide`,
+  `isFlipped: boolean`, `playersCanControl: boolean`, `playersCanEdit: boolean`.
+- `TabletopFrameSide`: `contentType: 'empty' | 'text' | 'image'`, `text`, `imageAssetKey?`,
+  `textStyle: { fontFamily, fontSize, color, align }`.
+- Старые фреймы мигрируются `normalizeFrame()` (плоские `contentType`, `text`, `imageAssetKey`
+  → `front`, пустой `back`, флаги `false`). Вызывается в `applyAuthoritativeSnapshot`.
+- `FRAME_TEXT_MAX_LENGTH = 1000` **на сторону**; `renderFrameTextCanvas(text, style)`:
+  переносы по словам, подгонка шрифта вниз (минимум 4px), выравнивание left/center/right, цвет.
+  Текст печётся в отдельный asset; стиль сохраняется в сессии.
+- `FrameEditorDialog.vue` открывается из ПКМ-меню (`editingFrameId` в `appState`): две вкладки
+  (front/back), ширина/высота, цвет фона, тип содержимого (пусто/текст/картинка), текст,
+  шрифт (4 варианта из `FRAME_FONT_FAMILIES`), размер шрифта 4..96, цвет текста, align,
+  загрузка/удаление картинки, флаги прав (только хост).
+- `saveFrameEdit` в `app.ts` печёт тексты и диспатчит `update_frame` одним patch’ем.
+  `pasteFrameText`/`pasteFrameImage` (Ctrl/Cmd+V) работают с `sideKey` видимой стороны.
+  У `update_frame` есть inverse для undo.
+- Права (`authority.ts`):
+  - `move_entities`/`rotate_entities` по фрейму: хост или `playersCanControl`;
+  - `update_frame`, где patch состоит только из `isFlipped`: хост или `playersCanControl`;
+  - остальные правки контента/размера/цвета: хост или `playersCanEdit`;
+  - менять сами флаги и удалять фрейм может только хост;
+  - `isHitAllowed` в `inputController` пускает игрока к фрейму при любом из флагов;
+    box-selection учитывает флаги.
+- Переворот: `update_frame { isFlipped }` → `TabletopAnimationDirector.enqueueFrameFlip`.
+  Ось — как у карт: `flipAxisFor(size.x, size.y)` (портрет → сжимается по X/вокруг
+  вертикальной оси, ландшафт → по Y). Длительность `FLIP_DURATION` (160ms), лёгкий подъём,
+  начало показывает `startFlipped`, после середины — `endFlipped`. `drawFrame` получает
+  `getFrameSide(frame, transform?.isFlipped ?? frame.isFlipped)` — **не потерять это**.
+  Звук: `playTabletopFrameFlipSound` (слои `cardRustle` + noise) в `audio/tabletopSounds.ts`.
+  `update_frame` с `isFlipped` не должен дополнительно вызывать generic звук команды.
+- Контекстное меню фрейма: edit — если `TtApp.canEditFrame(item)`, flip — если
+  `TtApp.canControlFrame(item)`; «переместить/повернуть» для фрейма скрыты, если нет контроля.
+
+### Рука / зона взятия в руку (коммит `18872af`)
+
+- `HandTray.vue`: при переносе (`ghostMove.active`) и `canAcceptDrop` показывает две
+  прозрачные половины `<div role="button">` («в открытую» / «в закрытую») с `:hover`-подсветкой
+  и кликом/Enter/Space по всей половине. Отдельных `<button>`-плашек больше нет.
+- Пока курсор над HandTray, `pointermove` приходит уже не в canvas. `inputController.ts`
+  слушает `window.pointermove` (`onWindowPointerMove`) и, если target не canvas, обновляет
+  ghost через `updateGhostPointerPosition`. Обычный canvas-обработчик использует тот же helper.
+  Не возвращать замерзание призрака и не ломать `pointerenter/leave` у HandTray.
+- Сама зона `hand-body` остаётся полупрозрачной (`--tt-accent-soft` в drop-valid).
+
+### Штампы, формы и дефолтные паки (`b4331bb`, `f1e7052`)
+
+- `engine/shapesRegistry.ts` — 132 встроенных SVG-формы/штампа (circle/square/diamond/...,
+  оружие, стихии, предметы, руны, сёги-кандзи, животные/монстры, города и т.д.). Формы
+  `innerSvg` работают и как базовая форма, и как штамп; переводы — `tabletop.shape.<id>`.
+- Новые иконки для D&D: `house`, `tower`, `castle`, `bridge`, `gear`, `fist`, `dragon`,
+  `goblin`, `ghost`, `slime`, `bat`, `spider`, `snake`, `fish`, `frog`, `tree`, `mushroom`,
+  `bird`, `horse` (некоторые силуэты стилизованы — проверяй contact sheet перед массовым
+  использованием).
+- Дефолтные паки добавляет `ensureDefaultGamepacks()` (`defaultPacks.ts`), она вызывается при
+  mount `tabletopStage` и `GamepackEditor`. Новые паки находятся в `contextPacks.ts`:
+  - `builtin-pack-go-v1` — «Го (9×9)»: поле 18×18, по 81 камню каждого цвета (два стека сбоку),
+    координаты A–I/1–9, звёздные точки, `kind` камней отдельный;
+  - `builtin-pack-alias-v1` — «Алиас (Русский)»: 80 карт (20×4 категории), 1 колода, 2 команды,
+    рубашка, стол-табло; у карты слово + категория, размер шрифта подбирается по длине;
+  - `builtin-pack-hanabi-v1` — «Ханаби»: 25 шаблонов × копии = 50 карт (счётчики 3/2/2/2/1 по
+    цветам), 8 подсказок, 3 ошибки, памятка-поле, общая рубашка; `kind: hanabi-deck`;
+  - `builtin-pack-dnd-heroes-v1` — 20 героев + 20 локаций, карта города, 4 d20-пресета;
+  - `builtin-pack-dnd-wilds-v1` — 14 зверей + 16 монстров + 16 локаций, карта диких земель,
+    4 d20-пресета.
+- Ассеты паков (доска Го, стол/обложка Алиаса, памятка Ханаби, две карты D&D) рисуются
+  процедурно через `OffscreenCanvas` и сохраняются в MediaDB стабильными ключами
+  `tabletop-builtin-*`. `contextPacks.ts` большой, но содержит только builders и canvas-отрисовку.
+- **Важно:** `ensureDefaultGamepacks()` сохраняет пак только если `getPack(packId)` пуст.
+  Если уже существующий в IndexedDB пак нужно изменить, надо менять id/версию или делать миграцию —
+  простого «пересохранения» нет (старые паки `builtin-pack-poker-v3` / `builtin-pack-chess-v2`
+  так и версионируются).
+- Структурный тест `tests/app/tabletop/contextPacks.test.ts` мокает `tabletopDb`/`mediaDb`
+  и проверяет количество карт/шаблонов, ссылки, bounding box, dice presets, формы.
+  Canvas-генерация им не исполняется.
+
+### Взятие/вставка карт: полезные договорённости последних сессий
+
+- Alt/Opt+клик по фишке — взять в руку **открытой**; по колоде — добрать верхнюю карту в руку
+  открытой (атомарная `request_draw_to_hand`).
+- Ctrl/Cmd+клик по фишке — взять **закрытой**; по колоде — перемешать (не делить).
+- В руке: `isFlipped=true` — владелец видит рубашку, другие значение (Ханаби); `isFlipped=false` —
+  владелец видит лицо, другие рубашку (Алиас). Это основа новых паков.
+- Карта в руке кликом выкладывается в центр текущей камеры.
+- `HandTray.vue` / `inputController.ts` имеют тонкие event-контракты, описанные выше.
+- `update_stack_items`: draw-to-hand со `spawnedHandItems` не должен считаться shuffle —
+  `animationDirector.isShuffleCommand` и звук shuffle это проверяют; не сломать при правках.
+- Новые карточные колоды для паков группируются при спавне по `kind` + точной `worldPos`;
+  для одной колоды все карты должны иметь одинаковый `kind` и одну позицию.
+
+## 6. Известные ограничения / открытые вопросы
+
+- Правила и победа не автоматизируются — Tabletop это свободный стол. Туман войны тоже не
+  реализован (в ROADMAP в планах).
+- Мультивидовая группировка в стопку: undo пошаговый, не один шаг (пользователь принял).
+- Автоцентрирование камеры у края не нужно — пользователь решил не делать.
+- В ROADMAP открытые пункты: часть хоткеев — заглушки; тесты кубиков/сетевых команд/руки/стопок
+  неполны (хотя базовые есть); есть вопросы по применению cursor/retry к личным и комнатным чатам;
+  туман войны и автоматизация правил.
+- Документация: `ROADMAP.md` обновлён по функциональности, но его шапка (18.12.2026, ветка `ds`)
+  устарела; данный HANDOFF — фактический снимок на 20.12.2026, `main`.
+- Не пушить без явной просьбы. Сейчас `origin/main` отстаёт на 26 коммитов; новые изменения
+  сессии уже в `main` локально.
+
+## 7. Последние важные коммиты
+
+| Коммит | Что |
+|---|---|
+| `f1e7052` | Пять новых дефолтных паков + 19 D&D-штампов, тесты паков |
+| `b4331bb` | Библиотека штампов с 37 до 113 форм |
+| `18872af` | Прозрачные две половины HandTray, pointermove над рукой |
+| `c60a208` | Анимация переворота фреймов, бумажный шелест, флаги прав |
+| `609b6e4` | Двусторонние фреймы, редактор текста/картинок, шрифты |
+| `8cb2f8e` | Настраиваемая рамка staging |
+| `9a60869` | Staging-зона с маской для не-мастера |
+| `f1dcbd2` | Alt/Ctrl-модификаторы колоды, слой одиночных фишек под стопками |
+
+Перед работой полезно посмотреть `git show --stat <commit>` и соответствующие тесты.
+
+## 8. С чего начинать следующему агенту
+
+1. Прочитать этот файл, `ROADMAP.md` и последние 5–8 коммитов.
+2. Проверить `git status --short --branch`: если чисто — ветка `main`; поверх кодовой базы `f1e7052` добавлен только docs-коммит этого HANDOFF.
+3. Для задачи по Tabletop открыть:
+   - состояние и права: `types/session.ts`, `engine/authority.ts`, `engine/commands.ts`, `engine/app.ts`;
+   - рендер/ввод: `engine/renderer.ts`, `engine/inputController.ts`, `ui/tabletopStage.vue`;
+   - соответствующую модель в `model/` и тесты в `tests/app/tabletop/`.
+4. Делать минимальные изменения по существующим паттернам, не нарушая порядок слоёв рендера,
+   проверку прав в authority и порядок normalize при загрузке.
+5. После изменений: ESLint изменённых файлов → `bun run type-check` → `bun run test` →
+   `bun run build` → `bun run build:native`. Коммитить в текущую ветку, не пушить.
+
+## 9. Практические подсказки по коду
+
+- `TabletopSession.staging`, `front/back`, `isFlipped`, `playersCanControl/Edit` — обязательные
+  поля; при добавлении session-литералов в тестах/превью учитывать.
+- `normalizeLightingConfig`, `normalizeStagingConfig`, `normalizeDrawingDocument`,
+  `normalizeFrame` вызываются при снимке; новые поля старых сессий лучше нормализовать там же.
+- Для сложных фич с большим количеством готовых данных (packs) держи builders отдельно от
+  `defaultPacks.ts`, как сделано в `contextPacks.ts`; UI-слой не должен знать про seed.
+- Где лежат UI-общие компоненты: `src/components/ui/UiDialog.vue`, `UiButton.vue`,
+  `UiToggle.vue`, `UiSelect.vue`, `UiSlider.vue` — все поддерживают `theme="tabletop"`.
+- Иконки интерфейса: `AppIcon` (локальные SVG), `IdbImage` (ассеты из MediaDB).
+- В i18n ключи не типизированы: опечатка не будет ошибкой TS, проверяй наличие ключа в обоих
+  locale JSON. Интерполяция — `{name}`; плюрализация — через `Intl.PluralRules` в helpers.
+- Небольшой визуальный чек формы/штампов удобно делать через временный SVG contact sheet
+  (rsvg-convert/Chrome), но временные файлы держать вне репозитория.
+- `git log` — линейная история; ветки `input-system`, `ds`, `main` и др. могут содержать старые
+  линии, но текущая работа — в `main`. Проверяй `git log --oneline --decorate -5` перед слиянием.
