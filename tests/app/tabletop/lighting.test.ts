@@ -3,8 +3,9 @@ import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import {
   createDefaultLighting,
   getLightFlickerMultiplier,
+  getShadowPowerScale,
   getShadowProjection,
-  getShadowStrength,
+  getShadowTailFade,
   getShadowTargetSize,
   getStackHeight,
   hasAnimatedLighting,
@@ -123,16 +124,33 @@ describe('tabletop shadow projection', () => {
     expect(getShadowProjection(26, 26)).toEqual(getShadowProjection(260, 26))
     expect(getShadowProjection(10, 0)).toEqual(getShadowProjection(10, 1))
   })
+
+  it('lengthens shadows as the light power grows', () => {
+    const weak = getShadowProjection(20, 26, 20)
+    const medium = getShadowProjection(20, 26, 70)
+    const strong = getShadowProjection(20, 26, 100)
+    expect(strong.stretch).toBeGreaterThan(medium.stretch)
+    expect(medium.stretch).toBeGreaterThan(weak.stretch)
+    expect(strong.expansion).toBeGreaterThan(weak.expansion)
+    expect(getShadowPowerScale(0)).toBeLessThan(getShadowPowerScale(50))
+    expect(getShadowPowerScale(50)).toBeLessThan(getShadowPowerScale(100))
+  })
 })
 
 describe('tabletop shadow light coupling', () => {
-  it('fades shadows out as ambient light grows', () => {
-    expect(getShadowStrength(0)).toBe(1)
-    expect(getShadowStrength(100)).toBe(0)
-    expect(getShadowStrength(44)).toBeCloseTo(0.419, 3)
-    expect(getShadowStrength(60)).toBeLessThan(getShadowStrength(30))
-    expect(getShadowStrength(-10)).toBe(1)
-    expect(getShadowStrength(150)).toBe(0)
+  it('erases only the tail of the shadow as ambient light grows', () => {
+    expect(getShadowTailFade(1, 0)).toBe(1)
+    expect(getShadowTailFade(0.5, -10)).toBe(1)
+    expect(getShadowTailFade(0.3, 100)).toBe(1)
+    expect(getShadowTailFade(0.5, 100)).toBeLessThan(1)
+    expect(getShadowTailFade(1, 100)).toBe(0)
+    expect(getShadowTailFade(1, 150)).toBe(0)
+    expect(getShadowTailFade(0.5, 80)).toBeGreaterThan(getShadowTailFade(0.5, 100))
+  })
+
+  it('keeps the near part of the shadow longer than the far one', () => {
+    expect(getShadowTailFade(0.1, 70)).toBe(1)
+    expect(getShadowTailFade(0.1, 70)).toBeGreaterThan(getShadowTailFade(0.7, 70))
   })
 
   it('builds shadow targets at half resolution', () => {

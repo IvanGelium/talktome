@@ -7,10 +7,19 @@ import type { PlacedChip, PlacedField, PlacedStack, TabletopFrame, TabletopSessi
 import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { getFrameSide } from '@/features/tabletop/model/frame'
-import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowStrength, getShadowTargetSize, getStackHeight, LIGHTING_EXPOSURE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
+import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowTailFade, getShadowTargetSize, getStackHeight, LIGHTING_EXPOSURE, SHADOW_LENGTH_SCALE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
 import { getStagingRect, normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
+
+// Длинные тени сильнее размываются на дальнем конце, чтобы 32 сэмпла не давали
+// заметных ступеней; распределение сэмплов для них же становится равномернее.
+const SHADOW_BLUR_EXTRA_LOD = 1.5
+const SHADOW_BLUR_MAX_LOD = 6
+const SHADOW_BLUR_RAMP = 1.15
+const SHADOW_SAMPLE_EXPONENT_MAX = 1.8
+const SHADOW_SAMPLE_EXPONENT_MIN = 1.05
+const SHADOW_SAMPLE_EXPONENT_REDUCTION = 0.75
 
 const GRID_VS = `#version 300 es
 layout(location = 0) in vec2 a_pos; // 0..1
@@ -205,7 +214,6 @@ uniform vec2 u_lightPositions[3];
 uniform float u_lightHeights[3];
 uniform float u_lightPowers[3];
 uniform float u_ambient;
-uniform float u_shadowStrength;
 uniform float u_exposure;
 
 out vec4 outColor;
@@ -226,10 +234,7 @@ void main() {
     float falloff = clamp(1.0 - length(delta) / radius, 0.0, 1.0);
     falloff *= falloff;
     float shadow = shadowAt(i, v_shadowUV);
-    // Заполняющий свет (ambient) ослабляет тень: при ярком общем освещении
-    // прямой вклад гасится меньше.
-    float visibility = 1.0 - shadow * u_shadowStrength;
-    light += u_lightColors[i] * (u_lightPowers[i] * falloff * visibility);
+    light += u_lightColors[i] * (u_lightPowers[i] * falloff * (1.0 - shadow));
   }
   // Мягкое сжатие яркости вместо жёсткого clamp: светлые участки не выгорают,
   // а тени при высоком ambient выглядят менее контрастными.
@@ -362,7 +367,6 @@ interface LightUniforms {
   u_lightHeights: WebGLUniformLocation | null
   u_lightPowers: WebGLUniformLocation | null
   u_ambient: WebGLUniformLocation | null
-  u_shadowStrength: WebGLUniformLocation | null
   u_exposure: WebGLUniformLocation | null
 }
 
@@ -527,7 +531,6 @@ export class GraphicsContext {
       u_lightHeights: gl.getUniformLocation(this.lightProgram, 'u_lightHeights[0]'),
       u_lightPowers: gl.getUniformLocation(this.lightProgram, 'u_lightPowers[0]'),
       u_ambient: gl.getUniformLocation(this.lightProgram, 'u_ambient'),
-      u_shadowStrength: gl.getUniformLocation(this.lightProgram, 'u_shadowStrength'),
       u_exposure: gl.getUniformLocation(this.lightProgram, 'u_exposure'),
     }
   }
@@ -975,9 +978,10 @@ export class GraphicsContext {
     caster: ShadowCaster,
     light: TabletopSession['lighting']['lights'][number],
     sampleCount: number,
+    ambientPercent: number,
   ) {
     const { gl } = this
-    const { stretch, expansion } = getShadowProjection(caster.elevation, light.height)
+    const { stretch, expansion } = getShadowProjection(caster.elevation, light.height, light.power)
     const offsetX = (caster.x - light.x) * stretch
     const offsetY = (caster.y - light.y) * stretch
     const offsetLength = Math.hypot(offsetX, offsetY)
@@ -988,24 +992,33 @@ export class GraphicsContext {
       ? Math.max(2, Math.round(sampleCount))
       : DEFAULT_SHADOW_SAMPLES
     const maxBlurLod = Math.min(
-      4,
-      Math.max(0, Math.log2(Math.min(caster.texture.width, caster.texture.height) / 48)),
+      SHADOW_BLUR_MAX_LOD,
+      Math.max(0, Math.log2(Math.min(caster.texture.width, caster.texture.height) / 48))
+      + SHADOW_BLUR_EXTRA_LOD,
     )
     const minDimension = Math.min(caster.width, caster.height)
+    // Чем длиннее тень, тем равномернее раскладываем сэмплы вдоль неё:
+    // у контакта сгущение всё ещё полезнее, но на длинном хвосте оно давало ступени.
+    const sampleExponent = Math.max(
+      SHADOW_SAMPLE_EXPONENT_MIN,
+      SHADOW_SAMPLE_EXPONENT_MAX
+      - SHADOW_SAMPLE_EXPONENT_REDUCTION * Math.min(1, stretch / SHADOW_LENGTH_SCALE),
+    )
+    const sampleT = (value: number) => value ** sampleExponent
 
     this.bindShadowTexture(caster)
     for (let i = 0; i < steps; i++) {
       const u = i / (steps - 1)
       // Плотнее у контакта, реже на дальнем конце: там уже работает blur.
-      const t = u ** 1.8
+      const t = sampleT(u)
       const previousU = i === 0
         ? 0
         : (i - 1) / (steps - 1)
       const nextU = i === steps - 1
         ? 1
         : (i + 1) / (steps - 1)
-      const previousT = previousU ** 1.8
-      const nextT = nextU ** 1.8
+      const previousT = sampleT(previousU)
+      const nextT = sampleT(nextU)
       const localT = i === 0
         ? nextT - t
         : i === steps - 1
@@ -1015,9 +1028,12 @@ export class GraphicsContext {
       const interval = Math.max(0.0001, localT * offsetLength)
       const overlap = Math.max(1, minDimension / interval)
       const baseAlpha = Math.min(0.35, 0.7 / overlap)
-      const alpha = baseAlpha * (1 - 0.8 * t)
+      // Ambient не ослабляет всю тень, а плавно стирает только её дальний хвост.
+      const alpha = baseAlpha * (1 - 0.8 * t) * getShadowTailFade(t, ambientPercent)
+      if (alpha <= 0.0001)
+        continue
       const scale = 1 + expansion * t
-      const blurLod = maxBlurLod * t ** 1.35
+      const blurLod = maxBlurLod * t ** SHADOW_BLUR_RAMP
       gl.uniform1f(this.fieldUniforms.u_tintLod, blurLod)
       gl.uniform4f(this.fieldUniforms.u_tintColor, 1, 1, 1, alpha)
       this.setShadowRect(caster, caster.x + offsetX * t, caster.y + offsetY * t, scale)
@@ -1048,6 +1064,7 @@ export class GraphicsContext {
       casters,
       activeLights,
       session.lighting.shadowSamples,
+      session.lighting.ambient,
       camera,
       cssWidth,
       cssHeight,
@@ -1087,7 +1104,7 @@ export class GraphicsContext {
         gl.colorMask(false, false, true, false)
 
       for (const caster of casters)
-        this.drawShadowForLight(caster, activeLights[i]!, session.lighting.shadowSamples)
+        this.drawShadowForLight(caster, activeLights[i]!, session.lighting.shadowSamples, session.lighting.ambient)
     }
 
     // Кастеры не получают собственную тень. Очищаем только их силуэт, а не
@@ -1117,6 +1134,7 @@ export class GraphicsContext {
     casters: ShadowCaster[],
     activeLights: TabletopSession['lighting']['lights'],
     sampleCount: number,
+    ambientPercent: number,
     camera: Camera2D,
     cssWidth: number,
     cssHeight: number,
@@ -1124,7 +1142,7 @@ export class GraphicsContext {
     targetHeight: number,
   ): string {
     const lightPart = activeLights
-      .map(light => `${light.id}:${light.x},${light.y},${light.height}`)
+      .map(light => `${light.id}:${light.x},${light.y},${light.height},${light.power}`)
       .join(';')
     const casterPart = casters
       .map(caster => [
@@ -1147,6 +1165,7 @@ export class GraphicsContext {
       targetWidth,
       targetHeight,
       sampleCount,
+      ambientPercent,
       lightPart,
       casterPart,
     ].join('|')
@@ -1197,7 +1216,6 @@ export class GraphicsContext {
     gl.uniform1fv(this.lightUniforms.u_lightHeights, heights)
     gl.uniform1fv(this.lightUniforms.u_lightPowers, powers)
     gl.uniform1f(this.lightUniforms.u_ambient, lighting.ambient / 100)
-    gl.uniform1f(this.lightUniforms.u_shadowStrength, getShadowStrength(lighting.ambient))
     gl.uniform1f(this.lightUniforms.u_exposure, LIGHTING_EXPOSURE)
 
     gl.activeTexture(gl.TEXTURE0)

@@ -16,8 +16,13 @@ export const DEFAULT_SHADOW_SAMPLES = 64
 export const SHADOW_LENGTH_SCALE = 0.7
 /** Насколько расширяется силуэт на дальнем конце тени. */
 export const SHADOW_EXPANSION_SCALE = 0.22
-/** Показатель, с которым заполняющий свет (ambient) ослабляет тень. */
-export const SHADOW_AMBIENT_FALLOFF = 1.5
+/** Какую долю длины тени стирает ambient, когда он равен 100%. */
+export const SHADOW_AMBIENT_TRIM = 0.45
+/** Какую часть обрезанного хвоста занимает плавное затухание. */
+export const SHADOW_AMBIENT_FADE_FRACTION = 0.5
+/** Множитель длины тени при нулевой и максимальной мощности лампы. */
+export const SHADOW_POWER_SCALE_MIN = 0.4
+export const SHADOW_POWER_SCALE_MAX = 1.15
 /** Экспозиция мягкого сжатия яркости в проходе освещения. */
 export const LIGHTING_EXPOSURE = 2
 
@@ -218,8 +223,13 @@ export interface ShadowProjection {
  * `elevation` — высота кастера, `lightHeight` — высота источника.
  * Чем выше источник относительно кастера, тем короче тень; отношение
  * ограничено единицей, чтобы тень не улетала, когда кастер выше лампы.
+ * Мощность лампы тоже влияет на длину: сильный источник даёт более длинную тень.
  */
-export function getShadowProjection(elevation: number, lightHeight: number): ShadowProjection {
+export function getShadowProjection(
+  elevation: number,
+  lightHeight: number,
+  powerPercent = 100,
+): ShadowProjection {
   const height = Number.isFinite(lightHeight)
     ? Math.max(1, lightHeight)
     : 1
@@ -227,21 +237,43 @@ export function getShadowProjection(elevation: number, lightHeight: number): Sha
     ? clamp(elevation / height, 0, 1)
     : 0
   const reach = 1 - Math.exp(-ratio * 1.35)
+  const powerScale = getShadowPowerScale(powerPercent)
   return {
-    stretch: reach * SHADOW_LENGTH_SCALE,
-    expansion: reach * SHADOW_EXPANSION_SCALE,
+    stretch: reach * SHADOW_LENGTH_SCALE * powerScale,
+    expansion: reach * SHADOW_EXPANSION_SCALE * powerScale,
   }
 }
 
 /**
- * Насколько тень ослабляет прямой свет при данном общем освещении (0..100).
- * При полном ambient тени исчезают, при нулевом — работают в полную силу.
+ * Во сколько раз мощность лампы (0..100) удлиняет или укорачивает тень.
  */
-export function getShadowStrength(ambientPercent: number): number {
+export function getShadowPowerScale(powerPercent: number): number {
+  const power = Number.isFinite(powerPercent)
+    ? clamp(powerPercent / 100, 0, 1)
+    : 1
+  return SHADOW_POWER_SCALE_MIN
+    + (SHADOW_POWER_SCALE_MAX - SHADOW_POWER_SCALE_MIN) * power ** 1.2
+}
+
+/**
+ * Плавное затухание хвоста тени от глобального света (ambient, 0..100).
+ * `t` — доля пути тени 0..1: начало тени (малые t) остаётся нетронутым,
+ * а дальний конец при ярком ambient полностью стирается. При ambient = 0
+ * возвращает 1 на всём пути.
+ */
+export function getShadowTailFade(t: number, ambientPercent: number): number {
   const ambient = Number.isFinite(ambientPercent)
     ? clamp(ambientPercent / 100, 0, 1)
     : 0
-  return (1 - ambient) ** SHADOW_AMBIENT_FALLOFF
+  const path = clamp(t, 0, 1)
+  if (ambient <= 0)
+    return 1
+  const cut = 1 - ambient * SHADOW_AMBIENT_TRIM
+  const fadeWidth = ambient * SHADOW_AMBIENT_TRIM * SHADOW_AMBIENT_FADE_FRACTION
+  const start = cut - fadeWidth
+  const progress = clamp((path - start) / Math.max(fadeWidth, 0.000001), 0, 1)
+  const smooth = progress * progress * (3 - 2 * progress)
+  return 1 - smooth
 }
 
 /** Shadow-маски размыты, поэтому их можно строить в половинном разрешении. */
