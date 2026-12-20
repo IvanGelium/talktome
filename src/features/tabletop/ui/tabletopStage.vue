@@ -1755,6 +1755,10 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   width: 100%;
   height: 100%;
   cursor: grab;
+  /* Перо/стилус не должен запускать браузерные жесты прокрутки: иначе Chrome
+     присылает pointercancel после первых точек и штрих обрывается. */
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 .tabletop-canvas:active {

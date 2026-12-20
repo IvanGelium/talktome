@@ -338,6 +338,31 @@ describe('tabletop input controller', () => {
     expect(canvas.setPointerCapture).toHaveBeenCalledWith(1)
     expect(canvas.releasePointerCapture).toHaveBeenCalledWith(1)
   })
+  it('uses neutral pressure when a pen reports zero pressure on contact', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.activeTool = 'paint'
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 20, 30),
+      pointerType: 'pen',
+      pressure: 0,
+    })
+    canvas.dispatch('pointermove', {
+      ...createPointerEvent(0, 30, 40),
+      pointerType: 'pen',
+      pressure: 0,
+      timeStamp: 112,
+    })
+    expect(host.beginDrawingStroke).toHaveBeenCalledWith(expect.anything(), 0.5, 100)
+    expect(host.continueDrawingStroke).toHaveBeenCalledWith(expect.anything(), 0.5, 112)
+    controller.unbind()
+  })
   it('uses hovered entity for hover hotkeys and passes modifiers to the action', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)

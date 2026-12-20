@@ -52,6 +52,19 @@ interface StackHoldAction {
 
 type HoldKind = 'item' | 'player' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
 
+function getDrawingPressure(event: PointerEvent): number {
+  if (event.pointerType === 'mouse')
+    return 0.5
+  const pressure = Number.isFinite(event.pressure)
+    ? event.pressure
+    : 0
+  // Некоторые драйверы планшетов присылают 0 на первом касании.
+  // 0.5 — нейтральное давление кисти, а не почти невидимый штрих.
+  return pressure > 0
+    ? Math.min(1, Math.max(0.05, pressure))
+    : 0.5
+}
+
 export interface TabletopInputHost {
   state: TabletopAppState
   camera: Camera2D
@@ -639,9 +652,7 @@ export class TabletopInputController {
 
     // 4. ЛКМ в режиме рисования — обычная кисть/ластик
     if (e.button === 0 && this.host.state.activeTool === 'paint') {
-      const pressure = e.pointerType === 'mouse'
-        ? 0.5
-        : Math.max(0.05, e.pressure)
+      const pressure = getDrawingPressure(e)
       this.paintPointerId = e.pointerId
       this.host.beginDrawingStroke(world, pressure, e.timeStamp)
       this.canvas.setPointerCapture(e.pointerId)
@@ -788,10 +799,9 @@ export class TabletopInputController {
         rect.width,
         rect.height,
       )
-      const pressure = e.pointerType === 'mouse'
-        ? 0.5
-        : Math.max(0.05, e.pressure)
+      const pressure = getDrawingPressure(e)
       this.host.continueDrawingStroke(world, pressure, e.timeStamp)
+      e.preventDefault()
       return
     }
 
