@@ -29,13 +29,16 @@ const MATERIAL_PLASTIC = 3
 const MATERIAL_FIELD = 4
 const TABLE_BEVEL_WIDTH = 0.4
 const TABLE_BEVEL_STRENGTH = 2.0
-const TABLE_BEVEL_DARKEN = 0.45
+const TABLE_BEVEL_DARKEN = 0.28
+const TABLE_BEVEL_SHEEN = 0.8
 const FIELD_BEVEL_WIDTH = 0.22
 const FIELD_BEVEL_STRENGTH = 2.4
-const FIELD_BEVEL_DARKEN = 0.55
+const FIELD_BEVEL_DARKEN = 0.35
+const FIELD_BEVEL_SHEEN = 0.8
 const FRAME_BEVEL_WIDTH = 0.16
 const FRAME_BEVEL_STRENGTH = 0.9
 const FRAME_BEVEL_DARKEN = 0.2
+const FRAME_BEVEL_SHEEN = 0.4
 const CHIP_BEVEL_STRENGTH = 1.5
 const CARD_BEVEL_STRENGTH = 1.2
 const FIELD_SHADOW_OPACITY = 0.5
@@ -292,7 +295,7 @@ void surfaceMaterial(int material, out float roughness, out float specular, out 
 }
 
 // Лёгкое приближение PBR: GGX-распределение + Schlick-GGX геометрия + Fresnel.
-vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask) {
+vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask, float bevelSheen) {
   float roughness;
   float specularStrength;
   float metallic;
@@ -328,6 +331,8 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask) {
     metallic = mix(metallic, 0.35, stampMask);
   }
   roughness = clamp(roughness, 0.06, 1.0);
+  roughness = mix(roughness, 0.2, bevelSheen);
+  specularStrength = mix(specularStrength, 1.6, bevelSheen);
 
   vec3 N = normalize(normal);
   // Слегка псевдоперспективный взгляд: блик чуть ползёт при движении камеры.
@@ -393,6 +398,7 @@ uniform int u_bevelMode; // 0 = нет, 1 = силуэт из альфы, 2 = п
 uniform float u_bevelStrength;
 uniform float u_bevelWidth;
 uniform float u_bevelDarken;
+uniform float u_bevelSheen;
 
 ${SURFACE_LIGHT_GLSL}
 
@@ -442,7 +448,7 @@ void main() {
     stampMask = texture(u_stampMask, v_uv).r;
 
   albedo *= 1.0 - edgeShade * u_bevelDarken;
-  outColor = vec4(shadeSurface(albedo, n, u_material, stampMask), alpha);
+  outColor = vec4(shadeSurface(albedo, n, u_material, stampMask, edgeShade * u_bevelSheen), alpha);
 }
 `
 
@@ -460,6 +466,7 @@ uniform int u_bevelMode;
 uniform float u_bevelStrength;
 uniform float u_bevelWidth;
 uniform float u_bevelDarken;
+uniform float u_bevelSheen;
 
 ${SURFACE_LIGHT_GLSL}
 
@@ -480,7 +487,7 @@ void main() {
     n = normalize(vec3(tilt * u_bevelStrength, 1.0));
   }
   vec3 albedo = u_color.rgb * (1.0 - edgeShade * u_bevelDarken);
-  outColor = vec4(shadeSurface(albedo, n, u_material, 0.0), u_color.a);
+  outColor = vec4(shadeSurface(albedo, n, u_material, 0.0, edgeShade * u_bevelSheen), u_color.a);
 }
 `
 
@@ -600,6 +607,7 @@ interface SurfaceFieldUniforms extends FieldUniforms, SurfaceLightUniforms {
   u_bevelStrength: WebGLUniformLocation | null
   u_bevelWidth: WebGLUniformLocation | null
   u_bevelDarken: WebGLUniformLocation | null
+  u_bevelSheen: WebGLUniformLocation | null
 }
 
 interface SurfaceSolidUniforms extends SolidUniforms, SurfaceLightUniforms {
@@ -608,6 +616,7 @@ interface SurfaceSolidUniforms extends SolidUniforms, SurfaceLightUniforms {
   u_bevelStrength: WebGLUniformLocation | null
   u_bevelWidth: WebGLUniformLocation | null
   u_bevelDarken: WebGLUniformLocation | null
+  u_bevelSheen: WebGLUniformLocation | null
 }
 
 interface GridUniforms {
@@ -642,6 +651,7 @@ interface ShadowCaster {
   elevation: number
   texture: CachedTexture
   opacity: number
+  isField: boolean
 }
 
 interface CachedTexture {
@@ -708,6 +718,8 @@ export class GraphicsContext {
   private failedBakeKeys = new Set<string>()
   private chipSvgCache = new WeakMap<ChipSideConfig, Map<string, { bakeKey: string, svg: string, maskSvg: string | null }>>()
   private shadowMaskA: ShadowTarget | null = null
+  private shadowMaskLocal: ShadowTarget | null = null
+  private shadowLocalActive = false
   private shadowMaskSignature: string | null = null
   private nextTextureUid = 1
   private materialDetailTexture: WebGLTexture | null = null
@@ -822,6 +834,7 @@ export class GraphicsContext {
       u_bevelStrength: loc('u_bevelStrength'),
       u_bevelWidth: loc('u_bevelWidth'),
       u_bevelDarken: loc('u_bevelDarken'),
+      u_bevelSheen: loc('u_bevelSheen'),
     }
   }
 
@@ -853,6 +866,7 @@ export class GraphicsContext {
       u_bevelStrength: loc('u_bevelStrength'),
       u_bevelWidth: loc('u_bevelWidth'),
       u_bevelDarken: loc('u_bevelDarken'),
+      u_bevelSheen: loc('u_bevelSheen'),
     }
   }
 
@@ -933,6 +947,7 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelStrength, TABLE_BEVEL_STRENGTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelDarken, TABLE_BEVEL_DARKEN)
+      gl.uniform1f(this.surfaceSolidUniforms.u_bevelSheen, TABLE_BEVEL_SHEEN)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
     else {
@@ -947,6 +962,14 @@ export class GraphicsContext {
       gl.uniform1f(this.solidUniforms.u_rectRot, 0)
       gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(session.baseColor))
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+
+    // После стола всё, что лежит на поле, должно получать маску без вклада
+    // полей: иначе проход стирания силуэта-кастера затирает чужие тени на доске.
+    if (lightingEnabled && this.shadowLocalActive && this.shadowMaskLocal) {
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, this.shadowMaskLocal.texture)
+      gl.activeTexture(gl.TEXTURE0)
     }
 
     // 3. Слой полей (сортируем по zIndex)
@@ -1013,6 +1036,7 @@ export class GraphicsContext {
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, TABLE_BEVEL_STRENGTH)
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, TABLE_BEVEL_DARKEN)
+        gl.uniform1f(this.surfaceFieldUniforms.u_bevelSheen, TABLE_BEVEL_SHEEN)
         gl.activeTexture(gl.TEXTURE0)
         for (const layer of session.drawing.layers) {
           if (!layer.visible || layer.opacity <= 0)
@@ -1250,6 +1274,7 @@ export class GraphicsContext {
       elevation: number,
       texture: CachedTexture | null,
       opacity = 1,
+      isField = false,
     ) => {
       if (width <= 0 || height <= 0 || elevation <= 0 || !texture)
         return
@@ -1262,6 +1287,7 @@ export class GraphicsContext {
         elevation,
         texture,
         opacity,
+        isField,
       })
     }
 
@@ -1306,6 +1332,7 @@ export class GraphicsContext {
         getEntityHeight('field') + (transform?.z ?? 0),
         texture,
         FIELD_SHADOW_OPACITY,
+        true,
       )
     }
 
@@ -1496,6 +1523,20 @@ export class GraphicsContext {
     const activeLights = session.lighting.lights
       .filter(light => light.enabled && light.power > 0)
       .slice(0, TABLETOP_MAX_LIGHTS)
+    const hasFields = casters.some(caster => caster.isField)
+    let localTarget: ShadowTarget | null = null
+    if (hasFields) {
+      if (
+        !this.shadowMaskLocal
+        || this.shadowMaskLocal.width !== targetSize.width
+        || this.shadowMaskLocal.height !== targetSize.height
+      ) {
+        this.disposeShadowTarget(this.shadowMaskLocal)
+        this.shadowMaskLocal = this.createShadowTarget(targetSize.width, targetSize.height)
+      }
+      localTarget = this.shadowMaskLocal
+    }
+    this.shadowLocalActive = Boolean(localTarget)
     const signature = this.buildShadowMaskSignature(
       casters,
       activeLights,
@@ -1511,6 +1552,26 @@ export class GraphicsContext {
       return
     this.shadowMaskSignature = signature
 
+    // Полная маска (с полями) применяется к столу: так поле отбрасывает тень на стол.
+    this.renderShadowMaskFor(target, casters, activeLights, session, camera, cssWidth, cssHeight)
+    // Маска без полей применяется к лежащим поверх стола сущностям. Без неё
+    // проход «стереть силуэт кастера» от поля стирал бы чужие тени на всей доске.
+    if (localTarget) {
+      const localCasters = casters.filter(caster => !caster.isField)
+      this.renderShadowMaskFor(localTarget, localCasters, activeLights, session, camera, cssWidth, cssHeight)
+    }
+  }
+
+  private renderShadowMaskFor(
+    target: ShadowTarget,
+    casters: ShadowCaster[],
+    activeLights: TabletopSession['lighting']['lights'],
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+  ) {
+    const { gl } = this
     gl.colorMask(true, true, true, true)
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
     gl.viewport(0, 0, target.width, target.height)
@@ -1530,14 +1591,13 @@ export class GraphicsContext {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
 
     for (let i = 0; i < activeLights.length; i++) {
-      const channel = i
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
-      if (channel === 0)
+      if (i === 0)
         gl.colorMask(true, false, false, false)
-      else if (channel === 1)
+      else if (i === 1)
         gl.colorMask(false, true, false, false)
       else
         gl.colorMask(false, false, true, false)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
 
       for (const caster of casters)
         this.drawShadowForLight(caster, activeLights[i]!, session.lighting.shadowSamples, session.lighting.ambient)
@@ -1562,7 +1622,7 @@ export class GraphicsContext {
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, width, height)
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
     gl.activeTexture(gl.TEXTURE0)
   }
 
@@ -1696,6 +1756,7 @@ export class GraphicsContext {
     gl.uniform1f(u.u_bevelStrength, bevelStrength)
     gl.uniform1f(u.u_bevelWidth, 0)
     gl.uniform1f(u.u_bevelDarken, 0)
+    gl.uniform1f(u.u_bevelSheen, 0)
     if (useStampMask && cached.stampMask) {
       gl.activeTexture(gl.TEXTURE3)
       gl.bindTexture(gl.TEXTURE_2D, cached.stampMask)
@@ -2136,6 +2197,7 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, FIELD_BEVEL_STRENGTH)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, FIELD_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, FIELD_BEVEL_DARKEN)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelSheen, FIELD_BEVEL_SHEEN)
     }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -2165,6 +2227,7 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelStrength, FRAME_BEVEL_STRENGTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, FRAME_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelDarken, FRAME_BEVEL_DARKEN)
+      gl.uniform1f(this.surfaceSolidUniforms.u_bevelSheen, FRAME_BEVEL_SHEEN)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
     else {
@@ -2208,6 +2271,7 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, FRAME_BEVEL_STRENGTH)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, FRAME_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, FRAME_BEVEL_DARKEN)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelSheen, FRAME_BEVEL_SHEEN)
       if (side.contentType === 'text') {
         gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 1)
         gl.uniform4fv(this.surfaceFieldUniforms.u_tintColor, hexToRgba(side.textStyle.color))
@@ -2540,7 +2604,10 @@ export class GraphicsContext {
       this.gl.deleteTexture(entry.texture)
     this.drawingTextures.clear()
     this.disposeShadowTarget(this.shadowMaskA)
+    this.disposeShadowTarget(this.shadowMaskLocal)
     this.shadowMaskA = null
+    this.shadowMaskLocal = null
+    this.shadowLocalActive = false
     this.shadowMaskSignature = null
     this.gl.deleteVertexArray(this.quadVao)
   }
