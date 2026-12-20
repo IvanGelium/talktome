@@ -885,6 +885,7 @@ export function applyCommandToSession(
             axis: 'x',
             cells: 4,
             borderWidth: 2,
+            borderOpacity: 20,
             borderColor: '#d7a84a',
           }),
           ...staging,

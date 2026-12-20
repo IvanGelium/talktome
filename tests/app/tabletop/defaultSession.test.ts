@@ -19,6 +19,7 @@ describe('createDefaultSession', () => {
       axis: 'x',
       cells: 10,
       borderWidth: 2,
+      borderOpacity: 20,
     })
     expect(session.chips).toEqual([])
     expect(session.stacks).toEqual([])

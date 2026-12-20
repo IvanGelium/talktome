@@ -297,6 +297,7 @@ export interface TabletopStagingConfig {
   axis: 'x' | 'y'
   cells: number
   borderWidth: number
+  borderOpacity: number // 0..100, непрозрачность рамки staging
   borderColor: string
 }
 

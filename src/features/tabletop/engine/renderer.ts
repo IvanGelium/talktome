@@ -386,6 +386,7 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask, float
 const BACKGROUND_GLSL = `
 uniform vec2 u_worldSize;
 uniform vec3 u_outColor;
+uniform float u_ambient;
 uniform int u_lightCount;
 uniform vec3 u_lightColors[3];
 uniform vec2 u_lightPositions[3];
@@ -393,23 +394,39 @@ uniform float u_lightHeights[3];
 uniform float u_lightPowers[3];
 
 const float BACKGROUND_AO_WIDTH = 4.0;
-const float BACKGROUND_DARK = 0.45;
-const float BACKGROUND_LIGHT_GAIN = 0.085;
+const float BACKGROUND_DARK = 0.55;
+const float BACKGROUND_SHADOW_SOFTNESS = 1.8;
+const float BACKGROUND_TABLE_HEIGHT = 4.0;
+const float BACKGROUND_FLOOR_GAIN = 4.0;
 
+// Пол комнаты: ambient с контактным AO + прямой свет ламп. Стол — приподнятая
+// плоскость, поэтому каждая лампа отбрасывает от него мягкую растянутую тень.
 vec3 backgroundWorldColor(vec2 worldPos) {
   vec2 outside = max(max(-worldPos, worldPos - u_worldSize), vec2(0.0));
-  float dist = length(outside);
-  float ao = 1.0 - smoothstep(0.0, BACKGROUND_AO_WIDTH, dist);
-  vec3 base = u_outColor * mix(1.0, BACKGROUND_DARK, ao);
-  vec3 glow = vec3(0.0);
+  float outsideDist = length(outside);
+  float ao = smoothstep(0.0, BACKGROUND_AO_WIDTH, outsideDist);
+  float ambientLevel = 0.8 + 0.2 * clamp(u_ambient, 0.0, 1.0);
+  vec3 base = u_outColor * mix(BACKGROUND_DARK, 1.0, ao) * ambientLevel;
+  vec3 direct = vec3(0.0);
   for (int i = 0; i < 3; i++) {
     if (i >= u_lightCount) break;
+    vec2 toLight = u_lightPositions[i] - worldPos;
+    float distanceToLight = length(toLight);
+    vec3 L = normalize(vec3(toLight, max(1.0, u_lightHeights[i])));
+    float NdotL = max(L.z, 0.0);
     float radius = max(2.0, u_lightHeights[i] * 1.9);
-    float falloff = clamp(1.0 - length(worldPos - u_lightPositions[i]) / radius, 0.0, 1.0);
+    float falloff = clamp(1.0 - distanceToLight / radius, 0.0, 1.0);
     falloff *= falloff;
-    glow += u_lightColors[i] * (u_lightPowers[i] * falloff * BACKGROUND_LIGHT_GAIN);
+
+    float k = clamp(BACKGROUND_TABLE_HEIGHT / max(1.0, u_lightHeights[i]), 0.0, 0.85);
+    vec2 q = mix(worldPos, u_lightPositions[i], k);
+    vec2 halfSize = u_worldSize * 0.5;
+    vec2 dd = abs(q - halfSize) - halfSize;
+    float sd = length(max(dd, 0.0)) + min(max(dd.x, dd.y), 0.0);
+    float shadow = 1.0 - smoothstep(-BACKGROUND_SHADOW_SOFTNESS, BACKGROUND_SHADOW_SOFTNESS, sd);
+    direct += u_lightColors[i] * (u_lightPowers[i] * falloff * NdotL * (1.0 - shadow));
   }
-  return base + glow;
+  return base + u_outColor * direct * BACKGROUND_FLOOR_GAIN;
 }
 `
 
@@ -814,6 +831,7 @@ interface BackgroundUniforms {
   u_camRot: WebGLUniformLocation | null
   u_worldSize: WebGLUniformLocation | null
   u_outColor: WebGLUniformLocation | null
+  u_ambient: WebGLUniformLocation | null
   u_lightCount: WebGLUniformLocation | null
   u_lightColors: WebGLUniformLocation | null
   u_lightPositions: WebGLUniformLocation | null
@@ -1159,6 +1177,7 @@ export class GraphicsContext {
       u_camRot: loc('u_camRot'),
       u_worldSize: loc('u_worldSize'),
       u_outColor: loc('u_outColor'),
+      u_ambient: loc('u_ambient'),
       u_lightCount: loc('u_lightCount'),
       u_lightColors: loc('u_lightColors[0]'),
       u_lightPositions: loc('u_lightPositions[0]'),
@@ -1181,6 +1200,7 @@ export class GraphicsContext {
       u_rectRot: loc('u_rectRot'),
       u_worldSize: loc('u_worldSize'),
       u_outColor: loc('u_outColor'),
+      u_ambient: loc('u_ambient'),
       u_lightCount: loc('u_lightCount'),
       u_lightColors: loc('u_lightColors[0]'),
       u_lightPositions: loc('u_lightPositions[0]'),
@@ -1485,6 +1505,7 @@ export class GraphicsContext {
     gl.uniform1f(u.u_camRot, camera.rotation)
     gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
     gl.uniform3f(u.u_outColor, r, g, b)
+    gl.uniform1f(u.u_ambient, session.lighting.ambient / 100)
     gl.uniform1i(u.u_lightCount, frame.count)
     gl.uniform3fv(u.u_lightColors, frame.colors)
     gl.uniform2fv(u.u_lightPositions, frame.positions)
@@ -1542,6 +1563,7 @@ export class GraphicsContext {
     gl.uniform1f(u.u_rectRot, 0)
     gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
     gl.uniform3f(u.u_outColor, r, g, b)
+    gl.uniform1f(u.u_ambient, session.lighting.ambient / 100)
     gl.uniform1i(u.u_lightCount, frame.count)
     gl.uniform3fv(u.u_lightColors, frame.colors)
     gl.uniform2fv(u.u_lightPositions, frame.positions)
@@ -1563,7 +1585,7 @@ export class GraphicsContext {
       gl.enable(gl.BLEND)
   }
 
-  /** Рамка staging-зоны: видна и мастеру, и игрокам поверх заливки. */
+  /** Рамка staging-зоны: видна только мастеру. */
   renderStagingBorder(
     session: TabletopSession,
     camera: Camera2D,
@@ -1575,6 +1597,9 @@ export class GraphicsContext {
       return
     const config = normalizeStagingConfig(session.staging)
     if (config.borderWidth <= 0)
+      return
+    const opacity = Math.max(0, Math.min(1, config.borderOpacity / 100))
+    if (opacity <= 0)
       return
     const thickness = Math.min(
       config.borderWidth / Math.max(camera.zoom, 0.0001),
@@ -1593,8 +1618,10 @@ export class GraphicsContext {
     gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
     gl.uniform1f(this.solidUniforms.u_rectRot, 0)
     gl.uniform1i(this.solidUniforms.u_shape, 0)
-    gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(config.borderColor))
-    gl.disable(gl.BLEND)
+    gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(config.borderColor, opacity))
+    if (!blendWasEnabled)
+      gl.enable(gl.BLEND)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 
     const drawRect = (x: number, y: number, width: number, height: number) => {
       gl.uniform2f(this.solidUniforms.u_rectPos, x, y)
@@ -1606,8 +1633,8 @@ export class GraphicsContext {
     drawRect(rect.x, rect.y, thickness, rect.height)
     drawRect(rect.x + rect.width - thickness, rect.y, thickness, rect.height)
 
-    if (blendWasEnabled)
-      gl.enable(gl.BLEND)
+    if (!blendWasEnabled)
+      gl.disable(gl.BLEND)
   }
 
   private disposeShadowTarget(target: ShadowTarget | null) {

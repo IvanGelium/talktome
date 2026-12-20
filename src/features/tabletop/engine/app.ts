@@ -1692,9 +1692,13 @@ class TabletopApplication {
         },
       )
     }
-    if (this.state.session.hostPeerId !== this.state.localPeerId)
+    if (this.state.session.hostPeerId !== this.state.localPeerId) {
       this.gfx.renderStagingMask(this.state.session, this.camera, rect.width, rect.height)
-    this.gfx.renderStagingBorder(this.state.session, this.camera, rect.width, rect.height)
+    }
+    else {
+      // Рамка — только для мастера: ему она показывает границу staging-зоны.
+      this.gfx.renderStagingBorder(this.state.session, this.camera, rect.width, rect.height)
+    }
   }
 
   canGroupSelectedIntoStack(): boolean {

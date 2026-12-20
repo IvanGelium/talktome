@@ -37,6 +37,7 @@ export function createDefaultSession(
       axis: 'x',
       cells: 10,
       borderWidth: 2,
+      borderOpacity: 20,
       borderColor: '#d7a84a',
     },
     paintConfig: {

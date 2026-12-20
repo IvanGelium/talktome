@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getStagingRect, isPointInStaging } from '@/features/tabletop/model/staging'
+import { getStagingRect, isPointInStaging, normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { makeSession } from './fixtures'
 
 describe('staging zone', () => {
@@ -14,6 +14,7 @@ describe('staging zone', () => {
       axis: 'x',
       cells: 4,
       borderWidth: 2,
+      borderOpacity: 20,
       borderColor: '#d7a84a',
     }
     expect(getStagingRect(session)).toEqual({ x: 46, y: 0, width: 4, height: 30 })
@@ -23,6 +24,7 @@ describe('staging zone', () => {
       axis: 'y',
       cells: 3,
       borderWidth: 2,
+      borderOpacity: 20,
       borderColor: '#d7a84a',
     }
     session.grid.cellUnits = 2
@@ -38,8 +40,16 @@ describe('staging zone', () => {
       axis: 'x',
       cells: 1000,
       borderWidth: 2,
+      borderOpacity: 20,
       borderColor: '#d7a84a',
     }
     expect(getStagingRect(session)).toEqual({ x: 0, y: 0, width: 50, height: 30 })
+  })
+
+  it('normalizes the border opacity and defaults legacy configs to 20%', () => {
+    const session = makeSession()
+    expect(session.staging.borderOpacity).toBe(20)
+    expect(normalizeStagingConfig({ enabled: true }).borderOpacity).toBe(20)
+    expect(normalizeStagingConfig({ enabled: true, borderOpacity: 150 }).borderOpacity).toBe(100)
   })
 })

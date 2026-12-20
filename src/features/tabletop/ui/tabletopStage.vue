@@ -1149,6 +1149,19 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                       >
                     </div>
                   </div>
+                  <div class="field-group">
+                    <span class="field-label">
+                      {{ t('tabletop.staging_border_opacity') }} {{ TtApp.state.session.staging.borderOpacity }}%
+                    </span>
+                    <UiSlider
+                      :model-value="TtApp.state.session.staging.borderOpacity"
+                      theme="tabletop"
+                      :min="0"
+                      :max="100"
+                      :step="1"
+                      @update:model-value="(value: number) => updateStaging({ borderOpacity: value })"
+                    />
+                  </div>
                   <div class="empty-hint">
                     {{ t('tabletop.staging_zone_hint') }}
                   </div>
