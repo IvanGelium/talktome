@@ -3,7 +3,7 @@ import type { Vec2 } from '@/types/basic'
 import { computed } from 'vue'
 import { t } from '@/i18n'
 
-export const TABLETOP_MAX_LIGHTS = 5
+export const TABLETOP_MAX_LIGHTS = 3
 export const LIGHT_HEIGHT_MIN = 4
 export const LIGHT_HEIGHT_MAX = 100
 export const LIGHT_POWER_MIN = 0
@@ -12,6 +12,14 @@ export const LIGHT_FLICKER_SPEED_MAX = 4
 export const SHADOW_SAMPLES_MIN = 8
 export const SHADOW_SAMPLES_MAX = 160
 export const DEFAULT_SHADOW_SAMPLES = 64
+/** Максимальная длина тени относительно расстояния от кастера до источника. */
+export const SHADOW_LENGTH_SCALE = 0.7
+/** Насколько расширяется силуэт на дальнем конце тени. */
+export const SHADOW_EXPANSION_SCALE = 0.22
+/** Показатель, с которым заполняющий свет (ambient) ослабляет тень. */
+export const SHADOW_AMBIENT_FALLOFF = 1.5
+/** Экспозиция мягкого сжатия яркости в проходе освещения. */
+export const LIGHTING_EXPOSURE = 2
 
 export const LIGHT_FLICKER_OPTIONS = computed<Array<{ label: string, value: TabletopLightSettings['flicker'] }>>(() => [
   {
@@ -65,8 +73,6 @@ export function createDefaultLighting(worldSize: Vec2): TabletopLightingConfig {
   const lights = [
     makeLight('light-left', 16.5, 5.5, 66, 70, '#ffb36b', 'candle', 0.8),
     makeLight('light-right', worldSize.x + 5, cy, 26, 45, '#76a8ff', 'torch', 1.3),
-    makeLight('light-top', cx, -5, 26, 50, '#ffe3a8', 'lamp', 1),
-    makeLight('light-bottom', cx, worldSize.y + 5, 26, 45, '#ff9f68', 'torch', 0.8),
     makeLight('light-overhead', cx, cy, 80, 30, '#fff1d6', 'steady', 1),
   ]
   for (let i = 1; i < lights.length; i++)
@@ -117,10 +123,21 @@ export function normalizeLightingConfig(
   if (!config || !Array.isArray(config.lights))
     return defaults
 
+  // В старых сессиях могло быть до пяти ламп. Оставляем максимум
+  // TABLETOP_MAX_LIGHTS, но включённые источники имеет приоритет над
+  // выключенными, чтобы миграция не гасила настроенный пользователем свет.
+  const sources = config.lights.filter(Boolean)
+  const reordered = (sources.length > TABLETOP_MAX_LIGHTS
+    ? [
+        ...sources.filter(light => light.enabled),
+        ...sources.filter(light => !light.enabled),
+      ]
+    : sources).slice(0, TABLETOP_MAX_LIGHTS)
+
   const lights: TabletopLightSettings[] = []
   for (let i = 0; i < TABLETOP_MAX_LIGHTS; i++) {
     const fallback = defaults.lights[i]!
-    const source = config.lights[i]
+    const source = reordered[i]
     lights.push(clampLight({
       ...fallback,
       ...source,
@@ -187,6 +204,52 @@ export function getLightFlickerMultiplier(
       + 0.04 * Math.sin(t * 3.7 + phase * 0.8)
   }
   return clamp(value, 0.35, 1.1)
+}
+
+export interface ShadowProjection {
+  /** Смещение тени как доля расстояния от источника до кастера. */
+  stretch: number
+  /** Относительное расширение силуэта на дальнем конце тени. */
+  expansion: number
+}
+
+/**
+ * Геометрия мягкой тени от точечного источника над столом.
+ * `elevation` — высота кастера, `lightHeight` — высота источника.
+ * Чем выше источник относительно кастера, тем короче тень; отношение
+ * ограничено единицей, чтобы тень не улетала, когда кастер выше лампы.
+ */
+export function getShadowProjection(elevation: number, lightHeight: number): ShadowProjection {
+  const height = Number.isFinite(lightHeight)
+    ? Math.max(1, lightHeight)
+    : 1
+  const ratio = Number.isFinite(elevation)
+    ? clamp(elevation / height, 0, 1)
+    : 0
+  const reach = 1 - Math.exp(-ratio * 1.35)
+  return {
+    stretch: reach * SHADOW_LENGTH_SCALE,
+    expansion: reach * SHADOW_EXPANSION_SCALE,
+  }
+}
+
+/**
+ * Насколько тень ослабляет прямой свет при данном общем освещении (0..100).
+ * При полном ambient тени исчезают, при нулевом — работают в полную силу.
+ */
+export function getShadowStrength(ambientPercent: number): number {
+  const ambient = Number.isFinite(ambientPercent)
+    ? clamp(ambientPercent / 100, 0, 1)
+    : 0
+  return (1 - ambient) ** SHADOW_AMBIENT_FALLOFF
+}
+
+/** Shadow-маски размыты, поэтому их можно строить в половинном разрешении. */
+export function getShadowTargetSize(bufferWidth: number, bufferHeight: number): { width: number, height: number } {
+  return {
+    width: Math.max(1, Math.ceil(bufferWidth / 2)),
+    height: Math.max(1, Math.ceil(bufferHeight / 2)),
+  }
 }
 
 export function getEntityHeight(entityType: string | undefined): number {

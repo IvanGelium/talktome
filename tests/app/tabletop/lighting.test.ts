@@ -3,17 +3,20 @@ import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import {
   createDefaultLighting,
   getLightFlickerMultiplier,
+  getShadowProjection,
+  getShadowStrength,
+  getShadowTargetSize,
   getStackHeight,
   hasAnimatedLighting,
   normalizeLightingConfig,
 } from '@/features/tabletop/model/lighting'
 
 describe('tabletop lighting config', () => {
-  it('defaults to one warm candle lamp and five total lights', () => {
+  it('defaults to one warm candle lamp and three total lights', () => {
     const session = createDefaultSession('host')
     expect(session.lighting.enabled).toBe(true)
     expect(session.lighting.shadowSamples).toBe(64)
-    expect(session.lighting.lights).toHaveLength(5)
+    expect(session.lighting.lights).toHaveLength(3)
     expect(session.lighting.lights.filter(light => light.enabled)).toHaveLength(1)
     expect(session.lighting.lights[0]).toMatchObject({
       enabled: true,
@@ -47,12 +50,30 @@ describe('tabletop lighting config', () => {
     expect(lighting.enabled).toBe(true)
     expect(lighting.ambient).toBe(100)
     expect(lighting.shadowSamples).toBe(160)
-    expect(lighting.lights).toHaveLength(5)
+    expect(lighting.lights).toHaveLength(3)
     expect(lighting.lights[0]!.x).toBe(60)
     expect(lighting.lights[0]!.y).toBe(-15)
     expect(lighting.lights[0]!.height).toBe(4)
     expect(lighting.lights[0]!.power).toBe(100)
     expect(lighting.lights[0]!.flickerSpeed).toBe(4)
+  })
+
+  it('migrates a legacy five-light config without losing enabled lights', () => {
+    const base = createDefaultLighting({ x: 40, y: 30 })
+    const legacy = normalizeLightingConfig({
+      ...base,
+      lights: [
+        { ...base.lights[0]!, id: 'a', enabled: false },
+        { ...base.lights[1]!, id: 'b', enabled: false },
+        { ...base.lights[2]!, id: 'c', enabled: false },
+        { ...base.lights[0]!, id: 'legacy-on', enabled: true },
+        { ...base.lights[1]!, id: 'legacy-on-2', enabled: true },
+      ],
+    }, { x: 40, y: 30 })
+
+    expect(legacy.lights).toHaveLength(3)
+    expect(legacy.lights.map(light => light.id)).toEqual(['legacy-on', 'legacy-on-2', 'a'])
+    expect(legacy.lights.filter(light => light.enabled)).toHaveLength(2)
   })
 
   it('uses only enabled lights for animated flicker', () => {
@@ -74,5 +95,49 @@ describe('tabletop lighting config', () => {
       { entityType: 'card' },
       { entityType: 'chip' },
     ])).toBe(4)
+  })
+})
+
+describe('tabletop shadow projection', () => {
+  it('is zero for a flat caster and grows with elevation', () => {
+    expect(getShadowProjection(0, 26)).toEqual({ stretch: 0, expansion: 0 })
+    const low = getShadowProjection(2, 26)
+    const high = getShadowProjection(20, 26)
+    expect(low.stretch).toBeGreaterThan(0)
+    expect(high.stretch).toBeGreaterThan(low.stretch)
+    expect(high.expansion).toBeGreaterThan(low.expansion)
+  })
+
+  it('keeps shadows shorter than the previous formula', () => {
+    for (const ratio of [0.1, 0.3, 0.6, 1]) {
+      const reach = 1 - Math.exp(-ratio * 1.35)
+      const legacyStretch = reach * 1.35
+      const legacyExpansion = reach * 0.38
+      const projection = getShadowProjection(ratio * 26, 26)
+      expect(projection.stretch).toBeLessThan(legacyStretch)
+      expect(projection.expansion).toBeLessThan(legacyExpansion)
+    }
+  })
+
+  it('clamps the ratio when the caster is above the light', () => {
+    expect(getShadowProjection(26, 26)).toEqual(getShadowProjection(260, 26))
+    expect(getShadowProjection(10, 0)).toEqual(getShadowProjection(10, 1))
+  })
+})
+
+describe('tabletop shadow light coupling', () => {
+  it('fades shadows out as ambient light grows', () => {
+    expect(getShadowStrength(0)).toBe(1)
+    expect(getShadowStrength(100)).toBe(0)
+    expect(getShadowStrength(44)).toBeCloseTo(0.419, 3)
+    expect(getShadowStrength(60)).toBeLessThan(getShadowStrength(30))
+    expect(getShadowStrength(-10)).toBe(1)
+    expect(getShadowStrength(150)).toBe(0)
+  })
+
+  it('builds shadow targets at half resolution', () => {
+    expect(getShadowTargetSize(1920, 1080)).toEqual({ width: 960, height: 540 })
+    expect(getShadowTargetSize(1919, 1079)).toEqual({ width: 960, height: 540 })
+    expect(getShadowTargetSize(1, 1)).toEqual({ width: 1, height: 1 })
   })
 })

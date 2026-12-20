@@ -7,7 +7,7 @@ import type { PlacedChip, PlacedField, PlacedStack, TabletopFrame, TabletopSessi
 import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
 import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { getFrameSide } from '@/features/tabletop/model/frame'
-import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getStackHeight } from '@/features/tabletop/model/lighting'
+import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowStrength, getShadowTargetSize, getStackHeight, LIGHTING_EXPOSURE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
 import { getStagingRect, normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
@@ -199,13 +199,14 @@ in vec2 v_worldPos;
 in vec2 v_shadowUV;
 
 uniform sampler2D u_shadowA;
-uniform sampler2D u_shadowB;
 uniform int u_lightCount;
-uniform vec3 u_lightColors[5];
-uniform vec2 u_lightPositions[5];
-uniform float u_lightHeights[5];
-uniform float u_lightPowers[5];
+uniform vec3 u_lightColors[3];
+uniform vec2 u_lightPositions[3];
+uniform float u_lightHeights[3];
+uniform float u_lightPowers[3];
 uniform float u_ambient;
+uniform float u_shadowStrength;
+uniform float u_exposure;
 
 out vec4 outColor;
 
@@ -213,23 +214,26 @@ float shadowAt(int index, vec2 uv) {
   if (index == 0) return texture(u_shadowA, uv).r;
   if (index == 1) return texture(u_shadowA, uv).g;
   if (index == 2) return texture(u_shadowA, uv).b;
-  if (index == 3) return texture(u_shadowB, uv).r;
-  if (index == 4) return texture(u_shadowB, uv).g;
   return 0.0;
 }
 
 void main() {
   vec3 light = vec3(u_ambient);
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 3; i++) {
     if (i >= u_lightCount) break;
     vec2 delta = v_worldPos - u_lightPositions[i];
     float radius = max(2.0, u_lightHeights[i] * 1.9);
     float falloff = clamp(1.0 - length(delta) / radius, 0.0, 1.0);
     falloff *= falloff;
     float shadow = shadowAt(i, v_shadowUV);
-    light += u_lightColors[i] * (u_lightPowers[i] * falloff * (1.0 - shadow));
+    // Заполняющий свет (ambient) ослабляет тень: при ярком общем освещении
+    // прямой вклад гасится меньше.
+    float visibility = 1.0 - shadow * u_shadowStrength;
+    light += u_lightColors[i] * (u_lightPowers[i] * falloff * visibility);
   }
-  outColor = vec4(light, 1.0);
+  // Мягкое сжатие яркости вместо жёсткого clamp: светлые участки не выгорают,
+  // а тени при высоком ambient выглядят менее контрастными.
+  outColor = vec4(1.0 - exp(-max(light, vec3(0.0)) * u_exposure), 1.0);
 }
 `
 
@@ -352,13 +356,14 @@ interface LightUniforms {
   u_camRot: WebGLUniformLocation | null
   u_worldSize: WebGLUniformLocation | null
   u_shadowA: WebGLUniformLocation | null
-  u_shadowB: WebGLUniformLocation | null
   u_lightCount: WebGLUniformLocation | null
   u_lightColors: WebGLUniformLocation | null
   u_lightPositions: WebGLUniformLocation | null
   u_lightHeights: WebGLUniformLocation | null
   u_lightPowers: WebGLUniformLocation | null
   u_ambient: WebGLUniformLocation | null
+  u_shadowStrength: WebGLUniformLocation | null
+  u_exposure: WebGLUniformLocation | null
 }
 
 interface ShadowTarget {
@@ -382,6 +387,8 @@ interface CachedTexture {
   texture: WebGLTexture
   width: number
   height: number
+  /** Уникальный id для сигнатур кэша (объект текстуры в строку не превратить). */
+  uid: number
 }
 
 export interface GhostRenderState {
@@ -436,7 +443,8 @@ export class GraphicsContext {
   private failedBakeKeys = new Set<string>()
   private chipSvgCache = new WeakMap<ChipSideConfig, Map<string, { bakeKey: string, svg: string }>>()
   private shadowMaskA: ShadowTarget | null = null
-  private shadowMaskB: ShadowTarget | null = null
+  private shadowMaskSignature: string | null = null
+  private nextTextureUid = 1
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', {
@@ -513,13 +521,14 @@ export class GraphicsContext {
       u_camRot: gl.getUniformLocation(this.lightProgram, 'u_camRot'),
       u_worldSize: gl.getUniformLocation(this.lightProgram, 'u_worldSize'),
       u_shadowA: gl.getUniformLocation(this.lightProgram, 'u_shadowA'),
-      u_shadowB: gl.getUniformLocation(this.lightProgram, 'u_shadowB'),
       u_lightCount: gl.getUniformLocation(this.lightProgram, 'u_lightCount'),
       u_lightColors: gl.getUniformLocation(this.lightProgram, 'u_lightColors[0]'),
       u_lightPositions: gl.getUniformLocation(this.lightProgram, 'u_lightPositions[0]'),
       u_lightHeights: gl.getUniformLocation(this.lightProgram, 'u_lightHeights[0]'),
       u_lightPowers: gl.getUniformLocation(this.lightProgram, 'u_lightPowers[0]'),
       u_ambient: gl.getUniformLocation(this.lightProgram, 'u_ambient'),
+      u_shadowStrength: gl.getUniformLocation(this.lightProgram, 'u_shadowStrength'),
+      u_exposure: gl.getUniformLocation(this.lightProgram, 'u_exposure'),
     }
   }
 
@@ -795,18 +804,18 @@ export class GraphicsContext {
     return { texture, framebuffer, width, height }
   }
 
-  private ensureShadowTargets(width: number, height: number): { a: ShadowTarget, b: ShadowTarget } {
-    const matches = (target: ShadowTarget | null): target is ShadowTarget =>
-      Boolean(target && target.width === width && target.height === height)
-    if (!matches(this.shadowMaskA)) {
+  private ensureShadowTarget(width: number, height: number): ShadowTarget {
+    const matches = Boolean(
+      this.shadowMaskA
+      && this.shadowMaskA.width === width
+      && this.shadowMaskA.height === height,
+    )
+    if (!matches) {
       this.disposeShadowTarget(this.shadowMaskA)
       this.shadowMaskA = this.createShadowTarget(width, height)
+      this.shadowMaskSignature = null
     }
-    if (!matches(this.shadowMaskB)) {
-      this.disposeShadowTarget(this.shadowMaskB)
-      this.shadowMaskB = this.createShadowTarget(width, height)
-    }
-    return { a: this.shadowMaskA!, b: this.shadowMaskB! }
+    return this.shadowMaskA!
   }
 
   private collectShadowCasters(
@@ -968,17 +977,13 @@ export class GraphicsContext {
     sampleCount: number,
   ) {
     const { gl } = this
-    const lightHeight = Math.max(1, light.height)
-    const proximity = Math.min(1.6, Math.max(0, caster.elevation / lightHeight))
-    const reach = 1 - Math.exp(-proximity * 1.35)
-    const stretch = reach * 1.35
+    const { stretch, expansion } = getShadowProjection(caster.elevation, light.height)
     const offsetX = (caster.x - light.x) * stretch
     const offsetY = (caster.y - light.y) * stretch
     const offsetLength = Math.hypot(offsetX, offsetY)
     if (offsetLength < 0.04)
       return
 
-    const expansion = reach * 0.38
     const steps = Number.isFinite(sampleCount)
       ? Math.max(2, Math.round(sampleCount))
       : DEFAULT_SHADOW_SAMPLES
@@ -1033,15 +1038,31 @@ export class GraphicsContext {
     if (width < 1 || height < 1)
       return
 
-    const { a, b } = this.ensureShadowTargets(width, height)
+    const targetSize = getShadowTargetSize(width, height)
+    const target = this.ensureShadowTarget(targetSize.width, targetSize.height)
+    const casters = this.collectShadowCasters(session, animation)
+    const activeLights = session.lighting.lights
+      .filter(light => light.enabled && light.power > 0)
+      .slice(0, TABLETOP_MAX_LIGHTS)
+    const signature = this.buildShadowMaskSignature(
+      casters,
+      activeLights,
+      session.lighting.shadowSamples,
+      camera,
+      cssWidth,
+      cssHeight,
+      target.width,
+      target.height,
+    )
+    if (signature === this.shadowMaskSignature)
+      return
+    this.shadowMaskSignature = signature
+
     gl.colorMask(true, true, true, true)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, a.framebuffer)
-    gl.viewport(0, 0, width, height)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
+    gl.viewport(0, 0, target.width, target.height)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, b.framebuffer)
-    gl.clear(gl.COLOR_BUFFER_BIT)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
 
     gl.useProgram(this.fieldProgram)
     gl.bindVertexArray(this.quadVao)
@@ -1055,16 +1076,8 @@ export class GraphicsContext {
     gl.blendEquation(gl.FUNC_ADD)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
 
-    const casters = this.collectShadowCasters(session, animation)
-    const activeLights = session.lighting.lights
-      .filter(light => light.enabled && light.power > 0)
-      .slice(0, 5)
-
     for (let i = 0; i < activeLights.length; i++) {
-      const target = i < 3
-        ? a
-        : b
-      const channel = i % 3
+      const channel = i
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
       if (channel === 0)
         gl.colorMask(true, false, false, false)
@@ -1084,13 +1097,11 @@ export class GraphicsContext {
       gl.colorMask(true, true, true, true)
       gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
       gl.uniform4f(this.fieldUniforms.u_tintColor, 0, 0, 0, 0)
-      for (const target of [a, b]) {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
-        for (const caster of casters) {
-          this.bindShadowTexture(caster)
-          this.setShadowRect(caster, caster.x, caster.y, 1)
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-        }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
+      for (const caster of casters) {
+        this.bindShadowTexture(caster)
+        this.setShadowRect(caster, caster.x, caster.y, 1)
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       }
     }
 
@@ -1098,7 +1109,47 @@ export class GraphicsContext {
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, width, height)
     gl.activeTexture(gl.TEXTURE0)
+  }
+
+  private buildShadowMaskSignature(
+    casters: ShadowCaster[],
+    activeLights: TabletopSession['lighting']['lights'],
+    sampleCount: number,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+    targetWidth: number,
+    targetHeight: number,
+  ): string {
+    const lightPart = activeLights
+      .map(light => `${light.id}:${light.x},${light.y},${light.height}`)
+      .join(';')
+    const casterPart = casters
+      .map(caster => [
+        caster.x,
+        caster.y,
+        caster.width,
+        caster.height,
+        caster.rotation,
+        caster.elevation,
+        caster.texture.uid,
+      ].join(','))
+      .join(';')
+    return [
+      camera.x,
+      camera.y,
+      camera.zoom,
+      camera.rotation,
+      cssWidth,
+      cssHeight,
+      targetWidth,
+      targetHeight,
+      sampleCount,
+      lightPart,
+      casterPart,
+    ].join('|')
   }
 
   private renderLightingPass(
@@ -1111,13 +1162,13 @@ export class GraphicsContext {
     const lighting = session.lighting
     const activeLights = lighting.lights
       .filter(light => light.enabled && light.power > 0)
-      .slice(0, 5)
+      .slice(0, TABLETOP_MAX_LIGHTS)
     const count = activeLights.length
 
-    const colors = new Float32Array(15)
-    const positions = new Float32Array(10)
-    const heights = new Float32Array(5)
-    const powers = new Float32Array(5)
+    const colors = new Float32Array(TABLETOP_MAX_LIGHTS * 3)
+    const positions = new Float32Array(TABLETOP_MAX_LIGHTS * 2)
+    const heights = new Float32Array(TABLETOP_MAX_LIGHTS)
+    const powers = new Float32Array(TABLETOP_MAX_LIGHTS)
     const time = performance.now() / 1000
     for (let i = 0; i < count; i++) {
       const light = activeLights[i]!
@@ -1140,18 +1191,17 @@ export class GraphicsContext {
     gl.uniform1f(this.lightUniforms.u_camRot, camera.rotation)
     gl.uniform2f(this.lightUniforms.u_worldSize, session.worldSize.x, session.worldSize.y)
     gl.uniform1i(this.lightUniforms.u_shadowA, 0)
-    gl.uniform1i(this.lightUniforms.u_shadowB, 1)
     gl.uniform1i(this.lightUniforms.u_lightCount, count)
     gl.uniform3fv(this.lightUniforms.u_lightColors, colors)
     gl.uniform2fv(this.lightUniforms.u_lightPositions, positions)
     gl.uniform1fv(this.lightUniforms.u_lightHeights, heights)
     gl.uniform1fv(this.lightUniforms.u_lightPowers, powers)
     gl.uniform1f(this.lightUniforms.u_ambient, lighting.ambient / 100)
+    gl.uniform1f(this.lightUniforms.u_shadowStrength, getShadowStrength(lighting.ambient))
+    gl.uniform1f(this.lightUniforms.u_exposure, LIGHTING_EXPOSURE)
 
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.shadowMaskA!.texture)
-    gl.activeTexture(gl.TEXTURE1)
-    gl.bindTexture(gl.TEXTURE_2D, this.shadowMaskB!.texture)
     gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ONE, gl.ZERO)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
@@ -1885,6 +1935,7 @@ export class GraphicsContext {
       texture,
       width: bitmap.width,
       height: bitmap.height,
+      uid: this.nextTextureUid++,
     })
     this.onContentReady?.()
     bitmap.close()
@@ -1903,9 +1954,8 @@ export class GraphicsContext {
       this.gl.deleteTexture(entry.texture)
     this.drawingTextures.clear()
     this.disposeShadowTarget(this.shadowMaskA)
-    this.disposeShadowTarget(this.shadowMaskB)
     this.shadowMaskA = null
-    this.shadowMaskB = null
+    this.shadowMaskSignature = null
     this.gl.deleteVertexArray(this.quadVao)
   }
 
@@ -2045,6 +2095,7 @@ export class GraphicsContext {
             texture,
             width: bitmap.width,
             height: bitmap.height,
+            uid: this.nextTextureUid++,
           })
           this.onContentReady?.()
           bitmap.close()
