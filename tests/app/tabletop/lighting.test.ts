@@ -13,20 +13,34 @@ import {
 } from '@/features/tabletop/model/lighting'
 
 describe('tabletop lighting config', () => {
-  it('defaults to one warm candle lamp and three total lights', () => {
+  it('defaults to two symmetric warm lamps and a third spare light', () => {
     const session = createDefaultSession('host')
     expect(session.lighting.enabled).toBe(true)
     expect(session.lighting.shadowSamples).toBe(64)
+    expect(session.lighting.ambient).toBe(20)
     expect(session.lighting.lights).toHaveLength(3)
-    expect(session.lighting.lights.filter(light => light.enabled)).toHaveLength(1)
+    expect(session.lighting.lights.filter(light => light.enabled)).toHaveLength(2)
+    expect(session.lighting.lights[2]!.enabled).toBe(false)
     expect(session.lighting.lights[0]).toMatchObject({
       enabled: true,
+      x: 8,
+      y: 15,
+      height: 70,
+      power: 50,
+      color: '#ffb36b',
       flicker: 'candle',
       flickerSpeed: 0.8,
-      power: 70,
     })
-    expect(session.baseColor).toBe('#1d3b28')
-    expect(session.outColor).toBe('#3a1d1d')
+    expect(session.lighting.lights[1]).toMatchObject({
+      enabled: true,
+      x: 32,
+      y: 15,
+      height: 70,
+      power: 50,
+      color: '#ffb36b',
+    })
+    expect(session.baseColor).toBe('#6b4b32')
+    expect(session.outColor).toBe('#241810')
   })
 
   it('clamps light positions, height, power, and speed', () => {

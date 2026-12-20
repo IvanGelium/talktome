@@ -76,15 +76,15 @@ export function createDefaultLighting(worldSize: Vec2): TabletopLightingConfig {
   const cx = worldSize.x * 0.5
   const cy = worldSize.y * 0.5
   const lights = [
-    makeLight('light-left', 16.5, 5.5, 66, 70, '#ffb36b', 'candle', 0.8),
-    makeLight('light-right', worldSize.x + 5, cy, 26, 45, '#76a8ff', 'torch', 1.3),
+    makeLight('light-left', worldSize.x * 0.2, cy, 70, 50, '#ffb36b', 'candle', 0.8),
+    makeLight('light-right', worldSize.x * 0.8, cy, 70, 50, '#ffb36b', 'candle', 0.8),
     makeLight('light-overhead', cx, cy, 80, 30, '#fff1d6', 'steady', 1),
   ]
-  for (let i = 1; i < lights.length; i++)
+  for (let i = 2; i < lights.length; i++)
     lights[i]!.enabled = false
   return {
     enabled: true,
-    ambient: 44,
+    ambient: 20,
     shadowSamples: DEFAULT_SHADOW_SAMPLES,
     lights,
   }

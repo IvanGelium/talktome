@@ -22,14 +22,16 @@ const SHADOW_SAMPLE_EXPONENT_MAX = 1.8
 const SHADOW_SAMPLE_EXPONENT_MIN = 1.05
 const SHADOW_SAMPLE_EXPONENT_REDUCTION = 0.75
 
-const MATERIAL_WOOD = 0
+const MATERIAL_MATTE = 0
 const MATERIAL_PAPER = 1
 const MATERIAL_GLOSSY_PAPER = 2
 const MATERIAL_PLASTIC = 3
-const TABLE_BEVEL_WIDTH = 0.9
-const TABLE_BEVEL_STRENGTH = 1.1
+const TABLE_BEVEL_WIDTH = 0.3
+const TABLE_BEVEL_STRENGTH = 2.4
+const TABLE_BEVEL_DARKEN = 0.85
 const FRAME_BEVEL_WIDTH = 0.16
 const FRAME_BEVEL_STRENGTH = 0.9
+const FRAME_BEVEL_DARKEN = 0.2
 const CHIP_BEVEL_STRENGTH = 1.5
 const CARD_BEVEL_STRENGTH = 1.2
 
@@ -276,7 +278,7 @@ float surfaceShadowAt(int index, vec2 uv) {
 }
 
 void surfaceMaterial(int material, out float roughness, out float specular, out float metallic) {
-  if (material == 0) { roughness = 0.68; specular = 0.5; metallic = 0.0; }
+  if (material == 0) { roughness = 0.9; specular = 0.18; metallic = 0.0; }
   else if (material == 1) { roughness = 0.93; specular = 0.22; metallic = 0.0; }
   else if (material == 2) { roughness = 0.30; specular = 1.25; metallic = 0.0; }
   else if (material == 3) { roughness = 0.42; specular = 1.0; metallic = 0.0; }
@@ -292,24 +294,21 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask) {
 
   vec2 detailUv = material == 0 ? v_worldPos / 6.0 : v_uv * 6.0;
   vec4 detail = texture(u_detail, detailUv);
-  if (material == 0) {
-    roughness += (detail.r - 0.5) * 0.28;
-    albedo *= mix(0.88, 1.07, detail.r);
-  } else if (material == 1) {
+  if (material == 1) {
     roughness += (detail.g - 0.5) * 0.10;
     albedo *= mix(0.95, 1.04, detail.g);
   } else if (material == 2) {
-    roughness += (detail.b - 0.5) * 0.18;
+    roughness += (detail.b - 0.5) * 0.06;
   } else if (material == 3) {
-    roughness += (detail.b - 0.5) * 0.10;
-  } else {
+    roughness += (detail.b - 0.5) * 0.08;
+  } else if (material > 3) {
     roughness += (detail.a - 0.5) * 0.12;
   }
 
   if (stampMask > 0.001) {
     roughness = mix(roughness, 0.20, stampMask);
-    specularStrength = mix(specularStrength, 1.35, stampMask);
-    metallic = mix(metallic, 0.85, stampMask);
+    specularStrength = mix(specularStrength, 2.0, stampMask);
+    metallic = mix(metallic, 0.35, stampMask);
   }
   roughness = clamp(roughness, 0.06, 1.0);
 
@@ -375,6 +374,7 @@ uniform int u_material;
 uniform int u_bevelMode; // 0 = нет, 1 = силуэт из альфы, 2 = прямоугольник
 uniform float u_bevelStrength;
 uniform float u_bevelWidth;
+uniform float u_bevelDarken;
 
 ${SURFACE_LIGHT_GLSL}
 
@@ -396,6 +396,7 @@ void main() {
   if (alpha <= 0.001) discard;
 
   vec3 n = vec3(0.0, 0.0, 1.0);
+  float edgeShade = 0.0;
   if (u_bevelMode == 1) {
     // Ширина бевела — доля UV, а не один тексель: иначе на экране он субпиксельный.
     float bevelOffset = 0.014;
@@ -404,13 +405,17 @@ void main() {
     float aU = v_uv.y > bevelOffset ? texture(u_tex, v_uv - vec2(0.0, bevelOffset)).a : 0.0;
     float aD = v_uv.y < 1.0 - bevelOffset ? texture(u_tex, v_uv + vec2(0.0, bevelOffset)).a : 0.0;
     vec2 slope = vec2(aL - aR, aU - aD);
+    edgeShade = clamp(length(slope), 0.0, 1.0);
     n = normalize(vec3(slope * u_bevelStrength, 1.0));
   } else if (u_bevelMode == 2) {
     vec2 edge = min(v_uv, 1.0 - v_uv) * u_rectSize;
+    float bx = 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x);
+    float by = 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y);
     vec2 tilt = vec2(
-      (v_uv.x < 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x)),
-      (v_uv.y < 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y))
+      (v_uv.x < 0.5 ? -1.0 : 1.0) * bx,
+      (v_uv.y < 0.5 ? -1.0 : 1.0) * by
     );
+    edgeShade = max(bx, by);
     n = normalize(vec3(tilt * u_bevelStrength, 1.0));
   }
 
@@ -418,6 +423,7 @@ void main() {
   if (u_hasStampMask)
     stampMask = texture(u_stampMask, v_uv).r;
 
+  albedo *= 1.0 - edgeShade * u_bevelDarken;
   outColor = vec4(shadeSurface(albedo, n, u_material, stampMask), alpha);
 }
 `
@@ -435,6 +441,7 @@ uniform int u_material;
 uniform int u_bevelMode;
 uniform float u_bevelStrength;
 uniform float u_bevelWidth;
+uniform float u_bevelDarken;
 
 ${SURFACE_LIGHT_GLSL}
 
@@ -442,15 +449,20 @@ out vec4 outColor;
 
 void main() {
   vec3 n = vec3(0.0, 0.0, 1.0);
+  float edgeShade = 0.0;
   if (u_bevelMode == 2) {
     vec2 edge = min(v_uv, 1.0 - v_uv) * u_rectSize;
+    float bx = 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x);
+    float by = 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y);
     vec2 tilt = vec2(
-      (v_uv.x < 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x)),
-      (v_uv.y < 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y))
+      (v_uv.x < 0.5 ? -1.0 : 1.0) * bx,
+      (v_uv.y < 0.5 ? -1.0 : 1.0) * by
     );
+    edgeShade = max(bx, by);
     n = normalize(vec3(tilt * u_bevelStrength, 1.0));
   }
-  outColor = vec4(shadeSurface(u_color.rgb, n, u_material, 0.0), u_color.a);
+  vec3 albedo = u_color.rgb * (1.0 - edgeShade * u_bevelDarken);
+  outColor = vec4(shadeSurface(albedo, n, u_material, 0.0), u_color.a);
 }
 `
 
@@ -569,6 +581,7 @@ interface SurfaceFieldUniforms extends FieldUniforms, SurfaceLightUniforms {
   u_bevelMode: WebGLUniformLocation | null
   u_bevelStrength: WebGLUniformLocation | null
   u_bevelWidth: WebGLUniformLocation | null
+  u_bevelDarken: WebGLUniformLocation | null
 }
 
 interface SurfaceSolidUniforms extends SolidUniforms, SurfaceLightUniforms {
@@ -576,6 +589,7 @@ interface SurfaceSolidUniforms extends SolidUniforms, SurfaceLightUniforms {
   u_bevelMode: WebGLUniformLocation | null
   u_bevelStrength: WebGLUniformLocation | null
   u_bevelWidth: WebGLUniformLocation | null
+  u_bevelDarken: WebGLUniformLocation | null
 }
 
 interface GridUniforms {
@@ -788,6 +802,7 @@ export class GraphicsContext {
       u_bevelMode: loc('u_bevelMode'),
       u_bevelStrength: loc('u_bevelStrength'),
       u_bevelWidth: loc('u_bevelWidth'),
+      u_bevelDarken: loc('u_bevelDarken'),
     }
   }
 
@@ -818,6 +833,7 @@ export class GraphicsContext {
       u_bevelMode: loc('u_bevelMode'),
       u_bevelStrength: loc('u_bevelStrength'),
       u_bevelWidth: loc('u_bevelWidth'),
+      u_bevelDarken: loc('u_bevelDarken'),
     }
   }
 
@@ -893,10 +909,11 @@ export class GraphicsContext {
       gl.uniform2f(this.surfaceSolidUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
       gl.uniform1f(this.surfaceSolidUniforms.u_rectRot, 0)
       gl.uniform4fv(this.surfaceSolidUniforms.u_color, hexToRgba(session.baseColor))
-      gl.uniform1i(this.surfaceSolidUniforms.u_material, MATERIAL_WOOD)
+      gl.uniform1i(this.surfaceSolidUniforms.u_material, MATERIAL_MATTE)
       gl.uniform1i(this.surfaceSolidUniforms.u_bevelMode, 2)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelStrength, TABLE_BEVEL_STRENGTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
+      gl.uniform1f(this.surfaceSolidUniforms.u_bevelDarken, TABLE_BEVEL_DARKEN)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
     else {
@@ -971,11 +988,12 @@ export class GraphicsContext {
         gl.uniform2f(this.surfaceFieldUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
         gl.uniform1f(this.surfaceFieldUniforms.u_rectRot, 0)
         gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
-        gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_WOOD)
+        gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_MATTE)
         gl.uniform1i(this.surfaceFieldUniforms.u_hasStampMask, 0)
         gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 2)
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, TABLE_BEVEL_STRENGTH)
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
+        gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, TABLE_BEVEL_DARKEN)
         gl.activeTexture(gl.TEXTURE0)
         for (const layer of session.drawing.layers) {
           if (!layer.visible || layer.opacity <= 0)
@@ -1634,6 +1652,7 @@ export class GraphicsContext {
     gl.uniform1i(u.u_bevelMode, 1)
     gl.uniform1f(u.u_bevelStrength, bevelStrength)
     gl.uniform1f(u.u_bevelWidth, 0)
+    gl.uniform1f(u.u_bevelDarken, 0)
     if (useStampMask && cached.stampMask) {
       gl.activeTexture(gl.TEXTURE3)
       gl.bindTexture(gl.TEXTURE_2D, cached.stampMask)
@@ -2068,11 +2087,12 @@ export class GraphicsContext {
     )
 
     if (lit) {
-      gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_PAPER)
+      gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_MATTE)
       gl.uniform1i(this.surfaceFieldUniforms.u_hasStampMask, 0)
       gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 0)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, 0)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, 0)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, 0)
     }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -2101,6 +2121,7 @@ export class GraphicsContext {
       gl.uniform1i(this.surfaceSolidUniforms.u_bevelMode, 2)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelStrength, FRAME_BEVEL_STRENGTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, FRAME_BEVEL_WIDTH)
+      gl.uniform1f(this.surfaceSolidUniforms.u_bevelDarken, FRAME_BEVEL_DARKEN)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
     else {
@@ -2143,6 +2164,7 @@ export class GraphicsContext {
       gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 2)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, FRAME_BEVEL_STRENGTH)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, FRAME_BEVEL_WIDTH)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, FRAME_BEVEL_DARKEN)
       if (side.contentType === 'text') {
         gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 1)
         gl.uniform4fv(this.surfaceFieldUniforms.u_tintColor, hexToRgba(side.textStyle.color))
