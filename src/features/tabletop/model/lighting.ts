@@ -9,7 +9,7 @@ export const LIGHT_HEIGHT_MAX = 100
 export const LIGHT_POWER_MIN = 0
 export const LIGHT_POWER_MAX = 100
 export const LIGHT_FLICKER_SPEED_MAX = 4
-export const SHADOW_SAMPLES_MIN = 8
+export const SHADOW_SAMPLES_MIN = 48
 export const SHADOW_SAMPLES_MAX = 160
 export const DEFAULT_SHADOW_SAMPLES = 64
 /** Максимальная длина тени относительно расстояния от кастера до источника. */

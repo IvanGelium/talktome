@@ -59,6 +59,15 @@ describe('tabletop lighting config', () => {
     expect(lighting.lights[0]!.flickerSpeed).toBe(4)
   })
 
+  it('normalizes the shadow sample slider to its new minimum', () => {
+    const base = createDefaultLighting({ x: 40, y: 30 })
+    const lighting = normalizeLightingConfig({
+      ...base,
+      shadowSamples: 1,
+    }, { x: 40, y: 30 })
+    expect(lighting.shadowSamples).toBe(48)
+  })
+
   it('migrates a legacy five-light config without losing enabled lights', () => {
     const base = createDefaultLighting({ x: 40, y: 30 })
     const legacy = normalizeLightingConfig({

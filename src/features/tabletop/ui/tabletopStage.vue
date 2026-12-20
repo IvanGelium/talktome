@@ -14,7 +14,7 @@ import { DRAWING_MAX_LAYERS_LIMIT, MAX_DRAWING_BRUSH_SIZE, MIN_DRAWING_BRUSH_SIZ
 import { TtApp } from '@/features/tabletop/engine/app'
 import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
 import { isTypingTarget } from '@/features/tabletop/engine/hotkeys'
-import { LIGHT_FLICKER_OPTIONS } from '@/features/tabletop/model/lighting'
+import { LIGHT_FLICKER_OPTIONS, SHADOW_SAMPLES_MAX, SHADOW_SAMPLES_MIN } from '@/features/tabletop/model/lighting'
 import { notifyTabletopSessionReloaded } from '@/features/tabletop/net/session'
 import ChipBattleInspector from '@/features/tabletop/ui/ChipBattleInspector.vue'
 import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
@@ -1193,8 +1193,8 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     :label="t('tabletop.samples_on_the_shadow')"
                     :model-value="TtApp.state.session.lighting.shadowSamples ?? 64"
                     theme="tabletop"
-                    :min="8"
-                    :max="160"
+                    :min="SHADOW_SAMPLES_MIN"
+                    :max="SHADOW_SAMPLES_MAX"
                     :step="1"
                     unit=""
                     @update:model-value="(value: number) => updateLighting({ shadowSamples: value })"

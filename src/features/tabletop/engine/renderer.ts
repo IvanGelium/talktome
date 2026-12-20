@@ -5,7 +5,8 @@ import type { GhostPathPreview } from '@/features/tabletop/engine/ghostMove'
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopFrame, TabletopSession } from '@/features/tabletop/types/session'
 import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
-import { bakeSvgToBitmap, buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
+import { bakeSvgToAlphaMask, bakeSvgToBitmap, buildChipSideSvg, buildChipStampMaskSvg } from '@/features/tabletop/engine/chipBaker'
+import { createMaterialDetailTexture } from '@/features/tabletop/engine/materialTextures'
 import { getFrameSide } from '@/features/tabletop/model/frame'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowTailFade, getShadowTargetSize, getStackHeight, LIGHTING_EXPOSURE, SHADOW_LENGTH_SCALE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
 import { getStagingRect, normalizeStagingConfig } from '@/features/tabletop/model/staging'
@@ -20,6 +21,17 @@ const SHADOW_BLUR_RAMP = 1.15
 const SHADOW_SAMPLE_EXPONENT_MAX = 1.8
 const SHADOW_SAMPLE_EXPONENT_MIN = 1.05
 const SHADOW_SAMPLE_EXPONENT_REDUCTION = 0.75
+
+const MATERIAL_WOOD = 0
+const MATERIAL_PAPER = 1
+const MATERIAL_GLOSSY_PAPER = 2
+const MATERIAL_PLASTIC = 3
+const TABLE_BEVEL_WIDTH = 0.9
+const TABLE_BEVEL_STRENGTH = 1.1
+const FRAME_BEVEL_WIDTH = 0.16
+const FRAME_BEVEL_STRENGTH = 0.9
+const CHIP_BEVEL_STRENGTH = 1.5
+const CARD_BEVEL_STRENGTH = 1.2
 
 const GRID_VS = `#version 300 es
 layout(location = 0) in vec2 a_pos; // 0..1
@@ -175,39 +187,79 @@ void main() {
 }
 `
 
-const LIGHT_VS = `#version 300 es
+const SURFACE_FIELD_VS = `#version 300 es
+layout(location = 0) in vec2 a_pos; // 0..1
+
+uniform vec2 u_resolution;
+uniform vec2 u_camPos;
+uniform float u_camZoom;
+uniform float u_camRot;
+uniform vec2 u_rectPos;
+uniform vec2 u_rectSize;
+uniform float u_rectRot;
+
+out vec2 v_uv;
+out vec2 v_worldPos;
+out vec2 v_shadowUV;
+
+void main() {
+  v_uv = a_pos;
+  vec2 halfSize = u_rectSize * 0.5;
+  vec2 local = (a_pos - 0.5) * u_rectSize;
+  float rc = cos(u_rectRot);
+  float rs = sin(u_rectRot);
+  vec2 rotatedLocal = vec2(local.x * rc - local.y * rs, local.x * rs + local.y * rc);
+  vec2 worldPos = u_rectPos + halfSize + rotatedLocal;
+  v_worldPos = worldPos;
+
+  vec2 rel = worldPos - u_camPos;
+  float cc = cos(u_camRot);
+  float cs = sin(u_camRot);
+  vec2 rotatedCam = vec2(rel.x * cc - rel.y * cs, rel.x * cs + rel.y * cc);
+  vec2 ndc = (rotatedCam * u_camZoom) / (u_resolution * 0.5);
+  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+  v_shadowUV = gl_Position.xy * 0.5 + 0.5;
+}
+`
+
+const SURFACE_SOLID_VS = `#version 300 es
 layout(location = 0) in vec2 a_pos;
 
 uniform vec2 u_resolution;
 uniform vec2 u_camPos;
 uniform float u_camZoom;
 uniform float u_camRot;
-uniform vec2 u_worldSize;
+uniform vec2 u_rectPos;
+uniform vec2 u_rectSize;
+uniform float u_rectRot;
 
+out vec2 v_uv;
 out vec2 v_worldPos;
 out vec2 v_shadowUV;
 
 void main() {
-  vec2 worldPos = a_pos * u_worldSize;
+  v_uv = a_pos;
+  vec2 halfSize = u_rectSize * 0.5;
+  vec2 local = (a_pos - 0.5) * u_rectSize;
+  float rc = cos(u_rectRot);
+  float rs = sin(u_rectRot);
+  vec2 rotatedLocal = vec2(local.x * rc - local.y * rs, local.x * rs + local.y * rc);
+  vec2 worldPos = u_rectPos + halfSize + rotatedLocal;
   v_worldPos = worldPos;
 
   vec2 rel = worldPos - u_camPos;
-  float c = cos(u_camRot);
-  float s = sin(u_camRot);
-  vec2 rotated = vec2(rel.x * c - rel.y * s, rel.x * s + rel.y * c);
-  vec2 ndc = (rotated * u_camZoom) / (u_resolution * 0.5);
+  float cc = cos(u_camRot);
+  float cs = sin(u_camRot);
+  vec2 rotatedCam = vec2(rel.x * cc - rel.y * cs, rel.x * cs + rel.y * cc);
+  vec2 ndc = (rotatedCam * u_camZoom) / (u_resolution * 0.5);
   gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
   v_shadowUV = gl_Position.xy * 0.5 + 0.5;
 }
 `
 
-const LIGHT_FS = `#version 300 es
-precision highp float;
-
-in vec2 v_worldPos;
-in vec2 v_shadowUV;
-
+const SURFACE_LIGHT_GLSL = `
 uniform sampler2D u_shadowA;
+uniform sampler2D u_detail;
 uniform int u_lightCount;
 uniform vec3 u_lightColors[3];
 uniform vec2 u_lightPositions[3];
@@ -216,29 +268,189 @@ uniform float u_lightPowers[3];
 uniform float u_ambient;
 uniform float u_exposure;
 
-out vec4 outColor;
-
-float shadowAt(int index, vec2 uv) {
+float surfaceShadowAt(int index, vec2 uv) {
   if (index == 0) return texture(u_shadowA, uv).r;
   if (index == 1) return texture(u_shadowA, uv).g;
   if (index == 2) return texture(u_shadowA, uv).b;
   return 0.0;
 }
 
-void main() {
-  vec3 light = vec3(u_ambient);
+void surfaceMaterial(int material, out float roughness, out float specular, out float metallic) {
+  if (material == 0) { roughness = 0.68; specular = 0.5; metallic = 0.0; }
+  else if (material == 1) { roughness = 0.93; specular = 0.22; metallic = 0.0; }
+  else if (material == 2) { roughness = 0.30; specular = 1.25; metallic = 0.0; }
+  else if (material == 3) { roughness = 0.42; specular = 1.0; metallic = 0.0; }
+  else { roughness = 0.22; specular = 1.35; metallic = 0.85; }
+}
+
+// Лёгкое приближение PBR: GGX-распределение + Schlick-GGX геометрия + Fresnel.
+vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask) {
+  float roughness;
+  float specularStrength;
+  float metallic;
+  surfaceMaterial(material, roughness, specularStrength, metallic);
+
+  vec2 detailUv = material == 0 ? v_worldPos / 6.0 : v_uv * 6.0;
+  vec4 detail = texture(u_detail, detailUv);
+  if (material == 0) {
+    roughness += (detail.r - 0.5) * 0.28;
+    albedo *= mix(0.88, 1.07, detail.r);
+  } else if (material == 1) {
+    roughness += (detail.g - 0.5) * 0.10;
+    albedo *= mix(0.95, 1.04, detail.g);
+  } else if (material == 2) {
+    roughness += (detail.b - 0.5) * 0.18;
+  } else if (material == 3) {
+    roughness += (detail.b - 0.5) * 0.10;
+  } else {
+    roughness += (detail.a - 0.5) * 0.12;
+  }
+
+  if (stampMask > 0.001) {
+    roughness = mix(roughness, 0.20, stampMask);
+    specularStrength = mix(specularStrength, 1.35, stampMask);
+    metallic = mix(metallic, 0.85, stampMask);
+  }
+  roughness = clamp(roughness, 0.06, 1.0);
+
+  vec3 N = normalize(normal);
+  // Слегка псевдоперспективный взгляд: блик чуть ползёт при движении камеры.
+  vec3 V = normalize(vec3((v_shadowUV - 0.5) * 0.35, 1.0));
+  vec3 diffuseSum = vec3(0.0);
+  vec3 specSum = vec3(0.0);
+  float a = roughness * roughness;
+  float a2 = a * a;
+  vec3 F0 = mix(vec3(0.04), albedo, metallic);
+
   for (int i = 0; i < 3; i++) {
     if (i >= u_lightCount) break;
-    vec2 delta = v_worldPos - u_lightPositions[i];
+    vec2 toLight = u_lightPositions[i] - v_worldPos;
+    float distanceToLight = length(toLight);
+    vec3 L = normalize(vec3(toLight, max(1.0, u_lightHeights[i])));
     float radius = max(2.0, u_lightHeights[i] * 1.9);
-    float falloff = clamp(1.0 - length(delta) / radius, 0.0, 1.0);
+    float falloff = clamp(1.0 - distanceToLight / radius, 0.0, 1.0);
     falloff *= falloff;
-    float shadow = shadowAt(i, v_shadowUV);
-    light += u_lightColors[i] * (u_lightPowers[i] * falloff * (1.0 - shadow));
+    float shadow = surfaceShadowAt(i, v_shadowUV);
+    vec3 radiance = u_lightColors[i] * (u_lightPowers[i] * falloff * (1.0 - shadow));
+    float NdotL = max(dot(N, L), 0.0);
+    diffuseSum += radiance * NdotL;
+
+    vec3 H = normalize(L + V);
+    float NdotH = max(dot(N, H), 0.0);
+    float NdotV = max(dot(N, V), 0.0001);
+    float VdotH = max(dot(V, H), 0.0);
+    float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * denom * denom);
+    float k = a * 0.5;
+    float G = (NdotL / (NdotL * (1.0 - k) + k)) * (NdotV / (NdotV * (1.0 - k) + k));
+    vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+    vec3 spec = D * G * F / max(4.0 * NdotL * NdotV, 0.0001);
+    specSum += radiance * specularStrength * spec * NdotL;
   }
-  // Мягкое сжатие яркости вместо жёсткого clamp: светлые участки не выгорают,
-  // а тени при высоком ambient выглядят менее контрастными.
-  outColor = vec4(1.0 - exp(-max(light, vec3(0.0)) * u_exposure), 1.0);
+
+  vec3 baseLight = vec3(u_ambient) + diffuseSum;
+  vec3 diffuseOut = albedo * (1.0 - metallic) * (1.0 - exp(-u_exposure * baseLight));
+  vec3 metalAmbient = albedo * metallic * u_ambient * 0.6;
+  vec3 specOut = 1.0 - exp(-u_exposure * (specSum + metalAmbient));
+  return diffuseOut + specOut;
+}
+`
+
+const SURFACE_FIELD_FS = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+in vec2 v_worldPos;
+in vec2 v_shadowUV;
+
+uniform sampler2D u_tex;
+uniform sampler2D u_stampMask;
+uniform bool u_hasStampMask;
+uniform float u_opacity;
+uniform int u_tintMode;
+uniform vec4 u_tintColor;
+uniform vec2 u_texSize;
+uniform vec2 u_rectSize;
+uniform int u_material;
+uniform int u_bevelMode; // 0 = нет, 1 = силуэт из альфы, 2 = прямоугольник
+uniform float u_bevelStrength;
+uniform float u_bevelWidth;
+
+${SURFACE_LIGHT_GLSL}
+
+out vec4 outColor;
+
+void main() {
+  vec4 texColor = texture(u_tex, v_uv);
+  if (u_tintMode == 1 && texColor.a < 0.03) discard;
+
+  vec3 albedo;
+  float alpha;
+  if (u_tintMode == 1) {
+    albedo = u_tintColor.rgb;
+    alpha = u_tintColor.a * texColor.a;
+  } else {
+    albedo = texColor.rgb;
+    alpha = texColor.a * u_opacity;
+  }
+  if (alpha <= 0.001) discard;
+
+  vec3 n = vec3(0.0, 0.0, 1.0);
+  if (u_bevelMode == 1) {
+    // Ширина бевела — доля UV, а не один тексель: иначе на экране он субпиксельный.
+    float bevelOffset = 0.014;
+    float aL = v_uv.x > bevelOffset ? texture(u_tex, v_uv - vec2(bevelOffset, 0.0)).a : 0.0;
+    float aR = v_uv.x < 1.0 - bevelOffset ? texture(u_tex, v_uv + vec2(bevelOffset, 0.0)).a : 0.0;
+    float aU = v_uv.y > bevelOffset ? texture(u_tex, v_uv - vec2(0.0, bevelOffset)).a : 0.0;
+    float aD = v_uv.y < 1.0 - bevelOffset ? texture(u_tex, v_uv + vec2(0.0, bevelOffset)).a : 0.0;
+    vec2 slope = vec2(aL - aR, aU - aD);
+    n = normalize(vec3(slope * u_bevelStrength, 1.0));
+  } else if (u_bevelMode == 2) {
+    vec2 edge = min(v_uv, 1.0 - v_uv) * u_rectSize;
+    vec2 tilt = vec2(
+      (v_uv.x < 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x)),
+      (v_uv.y < 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y))
+    );
+    n = normalize(vec3(tilt * u_bevelStrength, 1.0));
+  }
+
+  float stampMask = 0.0;
+  if (u_hasStampMask)
+    stampMask = texture(u_stampMask, v_uv).r;
+
+  outColor = vec4(shadeSurface(albedo, n, u_material, stampMask), alpha);
+}
+`
+
+const SURFACE_SOLID_FS = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+in vec2 v_worldPos;
+in vec2 v_shadowUV;
+
+uniform vec4 u_color;
+uniform vec2 u_rectSize;
+uniform int u_material;
+uniform int u_bevelMode;
+uniform float u_bevelStrength;
+uniform float u_bevelWidth;
+
+${SURFACE_LIGHT_GLSL}
+
+out vec4 outColor;
+
+void main() {
+  vec3 n = vec3(0.0, 0.0, 1.0);
+  if (u_bevelMode == 2) {
+    vec2 edge = min(v_uv, 1.0 - v_uv) * u_rectSize;
+    vec2 tilt = vec2(
+      (v_uv.x < 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x)),
+      (v_uv.y < 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y))
+    );
+    n = normalize(vec3(tilt * u_bevelStrength, 1.0));
+  }
+  outColor = vec4(shadeSurface(u_color.rgb, n, u_material, 0.0), u_color.a);
 }
 `
 
@@ -338,6 +550,34 @@ interface FieldUniforms {
   u_opacity: WebGLUniformLocation | null
 }
 
+interface SurfaceLightUniforms {
+  u_shadowA: WebGLUniformLocation | null
+  u_detail: WebGLUniformLocation | null
+  u_lightCount: WebGLUniformLocation | null
+  u_lightColors: WebGLUniformLocation | null
+  u_lightPositions: WebGLUniformLocation | null
+  u_lightHeights: WebGLUniformLocation | null
+  u_lightPowers: WebGLUniformLocation | null
+  u_ambient: WebGLUniformLocation | null
+  u_exposure: WebGLUniformLocation | null
+}
+
+interface SurfaceFieldUniforms extends FieldUniforms, SurfaceLightUniforms {
+  u_stampMask: WebGLUniformLocation | null
+  u_hasStampMask: WebGLUniformLocation | null
+  u_material: WebGLUniformLocation | null
+  u_bevelMode: WebGLUniformLocation | null
+  u_bevelStrength: WebGLUniformLocation | null
+  u_bevelWidth: WebGLUniformLocation | null
+}
+
+interface SurfaceSolidUniforms extends SolidUniforms, SurfaceLightUniforms {
+  u_material: WebGLUniformLocation | null
+  u_bevelMode: WebGLUniformLocation | null
+  u_bevelStrength: WebGLUniformLocation | null
+  u_bevelWidth: WebGLUniformLocation | null
+}
+
 interface GridUniforms {
   u_resolution: WebGLUniformLocation | null
   u_camPos: WebGLUniformLocation | null
@@ -352,22 +592,6 @@ interface GridUniforms {
   u_gridRot: WebGLUniformLocation | null
   u_gridOffset: WebGLUniformLocation | null
   u_color: WebGLUniformLocation | null
-}
-
-interface LightUniforms {
-  u_resolution: WebGLUniformLocation | null
-  u_camPos: WebGLUniformLocation | null
-  u_camZoom: WebGLUniformLocation | null
-  u_camRot: WebGLUniformLocation | null
-  u_worldSize: WebGLUniformLocation | null
-  u_shadowA: WebGLUniformLocation | null
-  u_lightCount: WebGLUniformLocation | null
-  u_lightColors: WebGLUniformLocation | null
-  u_lightPositions: WebGLUniformLocation | null
-  u_lightHeights: WebGLUniformLocation | null
-  u_lightPowers: WebGLUniformLocation | null
-  u_ambient: WebGLUniformLocation | null
-  u_exposure: WebGLUniformLocation | null
 }
 
 interface ShadowTarget {
@@ -393,6 +617,8 @@ interface CachedTexture {
   height: number
   /** Уникальный id для сигнатур кэша (объект текстуры в строку не превратить). */
   uid: number
+  /** R8-маска покрытия штампов (половинное разрешение) для металлического материала. */
+  stampMask?: WebGLTexture | null
 }
 
 export interface GhostRenderState {
@@ -431,12 +657,14 @@ export class GraphicsContext {
   private solidProgram: WebGLProgram
   private fieldProgram: WebGLProgram
   private gridProgram: WebGLProgram
-  private lightProgram: WebGLProgram
+  private surfaceFieldProgram: WebGLProgram
+  private surfaceSolidProgram: WebGLProgram
   private quadVao: WebGLVertexArrayObject
   private solidUniforms: SolidUniforms
   private fieldUniforms: FieldUniforms
   private gridUniforms: GridUniforms
-  private lightUniforms: LightUniforms
+  private surfaceFieldUniforms: SurfaceFieldUniforms
+  private surfaceSolidUniforms: SurfaceSolidUniforms
 
   private textures = new Map<string, CachedTexture>()
   private loadingKeys = new Set<string>()
@@ -445,10 +673,11 @@ export class GraphicsContext {
   private bakedChips = new Map<string, CachedTexture>()
   private bakingKeys = new Set<string>()
   private failedBakeKeys = new Set<string>()
-  private chipSvgCache = new WeakMap<ChipSideConfig, Map<string, { bakeKey: string, svg: string }>>()
+  private chipSvgCache = new WeakMap<ChipSideConfig, Map<string, { bakeKey: string, svg: string, maskSvg: string | null }>>()
   private shadowMaskA: ShadowTarget | null = null
   private shadowMaskSignature: string | null = null
   private nextTextureUid = 1
+  private materialDetailTexture: WebGLTexture | null = null
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', {
@@ -467,7 +696,8 @@ export class GraphicsContext {
     this.solidProgram = this.createProgram(SOLID_VS, SOLID_FS)
     this.fieldProgram = this.createProgram(FIELD_VS, FIELD_FS)
     this.gridProgram = this.createProgram(GRID_VS, GRID_FS)
-    this.lightProgram = this.createProgram(LIGHT_VS, LIGHT_FS)
+    this.surfaceFieldProgram = this.createProgram(SURFACE_FIELD_VS, SURFACE_FIELD_FS)
+    this.surfaceSolidProgram = this.createProgram(SURFACE_SOLID_VS, SURFACE_SOLID_FS)
     this.quadVao = this.createQuadVao()
 
     this.solidUniforms = {
@@ -518,21 +748,103 @@ export class GraphicsContext {
       u_color: gl.getUniformLocation(this.gridProgram, 'u_color'),
     }
 
-    this.lightUniforms = {
-      u_resolution: gl.getUniformLocation(this.lightProgram, 'u_resolution'),
-      u_camPos: gl.getUniformLocation(this.lightProgram, 'u_camPos'),
-      u_camZoom: gl.getUniformLocation(this.lightProgram, 'u_camZoom'),
-      u_camRot: gl.getUniformLocation(this.lightProgram, 'u_camRot'),
-      u_worldSize: gl.getUniformLocation(this.lightProgram, 'u_worldSize'),
-      u_shadowA: gl.getUniformLocation(this.lightProgram, 'u_shadowA'),
-      u_lightCount: gl.getUniformLocation(this.lightProgram, 'u_lightCount'),
-      u_lightColors: gl.getUniformLocation(this.lightProgram, 'u_lightColors[0]'),
-      u_lightPositions: gl.getUniformLocation(this.lightProgram, 'u_lightPositions[0]'),
-      u_lightHeights: gl.getUniformLocation(this.lightProgram, 'u_lightHeights[0]'),
-      u_lightPowers: gl.getUniformLocation(this.lightProgram, 'u_lightPowers[0]'),
-      u_ambient: gl.getUniformLocation(this.lightProgram, 'u_ambient'),
-      u_exposure: gl.getUniformLocation(this.lightProgram, 'u_exposure'),
+    this.surfaceFieldUniforms = this.createSurfaceFieldUniforms()
+    this.surfaceSolidUniforms = this.createSurfaceSolidUniforms()
+    this.materialDetailTexture = this.createMaterialDetailTexture()
+  }
+
+  private createSurfaceFieldUniforms(): SurfaceFieldUniforms {
+    const { gl } = this
+    const program = this.surfaceFieldProgram
+    const loc = (name: string) => gl.getUniformLocation(program, name)
+    return {
+      u_resolution: loc('u_resolution'),
+      u_camPos: loc('u_camPos'),
+      u_camZoom: loc('u_camZoom'),
+      u_camRot: loc('u_camRot'),
+      u_rectPos: loc('u_rectPos'),
+      u_rectSize: loc('u_rectSize'),
+      u_rectRot: loc('u_rectRot'),
+      u_tex: loc('u_tex'),
+      u_patternType: loc('u_patternType'),
+      u_texSize: loc('u_texSize'),
+      u_tileScale: loc('u_tileScale'),
+      u_tintMode: loc('u_tintMode'),
+      u_tintColor: loc('u_tintColor'),
+      u_tintLod: loc('u_tintLod'),
+      u_opacity: loc('u_opacity'),
+      u_shadowA: loc('u_shadowA'),
+      u_detail: loc('u_detail'),
+      u_lightCount: loc('u_lightCount'),
+      u_lightColors: loc('u_lightColors[0]'),
+      u_lightPositions: loc('u_lightPositions[0]'),
+      u_lightHeights: loc('u_lightHeights[0]'),
+      u_lightPowers: loc('u_lightPowers[0]'),
+      u_ambient: loc('u_ambient'),
+      u_exposure: loc('u_exposure'),
+      u_stampMask: loc('u_stampMask'),
+      u_hasStampMask: loc('u_hasStampMask'),
+      u_material: loc('u_material'),
+      u_bevelMode: loc('u_bevelMode'),
+      u_bevelStrength: loc('u_bevelStrength'),
+      u_bevelWidth: loc('u_bevelWidth'),
     }
+  }
+
+  private createSurfaceSolidUniforms(): SurfaceSolidUniforms {
+    const { gl } = this
+    const program = this.surfaceSolidProgram
+    const loc = (name: string) => gl.getUniformLocation(program, name)
+    return {
+      u_resolution: loc('u_resolution'),
+      u_camPos: loc('u_camPos'),
+      u_camZoom: loc('u_camZoom'),
+      u_camRot: loc('u_camRot'),
+      u_rectPos: loc('u_rectPos'),
+      u_rectSize: loc('u_rectSize'),
+      u_color: loc('u_color'),
+      u_shape: loc('u_shape'),
+      u_rectRot: loc('u_rectRot'),
+      u_shadowA: loc('u_shadowA'),
+      u_detail: loc('u_detail'),
+      u_lightCount: loc('u_lightCount'),
+      u_lightColors: loc('u_lightColors[0]'),
+      u_lightPositions: loc('u_lightPositions[0]'),
+      u_lightHeights: loc('u_lightHeights[0]'),
+      u_lightPowers: loc('u_lightPowers[0]'),
+      u_ambient: loc('u_ambient'),
+      u_exposure: loc('u_exposure'),
+      u_material: loc('u_material'),
+      u_bevelMode: loc('u_bevelMode'),
+      u_bevelStrength: loc('u_bevelStrength'),
+      u_bevelWidth: loc('u_bevelWidth'),
+    }
+  }
+
+  private createMaterialDetailTexture(): WebGLTexture {
+    const { gl } = this
+    const data = createMaterialDetailTexture()
+    const texture = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA8,
+      data.width,
+      data.height,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      data.pixels,
+    )
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
+    gl.bindTexture(gl.TEXTURE_2D, null)
+    return texture
   }
 
   resize(width: number, height: number, dpr: number) {
@@ -563,34 +875,66 @@ export class GraphicsContext {
 
     gl.bindVertexArray(this.quadVao)
 
+    // Свет на поверхностях: shadow-маски нужны до отрисовки сцены, потому что
+    // surface-шейдеры сэмплируют их сами.
+    if (lightingEnabled) {
+      this.renderShadowMasks(session, camera, cssWidth, cssHeight, animation)
+      this.applySurfaceLighting(session, camera, cssWidth, cssHeight)
+    }
+
     // 2. Базовая плоскость стола
-    gl.useProgram(this.solidProgram)
-    gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
-    gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
-    gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
-    gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
-    gl.uniform2f(this.solidUniforms.u_rectPos, 0, 0)
-    gl.uniform2f(this.solidUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
-    gl.uniform1i(this.solidUniforms.u_shape, 0)
-    gl.uniform1f(this.solidUniforms.u_rectRot, 0)
-    gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(session.baseColor))
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    if (lightingEnabled) {
+      gl.useProgram(this.surfaceSolidProgram)
+      gl.uniform2f(this.surfaceSolidUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.surfaceSolidUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.surfaceSolidUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.surfaceSolidUniforms.u_camRot, camera.rotation)
+      gl.uniform2f(this.surfaceSolidUniforms.u_rectPos, 0, 0)
+      gl.uniform2f(this.surfaceSolidUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
+      gl.uniform1f(this.surfaceSolidUniforms.u_rectRot, 0)
+      gl.uniform4fv(this.surfaceSolidUniforms.u_color, hexToRgba(session.baseColor))
+      gl.uniform1i(this.surfaceSolidUniforms.u_material, MATERIAL_WOOD)
+      gl.uniform1i(this.surfaceSolidUniforms.u_bevelMode, 2)
+      gl.uniform1f(this.surfaceSolidUniforms.u_bevelStrength, TABLE_BEVEL_STRENGTH)
+      gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+    else {
+      gl.useProgram(this.solidProgram)
+      gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
+      gl.uniform2f(this.solidUniforms.u_rectPos, 0, 0)
+      gl.uniform2f(this.solidUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
+      gl.uniform1i(this.solidUniforms.u_shape, 0)
+      gl.uniform1f(this.solidUniforms.u_rectRot, 0)
+      gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(session.baseColor))
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
 
     // 3. Слой полей (сортируем по zIndex)
     if (session.fields.length > 0) {
-      gl.useProgram(this.fieldProgram)
-      gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
-      gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
-      gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
-      gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
-      gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
-      gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+      if (lightingEnabled) {
+        this.useSurfaceField(camera, cssWidth, cssHeight)
+        gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
+        gl.uniform1f(this.surfaceFieldUniforms.u_opacity, 1)
+      }
+      else {
+        gl.useProgram(this.fieldProgram)
+        gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+        gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+        gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+        gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+        gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+        gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+      }
 
       const sortedFields = [...session.fields].sort((x, y) => x.zIndex - y.zIndex)
       for (const field of sortedFields) {
         if (animation?.hiddenIds.has(field.instanceId))
           continue
-        this.drawField(field, transforms?.get(field.instanceId))
+        this.drawField(field, transforms?.get(field.instanceId), lightingEnabled)
       }
     }
 
@@ -621,32 +965,60 @@ export class GraphicsContext {
 
     // 5. Слои рисования поверх стола и сетки, под фишками и стопками.
     if (session.drawing.layers.length > 0 && this.drawingTextures.size > 0) {
-      gl.useProgram(this.fieldProgram)
-      gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
-      gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
-      gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
-      gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
-      gl.uniform2f(this.fieldUniforms.u_rectPos, 0, 0)
-      gl.uniform2f(this.fieldUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
-      gl.uniform1f(this.fieldUniforms.u_rectRot, 0)
-      gl.uniform1i(this.fieldUniforms.u_patternType, 0)
-      gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
-      gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
-      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
-      gl.activeTexture(gl.TEXTURE0)
-      for (const layer of session.drawing.layers) {
-        if (!layer.visible || layer.opacity <= 0)
-          continue
-        const entry = this.drawingTextures.get(layer.id)
-        if (!entry)
-          continue
-        gl.bindTexture(gl.TEXTURE_2D, entry.texture)
-        gl.uniform1i(this.fieldUniforms.u_tex, 0)
-        gl.uniform2f(this.fieldUniforms.u_texSize, entry.width, entry.height)
-        gl.uniform1f(this.fieldUniforms.u_opacity, Math.min(1, Math.max(0, layer.opacity)))
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      if (lightingEnabled) {
+        this.useSurfaceField(camera, cssWidth, cssHeight)
+        gl.uniform2f(this.surfaceFieldUniforms.u_rectPos, 0, 0)
+        gl.uniform2f(this.surfaceFieldUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
+        gl.uniform1f(this.surfaceFieldUniforms.u_rectRot, 0)
+        gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
+        gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_WOOD)
+        gl.uniform1i(this.surfaceFieldUniforms.u_hasStampMask, 0)
+        gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 2)
+        gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, TABLE_BEVEL_STRENGTH)
+        gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
+        gl.activeTexture(gl.TEXTURE0)
+        for (const layer of session.drawing.layers) {
+          if (!layer.visible || layer.opacity <= 0)
+            continue
+          const entry = this.drawingTextures.get(layer.id)
+          if (!entry)
+            continue
+          gl.bindTexture(gl.TEXTURE_2D, entry.texture)
+          gl.uniform1i(this.surfaceFieldUniforms.u_tex, 0)
+          gl.uniform2f(this.surfaceFieldUniforms.u_texSize, entry.width, entry.height)
+          gl.uniform1f(this.surfaceFieldUniforms.u_opacity, Math.min(1, Math.max(0, layer.opacity)))
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+        }
+        gl.uniform1f(this.surfaceFieldUniforms.u_opacity, 1)
       }
-      gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+      else {
+        gl.useProgram(this.fieldProgram)
+        gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+        gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+        gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+        gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+        gl.uniform2f(this.fieldUniforms.u_rectPos, 0, 0)
+        gl.uniform2f(this.fieldUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
+        gl.uniform1f(this.fieldUniforms.u_rectRot, 0)
+        gl.uniform1i(this.fieldUniforms.u_patternType, 0)
+        gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
+        gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+        gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+        gl.activeTexture(gl.TEXTURE0)
+        for (const layer of session.drawing.layers) {
+          if (!layer.visible || layer.opacity <= 0)
+            continue
+          const entry = this.drawingTextures.get(layer.id)
+          if (!entry)
+            continue
+          gl.bindTexture(gl.TEXTURE_2D, entry.texture)
+          gl.uniform1i(this.fieldUniforms.u_tex, 0)
+          gl.uniform2f(this.fieldUniforms.u_texSize, entry.width, entry.height)
+          gl.uniform1f(this.fieldUniforms.u_opacity, Math.min(1, Math.max(0, layer.opacity)))
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+        }
+        gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+      }
     }
 
     // 5b. Фреймы: над полями, сеткой и рисованием, но под фишками и стопками.
@@ -655,19 +1027,26 @@ export class GraphicsContext {
       for (const frame of sortedFrames) {
         if (animation?.hiddenIds.has(frame.instanceId))
           continue
-        this.drawFrame(frame, transforms?.get(frame.instanceId), camera, cssWidth, cssHeight)
+        this.drawFrame(frame, transforms?.get(frame.instanceId), camera, cssWidth, cssHeight, lightingEnabled)
       }
     }
 
     // 6. Стэки и фишки
     if (session.chips.length > 0 || session.stacks.length > 0) {
-      gl.useProgram(this.fieldProgram)
-      gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
-      gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
-      gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
-      gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
-      gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
-      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+      if (lightingEnabled) {
+        this.useSurfaceField(camera, cssWidth, cssHeight)
+        gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
+        gl.uniform1f(this.surfaceFieldUniforms.u_opacity, 1)
+      }
+      else {
+        gl.useProgram(this.fieldProgram)
+        gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+        gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+        gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+        gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+        gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+        gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+      }
 
       const sortedStacks = [...session.stacks].sort((a, b) => a.zIndex - b.zIndex)
       const sortedChips = [...session.chips].sort((a, b) => a.zIndex - b.zIndex)
@@ -684,25 +1063,21 @@ export class GraphicsContext {
 
       // Одиночные сущности лежат под стопками.
       for (const chip of restingChips)
-        this.drawChip(chip)
+        this.drawChip(chip, undefined, lightingEnabled)
       for (const stack of sortedStacks) {
         if (animation?.hiddenIds.has(stack.instanceId))
           continue
-        this.drawStack(stack, transforms?.get(stack.instanceId), !lightingEnabled)
+        this.drawStack(stack, transforms?.get(stack.instanceId), !lightingEnabled, lightingEnabled)
       }
       // Но летящая карта должна проходить поверх стопок.
       for (const chip of movingChips)
-        this.drawChip(chip, transforms?.get(chip.instanceId))
+        this.drawChip(chip, transforms?.get(chip.instanceId), lightingEnabled)
       for (const ghost of animation?.ghosts ?? []) {
         if (ghost.kind === 'chip')
-          this.drawChip(ghost.entity as PlacedChip, ghost.transform)
+          this.drawChip(ghost.entity as PlacedChip, ghost.transform, lightingEnabled)
         else
-          this.drawStack(ghost.entity as PlacedStack, ghost.transform, !lightingEnabled)
+          this.drawStack(ghost.entity as PlacedStack, ghost.transform, !lightingEnabled, lightingEnabled)
       }
-    }
-    if (lightingEnabled) {
-      this.renderShadowMasks(session, camera, cssWidth, cssHeight, animation)
-      this.renderLightingPass(session, camera, cssWidth, cssHeight)
     }
   }
 
@@ -1171,7 +1546,16 @@ export class GraphicsContext {
     ].join('|')
   }
 
-  private renderLightingPass(
+  private useSurfaceField(camera: Camera2D, cssWidth: number, cssHeight: number): void {
+    const { gl } = this
+    gl.useProgram(this.surfaceFieldProgram)
+    gl.uniform2f(this.surfaceFieldUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.surfaceFieldUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.surfaceFieldUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.surfaceFieldUniforms.u_camRot, camera.rotation)
+  }
+
+  private applySurfaceLighting(
     session: TabletopSession,
     camera: Camera2D,
     cssWidth: number,
@@ -1202,34 +1586,71 @@ export class GraphicsContext {
       powers[i] = light.power / 100
     }
 
-    gl.useProgram(this.lightProgram)
-    gl.bindVertexArray(this.quadVao)
-    gl.uniform2f(this.lightUniforms.u_resolution, cssWidth, cssHeight)
-    gl.uniform2f(this.lightUniforms.u_camPos, camera.x, camera.y)
-    gl.uniform1f(this.lightUniforms.u_camZoom, camera.zoom)
-    gl.uniform1f(this.lightUniforms.u_camRot, camera.rotation)
-    gl.uniform2f(this.lightUniforms.u_worldSize, session.worldSize.x, session.worldSize.y)
-    gl.uniform1i(this.lightUniforms.u_shadowA, 0)
-    gl.uniform1i(this.lightUniforms.u_lightCount, count)
-    gl.uniform3fv(this.lightUniforms.u_lightColors, colors)
-    gl.uniform2fv(this.lightUniforms.u_lightPositions, positions)
-    gl.uniform1fv(this.lightUniforms.u_lightHeights, heights)
-    gl.uniform1fv(this.lightUniforms.u_lightPowers, powers)
-    gl.uniform1f(this.lightUniforms.u_ambient, lighting.ambient / 100)
-    gl.uniform1f(this.lightUniforms.u_exposure, LIGHTING_EXPOSURE)
+    const applyLights = (u: SurfaceLightUniforms): void => {
+      gl.uniform1i(u.u_shadowA, 1)
+      gl.uniform1i(u.u_detail, 2)
+      gl.uniform1i(u.u_lightCount, count)
+      gl.uniform3fv(u.u_lightColors, colors)
+      gl.uniform2fv(u.u_lightPositions, positions)
+      gl.uniform1fv(u.u_lightHeights, heights)
+      gl.uniform1fv(u.u_lightPowers, powers)
+      gl.uniform1f(u.u_ambient, lighting.ambient / 100)
+      gl.uniform1f(u.u_exposure, LIGHTING_EXPOSURE)
+    }
 
-    gl.activeTexture(gl.TEXTURE0)
+    // 1 — shadow-маска (RGBA-каналы по источникам), 2 — detail-текстура,
+    // 3 — маска штампов (биндится на каждую отрисовку стороны с фишкой).
+    gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, this.shadowMaskA!.texture)
-    gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ONE, gl.ZERO)
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, this.materialDetailTexture)
     gl.activeTexture(gl.TEXTURE0)
+
+    gl.useProgram(this.surfaceFieldProgram)
+    gl.uniform2f(this.surfaceFieldUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.surfaceFieldUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.surfaceFieldUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.surfaceFieldUniforms.u_camRot, camera.rotation)
+    applyLights(this.surfaceFieldUniforms)
+    gl.uniform1i(this.surfaceFieldUniforms.u_stampMask, 3)
+
+    gl.useProgram(this.surfaceSolidProgram)
+    gl.uniform2f(this.surfaceSolidUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.surfaceSolidUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.surfaceSolidUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.surfaceSolidUniforms.u_camRot, camera.rotation)
+    applyLights(this.surfaceSolidUniforms)
+  }
+
+  private applyChipSurfaceStyle(
+    cached: CachedTexture,
+    material: number,
+    bevelStrength: number,
+    useStampMask: boolean,
+  ): void {
+    const { gl } = this
+    const u = this.surfaceFieldUniforms
+    gl.uniform1i(u.u_material, material)
+    gl.uniform1i(u.u_bevelMode, 1)
+    gl.uniform1f(u.u_bevelStrength, bevelStrength)
+    gl.uniform1f(u.u_bevelWidth, 0)
+    if (useStampMask && cached.stampMask) {
+      gl.activeTexture(gl.TEXTURE3)
+      gl.bindTexture(gl.TEXTURE_2D, cached.stampMask)
+      gl.uniform1i(u.u_stampMask, 3)
+      gl.uniform1i(u.u_hasStampMask, 1)
+      gl.activeTexture(gl.TEXTURE0)
+    }
+    else {
+      gl.uniform1i(u.u_hasStampMask, 0)
+    }
   }
 
   private drawStack(
     stack: PlacedStack,
     transform?: TabletopVisualTransform,
     drawLegacyShadow = true,
+    lit = false,
   ) {
     if (stack.items.length === 0)
       return
@@ -1245,6 +1666,7 @@ export class GraphicsContext {
       return
 
     const { gl } = this
+    const u = lit ? this.surfaceFieldUniforms : this.fieldUniforms
     const scale = transform?.scale ?? 1
     const w = stack.aspectW * stack.scale * scale * (transform?.scaleX ?? 1)
     const h = stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1)
@@ -1254,28 +1676,29 @@ export class GraphicsContext {
 
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, cached.texture)
-    gl.uniform1i(this.fieldUniforms.u_tex, 0)
-    gl.uniform2f(this.fieldUniforms.u_rectSize, w, h)
-    gl.uniform1f(this.fieldUniforms.u_rectRot, (rotation * Math.PI) / 180)
-    gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
-    gl.uniform1i(this.fieldUniforms.u_patternType, 0)
-    gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
+    gl.uniform1i(u.u_tex, 0)
+    gl.uniform2f(u.u_rectSize, w, h)
+    gl.uniform1f(u.u_rectRot, (rotation * Math.PI) / 180)
+    gl.uniform2f(u.u_texSize, cached.width, cached.height)
+    gl.uniform1i(u.u_patternType, 0)
+    gl.uniform2f(u.u_tileScale, 1, 1)
+    gl.uniform1f(u.u_opacity, 1)
 
     // 1. Старый объемный шлейф тени нужен только при выключенном освещении.
     if (drawLegacyShadow) {
       const maxShadow = Math.min(0.55, 0.06 + stack.items.length * 0.009)
       const steps = Math.min(8, Math.max(3, Math.ceil(stack.items.length / 4)))
 
-      gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
-      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
-      gl.uniform4fv(this.fieldUniforms.u_tintColor, [0.04, 0.06, 0.1, 0.09])
+      gl.uniform1i(u.u_tintMode, 1)
+      gl.uniform1f(u.u_tintLod, 0)
+      gl.uniform4fv(u.u_tintColor, [0.04, 0.06, 0.1, 0.09])
 
       for (let i = 1; i <= steps; i++) {
         const t = i / steps
         const offX = maxShadow * t
         const offY = maxShadow * t
         gl.uniform2f(
-          this.fieldUniforms.u_rectPos,
+          u.u_rectPos,
           x + offX - w * 0.5,
           y + offY - h * 0.5,
         )
@@ -1286,11 +1709,13 @@ export class GraphicsContext {
     // 2. Тонкий темный кант самого среза стопки (имитация толщины пачки карт)
     const edgeOffset = Math.min(0.14, stack.items.length * 0.0025)
     if (edgeOffset > 0.01) {
-      gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
-      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
-      gl.uniform4fv(this.fieldUniforms.u_tintColor, [0.85, 0.85, 0.88, 0.95])
+      gl.uniform1i(u.u_tintMode, 1)
+      gl.uniform1f(u.u_tintLod, 0)
+      gl.uniform4fv(u.u_tintColor, [0.85, 0.85, 0.88, 0.95])
+      if (lit)
+        this.applyChipSurfaceStyle(cached, MATERIAL_PAPER, CARD_BEVEL_STRENGTH, false)
       gl.uniform2f(
-        this.fieldUniforms.u_rectPos,
+        u.u_rectPos,
         x + edgeOffset - w * 0.5,
         y + edgeOffset - h * 0.5,
       )
@@ -1298,12 +1723,21 @@ export class GraphicsContext {
     }
 
     // 3. Сама верхняя карта/рубашка стопки поверх тени и среза
-    gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+    gl.uniform1i(u.u_tintMode, 0)
     gl.uniform2f(
-      this.fieldUniforms.u_rectPos,
+      u.u_rectPos,
       x - w * 0.5,
       y - h * 0.5,
     )
+    if (lit) {
+      const isCard = stack.entityType === 'card'
+      this.applyChipSurfaceStyle(
+        cached,
+        isCard ? MATERIAL_GLOSSY_PAPER : MATERIAL_PLASTIC,
+        isCard ? CARD_BEVEL_STRENGTH : CHIP_BEVEL_STRENGTH,
+        true,
+      )
+    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
 
@@ -1593,48 +2027,58 @@ export class GraphicsContext {
     }
   }
 
-  private drawField(field: PlacedField, transform?: TabletopVisualTransform) {
+  private drawField(field: PlacedField, transform?: TabletopVisualTransform, lit = false) {
     const cached = this.getOrRequestTexture(field.fieldAssetKey)
     if (!cached)
       return // Текстура еще грузится из IndexedDB
 
     const { gl } = this
+    const u = lit ? this.surfaceFieldUniforms : this.fieldUniforms
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, cached.texture)
-    gl.uniform1i(this.fieldUniforms.u_tex, 0)
+    gl.uniform1i(u.u_tex, 0)
 
     const scale = transform?.scale ?? 1
     const x = transform?.x ?? field.worldPos.x
     const y = transform?.y ?? field.worldPos.y
-    gl.uniform2f(this.fieldUniforms.u_rectPos, x, y)
+    gl.uniform2f(u.u_rectPos, x, y)
     gl.uniform2f(
-      this.fieldUniforms.u_rectSize,
+      u.u_rectSize,
       field.size.x * scale,
       field.size.y * scale * (transform?.scaleY ?? 1),
     )
     gl.uniform1f(
-      this.fieldUniforms.u_rectRot,
+      u.u_rectRot,
       ((transform?.rotation ?? field.rotation) * Math.PI) / 180,
     )
-    gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
-    gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+    gl.uniform2f(u.u_texSize, cached.width, cached.height)
+    gl.uniform1i(u.u_tintMode, 0)
+    gl.uniform1f(u.u_opacity, 1)
 
     const mode = field.patternType === 'tile'
       ? 1
       : field.patternType === 'cover'
         ? 2
         : 0
-    gl.uniform1i(this.fieldUniforms.u_patternType, mode)
+    gl.uniform1i(u.u_patternType, mode)
     gl.uniform2f(
-      this.fieldUniforms.u_tileScale,
+      u.u_tileScale,
       field.tileScale?.x ?? 4,
       field.tileScale?.y ?? 4,
     )
 
+    if (lit) {
+      gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_PAPER)
+      gl.uniform1i(this.surfaceFieldUniforms.u_hasStampMask, 0)
+      gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 0)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, 0)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, 0)
+    }
+
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
 
-  private drawFrame(frame: TabletopFrame, transform: TabletopVisualTransform | undefined, camera: Camera2D, cssWidth: number, cssHeight: number): void {
+  private drawFrame(frame: TabletopFrame, transform: TabletopVisualTransform | undefined, camera: Camera2D, cssWidth: number, cssHeight: number, lit = false): void {
     const { gl } = this
     const scale = transform?.scale ?? 1
     const x = transform?.x ?? frame.worldPos.x
@@ -1643,17 +2087,35 @@ export class GraphicsContext {
     const height = frame.size.y * scale * (transform?.scaleY ?? 1)
     const rotation = ((transform?.rotation ?? frame.rotation) * Math.PI) / 180
 
-    gl.useProgram(this.solidProgram)
-    gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
-    gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
-    gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
-    gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
-    gl.uniform2f(this.solidUniforms.u_rectPos, x, y)
-    gl.uniform2f(this.solidUniforms.u_rectSize, width, height)
-    gl.uniform1f(this.solidUniforms.u_rectRot, rotation)
-    gl.uniform1i(this.solidUniforms.u_shape, 0)
-    gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(frame.color))
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    if (lit) {
+      gl.useProgram(this.surfaceSolidProgram)
+      gl.uniform2f(this.surfaceSolidUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.surfaceSolidUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.surfaceSolidUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.surfaceSolidUniforms.u_camRot, camera.rotation)
+      gl.uniform2f(this.surfaceSolidUniforms.u_rectPos, x, y)
+      gl.uniform2f(this.surfaceSolidUniforms.u_rectSize, width, height)
+      gl.uniform1f(this.surfaceSolidUniforms.u_rectRot, rotation)
+      gl.uniform4fv(this.surfaceSolidUniforms.u_color, hexToRgba(frame.color))
+      gl.uniform1i(this.surfaceSolidUniforms.u_material, MATERIAL_PAPER)
+      gl.uniform1i(this.surfaceSolidUniforms.u_bevelMode, 2)
+      gl.uniform1f(this.surfaceSolidUniforms.u_bevelStrength, FRAME_BEVEL_STRENGTH)
+      gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, FRAME_BEVEL_WIDTH)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+    else {
+      gl.useProgram(this.solidProgram)
+      gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
+      gl.uniform2f(this.solidUniforms.u_rectPos, x, y)
+      gl.uniform2f(this.solidUniforms.u_rectSize, width, height)
+      gl.uniform1f(this.solidUniforms.u_rectRot, rotation)
+      gl.uniform1i(this.solidUniforms.u_shape, 0)
+      gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(frame.color))
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
 
     const side = getFrameSide(frame, transform?.isFlipped ?? frame.isFlipped)
     if (side.contentType === 'empty' || !side.imageAssetKey)
@@ -1662,31 +2124,62 @@ export class GraphicsContext {
     if (!cached)
       return
 
-    gl.useProgram(this.fieldProgram)
-    gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
-    gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
-    gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
-    gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
-    gl.uniform2f(this.fieldUniforms.u_rectPos, x, y)
-    gl.uniform2f(this.fieldUniforms.u_rectSize, width, height)
-    gl.uniform1f(this.fieldUniforms.u_rectRot, rotation)
-    gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, cached.texture)
-    gl.uniform1i(this.fieldUniforms.u_tex, 0)
-    gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
-    gl.uniform1i(this.fieldUniforms.u_patternType, 0)
-    gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
-    gl.uniform1f(this.fieldUniforms.u_opacity, 1)
-    gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
-    if (side.contentType === 'text') {
-      gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
-      gl.uniform4fv(this.fieldUniforms.u_tintColor, hexToRgba(side.textStyle.color))
+    if (lit) {
+      gl.useProgram(this.surfaceFieldProgram)
+      gl.uniform2f(this.surfaceFieldUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.surfaceFieldUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.surfaceFieldUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.surfaceFieldUniforms.u_camRot, camera.rotation)
+      gl.uniform2f(this.surfaceFieldUniforms.u_rectPos, x, y)
+      gl.uniform2f(this.surfaceFieldUniforms.u_rectSize, width, height)
+      gl.uniform1f(this.surfaceFieldUniforms.u_rectRot, rotation)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, cached.texture)
+      gl.uniform1i(this.surfaceFieldUniforms.u_tex, 0)
+      gl.uniform2f(this.surfaceFieldUniforms.u_texSize, cached.width, cached.height)
+      gl.uniform1f(this.surfaceFieldUniforms.u_opacity, 1)
+      gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_PAPER)
+      gl.uniform1i(this.surfaceFieldUniforms.u_hasStampMask, 0)
+      gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 2)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, FRAME_BEVEL_STRENGTH)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, FRAME_BEVEL_WIDTH)
+      if (side.contentType === 'text') {
+        gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 1)
+        gl.uniform4fv(this.surfaceFieldUniforms.u_tintColor, hexToRgba(side.textStyle.color))
+      }
+      else {
+        gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
+      }
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
     }
     else {
+      gl.useProgram(this.fieldProgram)
+      gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+      gl.uniform2f(this.fieldUniforms.u_rectPos, x, y)
+      gl.uniform2f(this.fieldUniforms.u_rectSize, width, height)
+      gl.uniform1f(this.fieldUniforms.u_rectRot, rotation)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, cached.texture)
+      gl.uniform1i(this.fieldUniforms.u_tex, 0)
+      gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
+      gl.uniform1i(this.fieldUniforms.u_patternType, 0)
+      gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
+      gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+      gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+      if (side.contentType === 'text') {
+        gl.uniform1i(this.fieldUniforms.u_tintMode, 1)
+        gl.uniform4fv(this.fieldUniforms.u_tintColor, hexToRgba(side.textStyle.color))
+      }
+      else {
+        gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+      }
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
     }
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-    gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
   }
 
   renderRulerOverlay(
@@ -1967,7 +2460,17 @@ export class GraphicsContext {
     this.gl.deleteProgram(this.solidProgram)
     this.gl.deleteProgram(this.fieldProgram)
     this.gl.deleteProgram(this.gridProgram)
-    this.gl.deleteProgram(this.lightProgram)
+    this.gl.deleteProgram(this.surfaceFieldProgram)
+    this.gl.deleteProgram(this.surfaceSolidProgram)
+    for (const item of this.bakedChips.values()) {
+      this.gl.deleteTexture(item.texture)
+      if (item.stampMask)
+        this.gl.deleteTexture(item.stampMask)
+    }
+    this.bakedChips.clear()
+    if (this.materialDetailTexture)
+      this.gl.deleteTexture(this.materialDetailTexture)
+    this.materialDetailTexture = null
     for (const entry of this.drawingTextures.values())
       this.gl.deleteTexture(entry.texture)
     this.drawingTextures.clear()
@@ -2017,7 +2520,7 @@ export class GraphicsContext {
     return shader
   }
 
-  private drawChip(chip: PlacedChip, transform?: TabletopVisualTransform) {
+  private drawChip(chip: PlacedChip, transform?: TabletopVisualTransform, lit = false) {
     const activeSide: ChipSideConfig
       = (transform?.isFlipped ?? chip.isFlipped) && chip.backConfig
         ? chip.backConfig
@@ -2032,9 +2535,10 @@ export class GraphicsContext {
       return
 
     const { gl } = this
+    const u = lit ? this.surfaceFieldUniforms : this.fieldUniforms
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, cached.texture)
-    gl.uniform1i(this.fieldUniforms.u_tex, 0)
+    gl.uniform1i(u.u_tex, 0)
 
     const scale = transform?.scale ?? 1
     const width = Math.max(
@@ -2050,13 +2554,24 @@ export class GraphicsContext {
     const rotation = transform?.rotation ?? chip.rotation
 
     // worldPos фишки — это её центр, поэтому для шейдера сдвигаем на половину размера
-    gl.uniform2f(this.fieldUniforms.u_rectPos, x - width * 0.5, y - height * 0.5)
-    gl.uniform2f(this.fieldUniforms.u_rectSize, width, height)
-    gl.uniform1f(this.fieldUniforms.u_rectRot, (rotation * Math.PI) / 180)
-    gl.uniform2f(this.fieldUniforms.u_texSize, cached.width, cached.height)
-    gl.uniform1i(this.fieldUniforms.u_patternType, 0) // stretch
-    gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
-    gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+    gl.uniform2f(u.u_rectPos, x - width * 0.5, y - height * 0.5)
+    gl.uniform2f(u.u_rectSize, width, height)
+    gl.uniform1f(u.u_rectRot, (rotation * Math.PI) / 180)
+    gl.uniform2f(u.u_texSize, cached.width, cached.height)
+    gl.uniform1i(u.u_patternType, 0) // stretch
+    gl.uniform2f(u.u_tileScale, 1, 1)
+    gl.uniform1i(u.u_tintMode, 0)
+    gl.uniform1f(u.u_opacity, 1)
+
+    if (lit) {
+      const isCard = chip.entityType === 'card'
+      this.applyChipSurfaceStyle(
+        cached,
+        isCard ? MATERIAL_GLOSSY_PAPER : MATERIAL_PLASTIC,
+        isCard ? CARD_BEVEL_STRENGTH : CHIP_BEVEL_STRENGTH,
+        true,
+      )
+    }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
@@ -2078,13 +2593,16 @@ export class GraphicsContext {
       entry = {
         bakeKey: this.hashString(svg),
         svg,
+        maskSvg: side.stamps.length > 0
+          ? buildChipStampMaskSvg(side, aspectW, aspectH)
+          : null,
       }
       entries.set(aspectKey, entry)
     }
-    return this.getOrBakeChipTexture(entry.bakeKey, entry.svg)
+    return this.getOrBakeChipTexture(entry.bakeKey, entry.svg, entry.maskSvg)
   }
 
-  private getOrBakeChipTexture(bakeKey: string, svg: string): CachedTexture | null {
+  private getOrBakeChipTexture(bakeKey: string, svg: string, maskSvg: string | null = null): CachedTexture | null {
     if (this.failedBakeKeys.has(bakeKey))
       return null
     const existing = this.bakedChips.get(bakeKey)
@@ -2093,13 +2611,19 @@ export class GraphicsContext {
 
     if (!this.bakingKeys.has(bakeKey)) {
       this.bakingKeys.add(bakeKey)
-      bakeSvgToBitmap(svg, 2)
-        .then((bitmap) => {
+      Promise.all([
+        bakeSvgToBitmap(svg, 2),
+        maskSvg
+          ? bakeSvgToAlphaMask(maskSvg, 1).catch(() => null)
+          : Promise.resolve(null),
+      ])
+        .then(([bitmap, mask]) => {
           if (!this.gl) {
             bitmap.close()
             return
           }
           const { gl } = this
+          gl.activeTexture(gl.TEXTURE0)
           const texture = gl.createTexture()!
           gl.bindTexture(gl.TEXTURE_2D, texture)
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap)
@@ -2109,11 +2633,36 @@ export class GraphicsContext {
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
 
+          let stampMask: WebGLTexture | null = null
+          if (mask) {
+            stampMask = gl.createTexture()!
+            gl.bindTexture(gl.TEXTURE_2D, stampMask)
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+            gl.texImage2D(
+              gl.TEXTURE_2D,
+              0,
+              gl.R8,
+              mask.width,
+              mask.height,
+              0,
+              gl.RED,
+              gl.UNSIGNED_BYTE,
+              mask.pixels,
+            )
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+            gl.generateMipmap(gl.TEXTURE_2D)
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+          }
+
           this.bakedChips.set(bakeKey, {
             texture,
             width: bitmap.width,
             height: bitmap.height,
             uid: this.nextTextureUid++,
+            stampMask,
           })
           this.onContentReady?.()
           bitmap.close()

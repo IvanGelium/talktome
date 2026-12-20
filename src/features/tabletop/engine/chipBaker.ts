@@ -235,9 +235,47 @@ export function buildChipSideSvg(
 }
 
 /**
- * Запекает SVG-строку в ImageBitmap для передачи в WebGL2-текстуру
+ * Белая маска покрытия штампов (без базы, рамок и текста карточки).
+ * Альфа запечённой маски говорит шейдеру, какие пиксели стороны считать металлом.
  */
-export async function bakeSvgToBitmap(svgString: string, resolutionMultiplier = 2): Promise<ImageBitmap> {
+export function buildChipStampMaskSvg(
+  side: ChipSideConfig,
+  aspectW = 1,
+  aspectH = 1,
+): string {
+  const minAspect = Math.max(1, Math.min(aspectW, aspectH))
+  const vw = Math.round((aspectW / minAspect) * 200)
+  const vh = Math.round((aspectH / minAspect) * 200)
+  const cx = vw * 0.5
+  const cy = vh * 0.5
+
+  let layersSvg = ''
+  side.stamps.forEach((stamp) => {
+    const pos = getAnchorSlotPosition(stamp.slot, side.anchorBox, cx, cy)
+    layersSvg += `<g transform="translate(${pos.x}, ${pos.y}) rotate(${stamp.rotation}) scale(${stamp.scale})">`
+
+    if (stamp.shapeId && stamp.shapeId !== 'none') {
+      const stampShape = getShapeDef(stamp.shapeId)
+      layersSvg += `<g transform="translate(-100, -100)" fill="#ffffff" stroke="#ffffff" stroke-width="${stamp.strokeWidth}" stroke-linejoin="round">
+        ${stampShape.innerSvg}
+      </g>`
+    }
+
+    if (stamp.text) {
+      const fSize = stamp.fontSize ?? 36
+      layersSvg += `<text x="0" y="0" fill="#ffffff" font-family="sans-serif" font-weight="700" font-size="${fSize}" text-anchor="middle" dominant-baseline="central">${escapeXml(stamp.text)}</text>`
+    }
+
+    layersSvg += '</g>'
+  })
+
+  const svgNs = 'http://www.w3.org' + '/2000/svg'
+  return `<svg xmlns="${svgNs}" width="${vw}" height="${vh}" viewBox="0 0 ${vw} ${vh}">
+    ${layersSvg}
+  </svg>`
+}
+
+async function renderSvgToCanvas(svgString: string, resolutionMultiplier: number): Promise<OffscreenCanvas> {
   const cleanSvg = svgString.trim()
 
   // Проверяем валидность XML до передачи в Image
@@ -265,10 +303,36 @@ export async function bakeSvgToBitmap(svgString: string, resolutionMultiplier = 
     const canvas = new OffscreenCanvas(w, h)
     const ctx = canvas.getContext('2d')!
     ctx.drawImage(img, 0, 0, w, h)
-
-    return await createImageBitmap(canvas)
+    return canvas
   }
   finally {
     URL.revokeObjectURL(url)
   }
+}
+
+/**
+ * Запекает SVG-строку в ImageBitmap для передачи в WebGL2-текстуру
+ */
+export async function bakeSvgToBitmap(svgString: string, resolutionMultiplier = 2): Promise<ImageBitmap> {
+  const canvas = await renderSvgToCanvas(svgString, resolutionMultiplier)
+  return await createImageBitmap(canvas)
+}
+
+export interface BakedAlphaMask {
+  width: number
+  height: number
+  pixels: Uint8Array
+}
+
+/**
+ * Запекает SVG в одноканальную (по альфе) маску для шейдера поверхности.
+ */
+export async function bakeSvgToAlphaMask(svgString: string, resolutionMultiplier = 1): Promise<BakedAlphaMask> {
+  const canvas = await renderSvgToCanvas(svgString, resolutionMultiplier)
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  const pixels = new Uint8Array(canvas.width * canvas.height)
+  for (let i = 0; i < pixels.length; i++)
+    pixels[i] = image.data[i * 4 + 3]!
+  return { width: canvas.width, height: canvas.height, pixels }
 }
