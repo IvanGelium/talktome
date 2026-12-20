@@ -10,6 +10,7 @@ export function createDefaultSession(
   sessionId: string = crypto.randomUUID(),
   hostAvatarId = 'dog',
 ): TabletopSession {
+  const worldSize = { x: 50, y: 30 }
   return {
     id: sessionId,
     name: t('tabletop.new_table'),
@@ -17,9 +18,9 @@ export function createDefaultSession(
     hostPeerId,
     hostEpoch: 1,
     revision: 0,
-    worldSize: { x: 40, y: 30 },
+    worldSize,
     baseColor: '#6b4b32',
-    outColor: '#241810', // тёмно-коричневый фон для атмосферного света
+    outColor: '#161413', // тёмно-коричневый фон для атмосферного света
     grid: {
       enabled: true,
       gridType: 'quad',
@@ -32,9 +33,9 @@ export function createDefaultSession(
       color: '#000000',
     },
     staging: {
-      enabled: false,
+      enabled: true,
       axis: 'x',
-      cells: 4,
+      cells: 10,
       borderWidth: 2,
       borderColor: '#d7a84a',
     },
@@ -54,7 +55,7 @@ export function createDefaultSession(
       allowAllToDraw: true,
       snapChipsToGrid: false,
     },
-    lighting: createDefaultLighting({ x: 40, y: 30 }),
+    lighting: createDefaultLighting(worldSize),
     drawing: createDrawingDocument(),
     playerSlots: createPlayerSlots(hostPeerId, hostNickname, hostAvatarId),
     teams: [],

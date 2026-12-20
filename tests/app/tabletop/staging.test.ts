@@ -3,25 +3,43 @@ import { getStagingRect, isPointInStaging } from '@/features/tabletop/model/stag
 import { makeSession } from './fixtures'
 
 describe('staging zone', () => {
-  it('is disabled by default', () => {
-    expect(getStagingRect(makeSession())).toBeNull()
+  it('is enabled by default with ten cells on the right edge', () => {
+    expect(getStagingRect(makeSession())).toEqual({ x: 40, y: 0, width: 10, height: 30 })
   })
 
   it('cuts x from the right and y from the bottom by grid cells', () => {
     const session = makeSession()
-    session.staging = { enabled: true, axis: 'x', cells: 4, borderWidth: 2, borderColor: '#d7a84a' }
-    expect(getStagingRect(session)).toEqual({ x: 36, y: 0, width: 4, height: 30 })
+    session.staging = {
+      enabled: true,
+      axis: 'x',
+      cells: 4,
+      borderWidth: 2,
+      borderColor: '#d7a84a',
+    }
+    expect(getStagingRect(session)).toEqual({ x: 46, y: 0, width: 4, height: 30 })
 
-    session.staging = { enabled: true, axis: 'y', cells: 3, borderWidth: 2, borderColor: '#d7a84a' }
+    session.staging = {
+      enabled: true,
+      axis: 'y',
+      cells: 3,
+      borderWidth: 2,
+      borderColor: '#d7a84a',
+    }
     session.grid.cellUnits = 2
-    expect(getStagingRect(session)).toEqual({ x: 0, y: 24, width: 40, height: 6 })
+    expect(getStagingRect(session)).toEqual({ x: 0, y: 24, width: 50, height: 6 })
     expect(isPointInStaging(session, { x: 20, y: 24 })).toBe(true)
     expect(isPointInStaging(session, { x: 20, y: 23.9 })).toBe(false)
   })
 
   it('clamps the strip to the table size', () => {
     const session = makeSession()
-    session.staging = { enabled: true, axis: 'x', cells: 1000, borderWidth: 2, borderColor: '#d7a84a' }
-    expect(getStagingRect(session)).toEqual({ x: 0, y: 0, width: 40, height: 30 })
+    session.staging = {
+      enabled: true,
+      axis: 'x',
+      cells: 1000,
+      borderWidth: 2,
+      borderColor: '#d7a84a',
+    }
+    expect(getStagingRect(session)).toEqual({ x: 0, y: 0, width: 50, height: 30 })
   })
 })

@@ -13,7 +13,13 @@ describe('createDefaultSession', () => {
       peerId: 'host-peer',
     })
     expect(session.playerSlots.filter(slot => slot.peerId !== null)).toHaveLength(1)
-    expect(session.worldSize).toEqual({ x: 40, y: 30 })
+    expect(session.worldSize).toEqual({ x: 50, y: 30 })
+    expect(session.staging).toMatchObject({
+      enabled: true,
+      axis: 'x',
+      cells: 10,
+      borderWidth: 2,
+    })
     expect(session.chips).toEqual([])
     expect(session.stacks).toEqual([])
     expect(session.hands).toEqual({})

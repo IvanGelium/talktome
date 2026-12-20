@@ -69,11 +69,16 @@ export function createMaterialDetailTexture(size = MATERIAL_DETAIL_SIZE): Materi
       const u = x / size
       const v = y / size
 
-      // Дерево: вытянутые вдоль X кольца, слегка искажённые низкочастотным шумом.
-      const warp = valueNoise(u * 3, v * 3, 3, 3, 101)
-      const ring = 0.5 + 0.5 * Math.sin((v * 9 + warp * 1.6) * Math.PI * 2)
-      const woodFine = valueNoise(u * 64, v * 12, 64, 12, 103)
-      const wood = clamp01(0.18 + ring ** 1.2 * 0.66 + (woodFine - 0.5) * 0.14)
+      // Дерево: мелкое вытянутое зерно без крупных колец и полос.
+      const grainLow = valueNoise(u * 16, v * 4, 16, 4, 101)
+      const grainMid = valueNoise(u * 48, v * 12, 48, 12, 103)
+      const grainFine = valueNoise(u * 128, v * 32, 128, 32, 107)
+      const wood = clamp01(
+        0.5
+        + (grainLow - 0.5) * 0.35
+        + (grainMid - 0.5) * 0.45
+        + (grainFine - 0.5) * 0.3,
+      )
 
       // Бумага: мелкое волокно.
       const paper = clamp01(

@@ -26,14 +26,19 @@ const MATERIAL_MATTE = 0
 const MATERIAL_PAPER = 1
 const MATERIAL_GLOSSY_PAPER = 2
 const MATERIAL_PLASTIC = 3
-const TABLE_BEVEL_WIDTH = 0.3
-const TABLE_BEVEL_STRENGTH = 2.4
-const TABLE_BEVEL_DARKEN = 0.85
+const MATERIAL_FIELD = 4
+const TABLE_BEVEL_WIDTH = 0.4
+const TABLE_BEVEL_STRENGTH = 2.0
+const TABLE_BEVEL_DARKEN = 0.45
+const FIELD_BEVEL_WIDTH = 0.22
+const FIELD_BEVEL_STRENGTH = 2.4
+const FIELD_BEVEL_DARKEN = 0.55
 const FRAME_BEVEL_WIDTH = 0.16
 const FRAME_BEVEL_STRENGTH = 0.9
 const FRAME_BEVEL_DARKEN = 0.2
 const CHIP_BEVEL_STRENGTH = 1.5
 const CARD_BEVEL_STRENGTH = 1.2
+const FIELD_SHADOW_OPACITY = 0.5
 
 const GRID_VS = `#version 300 es
 layout(location = 0) in vec2 a_pos; // 0..1
@@ -282,6 +287,7 @@ void surfaceMaterial(int material, out float roughness, out float specular, out 
   else if (material == 1) { roughness = 0.93; specular = 0.22; metallic = 0.0; }
   else if (material == 2) { roughness = 0.30; specular = 1.25; metallic = 0.0; }
   else if (material == 3) { roughness = 0.42; specular = 1.0; metallic = 0.0; }
+  else if (material == 4) { roughness = 0.88; specular = 0.2; metallic = 0.0; }
   else { roughness = 0.22; specular = 1.35; metallic = 0.85; }
 }
 
@@ -292,19 +298,30 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask) {
   float metallic;
   surfaceMaterial(material, roughness, specularStrength, metallic);
 
-  vec2 detailUv = material == 0 ? v_worldPos / 6.0 : v_uv * 6.0;
+  vec2 detailUv = v_uv * 6.0;
+  if (material == 0) detailUv = v_worldPos / 4.0;
+  else if (material == 4) detailUv = v_uv * 8.0;
   vec4 detail = texture(u_detail, detailUv);
-  if (material == 1) {
+  if (material == 0) {
+    roughness += (detail.r - 0.5) * 0.12;
+    albedo *= mix(0.975, 1.025, detail.r);
+  } else if (material == 1) {
     roughness += (detail.g - 0.5) * 0.10;
     albedo *= mix(0.95, 1.04, detail.g);
   } else if (material == 2) {
-    roughness += (detail.b - 0.5) * 0.06;
+    roughness += (detail.b - 0.5) * 0.18;
   } else if (material == 3) {
     roughness += (detail.b - 0.5) * 0.08;
+  } else if (material == 4) {
+    roughness += (detail.g - 0.5) * 0.08;
+    albedo *= mix(0.975, 1.03, detail.g);
   } else if (material > 3) {
     roughness += (detail.a - 0.5) * 0.12;
   }
 
+  // Штампы — не «полный металл», а отражающее покрытие поверх печати:
+  // диффуз сохраняем, чтобы белые и светлые знаки не темнели без env-map.
+  float stampWeight = 1.0 - stampMask;
   if (stampMask > 0.001) {
     roughness = mix(roughness, 0.20, stampMask);
     specularStrength = mix(specularStrength, 2.0, stampMask);
@@ -348,7 +365,8 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask) {
   }
 
   vec3 baseLight = vec3(u_ambient) + diffuseSum;
-  vec3 diffuseOut = albedo * (1.0 - metallic) * (1.0 - exp(-u_exposure * baseLight));
+  vec3 diffuseAlbedo = albedo * (1.0 - metallic * stampWeight);
+  vec3 diffuseOut = diffuseAlbedo * (1.0 - exp(-u_exposure * baseLight));
   vec3 metalAmbient = albedo * metallic * u_ambient * 0.6;
   vec3 specOut = 1.0 - exp(-u_exposure * (specSum + metalAmbient));
   return diffuseOut + specOut;
@@ -623,6 +641,7 @@ interface ShadowCaster {
   rotation: number
   elevation: number
   texture: CachedTexture
+  opacity: number
 }
 
 interface CachedTexture {
@@ -1230,6 +1249,7 @@ export class GraphicsContext {
       rotation: number,
       elevation: number,
       texture: CachedTexture | null,
+      opacity = 1,
     ) => {
       if (width <= 0 || height <= 0 || elevation <= 0 || !texture)
         return
@@ -1241,6 +1261,7 @@ export class GraphicsContext {
         rotation,
         elevation,
         texture,
+        opacity,
       })
     }
 
@@ -1263,6 +1284,28 @@ export class GraphicsContext {
         transform?.rotation ?? stack.rotation,
         getStackHeight(stack.items) + (transform?.z ?? 0),
         texture,
+      )
+    }
+
+    for (const field of session.fields) {
+      if (hidden?.has(field.instanceId))
+        continue
+      const texture = this.getOrRequestTexture(field.fieldAssetKey)
+      if (!texture)
+        continue
+      const transform = transforms?.get(field.instanceId)
+      const scale = transform?.scale ?? 1
+      const width = field.size.x * scale
+      const height = field.size.y * scale * (transform?.scaleY ?? 1)
+      pushCaster(
+        (transform?.x ?? field.worldPos.x) + width * 0.5,
+        (transform?.y ?? field.worldPos.y) + height * 0.5,
+        width,
+        height,
+        transform?.rotation ?? field.rotation,
+        getEntityHeight('field') + (transform?.z ?? 0),
+        texture,
+        FIELD_SHADOW_OPACITY,
       )
     }
 
@@ -1422,7 +1465,7 @@ export class GraphicsContext {
       const overlap = Math.max(1, minDimension / interval)
       const baseAlpha = Math.min(0.35, 0.7 / overlap)
       // Ambient не ослабляет всю тень, а плавно стирает только её дальний хвост.
-      const alpha = baseAlpha * (1 - 0.8 * t) * getShadowTailFade(t, ambientPercent)
+      const alpha = baseAlpha * (1 - 0.8 * t) * getShadowTailFade(t, ambientPercent) * caster.opacity
       if (alpha <= 0.0001)
         continue
       const scale = 1 + expansion * t
@@ -2087,12 +2130,12 @@ export class GraphicsContext {
     )
 
     if (lit) {
-      gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_MATTE)
+      gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_FIELD)
       gl.uniform1i(this.surfaceFieldUniforms.u_hasStampMask, 0)
-      gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 0)
-      gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, 0)
-      gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, 0)
-      gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, 0)
+      gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 2)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, FIELD_BEVEL_STRENGTH)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, FIELD_BEVEL_WIDTH)
+      gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, FIELD_BEVEL_DARKEN)
     }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)

@@ -11,7 +11,7 @@ export const LIGHT_POWER_MAX = 100
 export const LIGHT_FLICKER_SPEED_MAX = 4
 export const SHADOW_SAMPLES_MIN = 48
 export const SHADOW_SAMPLES_MAX = 160
-export const DEFAULT_SHADOW_SAMPLES = 64
+export const DEFAULT_SHADOW_SAMPLES = 48
 /** Максимальная длина тени относительно расстояния от кастера до источника. */
 export const SHADOW_LENGTH_SCALE = 0.7
 /** Насколько расширяется силуэт на дальнем конце тени. */
@@ -76,15 +76,16 @@ export function createDefaultLighting(worldSize: Vec2): TabletopLightingConfig {
   const cx = worldSize.x * 0.5
   const cy = worldSize.y * 0.5
   const lights = [
-    makeLight('light-left', worldSize.x * 0.2, cy, 70, 50, '#ffb36b', 'candle', 0.8),
-    makeLight('light-right', worldSize.x * 0.8, cy, 70, 50, '#ffb36b', 'candle', 0.8),
+    // Для дефолтного стола 50×30 это x = 4 и 40, y = 15.
+    makeLight('light-left', worldSize.x * 0.08, cy, 30, 80, '#ffb36b', 'candle', 0.2),
+    makeLight('light-right', worldSize.x * 0.8, cy, 30, 80, '#ffb36b', 'candle', 0.2),
     makeLight('light-overhead', cx, cy, 80, 30, '#fff1d6', 'steady', 1),
   ]
   for (let i = 2; i < lights.length; i++)
     lights[i]!.enabled = false
   return {
     enabled: true,
-    ambient: 20,
+    ambient: 10,
     shadowSamples: DEFAULT_SHADOW_SAMPLES,
     lights,
   }
@@ -286,7 +287,7 @@ export function getShadowTargetSize(bufferWidth: number, bufferHeight: number): 
 
 export function getEntityHeight(entityType: string | undefined): number {
   if (entityType === 'field')
-    return 0
+    return 3
   if (entityType === 'card')
     return 1
   return 2

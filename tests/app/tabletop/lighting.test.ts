@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import {
   createDefaultLighting,
+  getEntityHeight,
   getLightFlickerMultiplier,
   getShadowPowerScale,
   getShadowProjection,
@@ -16,31 +17,31 @@ describe('tabletop lighting config', () => {
   it('defaults to two symmetric warm lamps and a third spare light', () => {
     const session = createDefaultSession('host')
     expect(session.lighting.enabled).toBe(true)
-    expect(session.lighting.shadowSamples).toBe(64)
-    expect(session.lighting.ambient).toBe(20)
+    expect(session.lighting.shadowSamples).toBe(48)
+    expect(session.lighting.ambient).toBe(10)
     expect(session.lighting.lights).toHaveLength(3)
     expect(session.lighting.lights.filter(light => light.enabled)).toHaveLength(2)
     expect(session.lighting.lights[2]!.enabled).toBe(false)
     expect(session.lighting.lights[0]).toMatchObject({
       enabled: true,
-      x: 8,
+      x: 4,
       y: 15,
-      height: 70,
-      power: 50,
+      height: 30,
+      power: 80,
       color: '#ffb36b',
       flicker: 'candle',
-      flickerSpeed: 0.8,
+      flickerSpeed: 0.2,
     })
     expect(session.lighting.lights[1]).toMatchObject({
       enabled: true,
-      x: 32,
+      x: 40,
       y: 15,
-      height: 70,
-      power: 50,
+      height: 30,
+      power: 80,
       color: '#ffb36b',
     })
     expect(session.baseColor).toBe('#6b4b32')
-    expect(session.outColor).toBe('#241810')
+    expect(session.outColor).toBe('#161413')
   })
 
   it('clamps light positions, height, power, and speed', () => {
@@ -119,6 +120,10 @@ describe('tabletop lighting config', () => {
       { entityType: 'card' },
       { entityType: 'chip' },
     ])).toBe(4)
+  })
+
+  it('gives fields enough height to cast a board shadow', () => {
+    expect(getEntityHeight('field')).toBe(3)
   })
 })
 
