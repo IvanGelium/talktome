@@ -3,7 +3,7 @@ import type { TabletopSession } from '@/features/tabletop/types/session'
 import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { isFrameSize, isValidFrameSide } from '@/features/tabletop/model/frame'
-import { getPlayerSlot, getPlayerSlotById } from '@/features/tabletop/model/playerSlots'
+import { getPlayerSlot, getPlayerSlotById, isPlayerTokenPositionValid } from '@/features/tabletop/model/playerSlots'
 import { t } from '@/i18n'
 
 function canInteractWithStack(session: TabletopSession, peerId: string, stackId: string): boolean {
@@ -44,6 +44,17 @@ export function validateTabletopCommand(
           if (!chip || !canInteractWithChip(session, actorPeerId, chip))
             return t('tabletop.no_access_to_this_chip')
         }
+        else if (update.kind === 'player') {
+          const slot = session.playerSlots.find(item => item.slotId === update.id)
+          if (!slot?.peerId)
+            return t('tabletop.player_not_found_at_table')
+          if (!isHost && slot.peerId !== actorPeerId)
+            return t('tabletop.only_the_player_can_move_their_avatar')
+          if (!Number.isFinite(update.x) || !Number.isFinite(update.y)
+            || !isPlayerTokenPositionValid(session.worldSize, { x: update.x, y: update.y })) {
+            return t('tabletop.player_avatar_must_stay_near_the_table')
+          }
+        }
         else {
           if (!canInteractWithStack(session, actorPeerId, update.id))
             return t('tabletop.no_access_to_this_stack')
@@ -66,6 +77,15 @@ export function validateTabletopCommand(
           const chip = session.chips.find(item => item.instanceId === update.id)
           if (!chip || !canInteractWithChip(session, actorPeerId, chip))
             return t('tabletop.no_access_to_this_chip')
+        }
+        else if (update.kind === 'player') {
+          const slot = session.playerSlots.find(item => item.slotId === update.id)
+          if (!slot?.peerId)
+            return t('tabletop.player_not_found_at_table')
+          if (!isHost && slot.peerId !== actorPeerId)
+            return t('tabletop.only_the_player_can_move_their_avatar')
+          if (!Number.isFinite(update.rotation))
+            return t('tabletop.invalid_player_avatar_rotation')
         }
         else if (!canInteractWithStack(session, actorPeerId, update.id)) {
           return t('tabletop.no_access_to_this_stack')

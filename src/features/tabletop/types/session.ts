@@ -162,6 +162,12 @@ export interface PlayerSlot {
   avatarId: string
   teamId: string | null
   color: string
+  /**
+   * Центр аватара-сущности в мире. Необязателен для старых сохранений:
+   * нормализуется в нормальную позицию вокруг стола.
+   */
+  worldPos?: Vec2
+  rotation?: number
 }
 
 export interface TabletopPeekPair {
@@ -299,6 +305,10 @@ export interface TabletopStagingConfig {
   borderWidth: number
   borderOpacity: number // 0..100, непрозрачность рамки staging
   borderColor: string
+  /** Цвет крышки коробки, которой игроки видят staging-зону. */
+  boxColor: string
+  /** Надпись на крышке коробки; пустая строка — без надписи. */
+  label: string
 }
 
 export interface TabletopSession {

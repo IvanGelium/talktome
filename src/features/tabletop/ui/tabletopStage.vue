@@ -541,6 +541,19 @@ function setStagingBorderColor(event: Event) {
     updateStaging({ borderColor: value })
 }
 
+function setStagingBoxColor(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  if (/^#[0-9a-f]{6}$/i.test(value))
+    updateStaging({ boxColor: value })
+}
+
+function setStagingLabel(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  updateStaging({
+    label: value.slice(0, 40),
+  })
+}
+
 function updateGrid(patch: Partial<TabletopGrid>) {
   updateEnvironment({ grid: patch })
 }
@@ -1161,6 +1174,28 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                       :step="1"
                       @update:model-value="(value: number) => updateStaging({ borderOpacity: value })"
                     />
+                  </div>
+                  <div class="grid-2">
+                    <div class="color-row">
+                      <span class="field-label">{{ t('tabletop.staging_box_color') }}</span>
+                      <input
+                        :value="TtApp.state.session.staging.boxColor"
+                        type="color"
+                        class="color-picker"
+                        @input="setStagingBoxColor"
+                      >
+                    </div>
+                    <div class="field-group">
+                      <span class="field-label">{{ t('tabletop.staging_label') }}</span>
+                      <input
+                        :value="TtApp.state.session.staging.label"
+                        type="text"
+                        class="num-input"
+                        maxlength="40"
+                        :placeholder="t('tabletop.staging_label')"
+                        @input="setStagingLabel"
+                      >
+                    </div>
                   </div>
                   <div class="empty-hint">
                     {{ t('tabletop.staging_zone_hint') }}

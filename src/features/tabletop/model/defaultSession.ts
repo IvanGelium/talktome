@@ -39,6 +39,8 @@ export function createDefaultSession(
       borderWidth: 2,
       borderOpacity: 20,
       borderColor: '#d7a84a',
+      boxColor: '#3b4652',
+      label: 'Зона мастера',
     },
     paintConfig: {
       enabled: true,
@@ -58,7 +60,7 @@ export function createDefaultSession(
     },
     lighting: createDefaultLighting(worldSize),
     drawing: createDrawingDocument(),
-    playerSlots: createPlayerSlots(hostPeerId, hostNickname, hostAvatarId),
+    playerSlots: createPlayerSlots(hostPeerId, hostNickname, hostAvatarId, worldSize),
     teams: [],
     fields: [],
     frames: [],

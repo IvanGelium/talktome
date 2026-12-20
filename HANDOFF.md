@@ -195,9 +195,21 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   ambient-составляющая с AO-затемнением у стола + прямой свет ламп (N·L, falloff,
   цвет/мерцание). Стол отбрасывает аналитическую мягкую тень — растянутую проекцию
   прямоугольника от каждой лампы (BACKGROUND_TABLE_HEIGHT, _SHADOW_SOFTNESS, _FLOOR_GAIN).
-  При выключенном свете — прежний плоский outColor.
-  Staging-маска не-хоста — непрозрачный шейдерный туман (2 октавы detail, 30 Гц);
-  пока черновой, будет переделан отдельно. При выключенном свете — плоская заливка.
+  При выключенном свете — прежний плоский outColor. Фон также получает аналитическую
+  тень от коробки staging (u_box* в BACKGROUND_GLSL, только у игроков).
+- Игроки — новый вид сущностей вне chips/stacks/fields/frames: необязательные
+  `PlayerSlot.worldPos`/`rotation`, нормализуются `normalizePlayerTokenLayout`.
+  Круглая аватарка 8×8 (`PLAYER_TOKEN_SIZE`) рисуется lit surface-шейдером
+  (MATERIAL_PLASTIC, альфа-бевел; текстура печётся из дефолтного URL или mediaDb),
+  входит в shadow-кастеры. Тянуть — перетаскивание, крутить — удержание (15°).
+  Не выделяется, не стакается, не флипается. Валидная позиция — снаружи столешницы
+  (8×8 не перекрывает world) и не дальше PLAYER_TOKEN_MAX_GAP=12 от края; проверяется
+  и в authority. Команды move_entities/rotate_entities получили kind 'player' (только
+  сам игрок или мастер); при pointerup позиция сбрасывается к исходной перед dispatch
+  для корректного undo. Короткий клик по аватару → `handlePlayerAvatarClick` →
+  `requestTabletopPeek`; рука — прежний `TabletopPlayerStrip` (низ удалён), плавает
+  над аватаром через rAF + `getPlayerTokenScreenState`. Анимации карт к игроку и
+  кражи используют slot.worldPos через `getPlayerSlotWorldTarget`.
 - Рамка staging рисуется только мастеру. В настройках есть borderOpacity (0..100,
   дефолт 20%); старое поле borderWidth тоже участвует. Игроки рамку не видят.
 - Звуки Web Audio (клик, шелест, thud поля, стопки, рука, кубики и т.д.).
@@ -208,7 +220,13 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
 
 ### Staging-зона (коммиты `9a60869`, `8cb2f8e`)
 
-- `TabletopSession.staging`: `{ enabled, axis: 'x' | 'y', cells, borderWidth, borderColor }`.
+- Для игроков staging-полоса — непрозрачная коробка: `renderStagingBox` рисует
+  canvas-текстуру (цвет `boxColor`, дефолт `#3b4652`; надпись `label`, дефолт
+  «Зона мастера»; линии/уголки и текст цветом `borderColor`) через lit surface-шейдер.
+  При `isStagingBoxDecorVisible` false (сторона < 2 world-единицы) остаётся только
+  заливка. Коробка — shadow-кастер (elevation 4) для стола/полей/карт и аналитически
+  затемняет «пол» в фоне; мастер видит содержимое и только свою рамку. Туман удалён.
+- `TabletopSession.staging`: `{ enabled, axis: 'x' | 'y', cells, borderWidth, borderOpacity, borderColor, boxColor, label }`.
 - `model/staging.ts`:
   - `getStagingRect(session)` — **X = правая полоса**, **Y = нижняя полоса**; ширина
     `cells * grid.cellUnits`, ограничивается размером мира;

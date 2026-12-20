@@ -1,59 +1,23 @@
 <script setup vapor lang="ts">
-import type { HandItem, PlayerSlot, TabletopPeekPair } from '@/features/tabletop/types/session'
+import type { HandItem, TabletopPeekPair } from '@/features/tabletop/types/session'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import AppIcon from '@/components/ui/AppIcon.vue'
-import IdbImage from '@/components/ui/IdbImage.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import {
   notifyTabletopPeekReveal,
   requestTabletopAsset,
-  requestTabletopPeek,
   stopTabletopPeek,
 } from '@/features/tabletop/net/session'
 import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { isDefaultAvatar } from '@/utils/defaultUser'
 
-const SEAT_LAYOUT: Array<number | null> = [9, 7, 5, 3, 1, 0, 2, 4, 6, 8, null]
-
-const slots = computed(() => {
-  const session = TtApp.state.session
-  if (!session)
-    return []
-  const bySeat = new Map(session.playerSlots.map(slot => [slot.seatIndex, slot]))
-  return SEAT_LAYOUT.map(seatIndex => seatIndex === null
-    ? null
-    : bySeat.get(seatIndex) ?? null)
-})
-
-const filledSlots = computed(() => slots.value
-  .filter((slot): slot is PlayerSlot => Boolean(slot && slot.peerId))
-  .sort((a, b) => a.seatIndex - b.seatIndex))
-
 const peekPanel = ref<HTMLElement | null>(null)
-const mySlotId = computed(() => TtApp.state.session
-  ? TtApp.getLocalSlotId()
-  : null)
 const targetSlot = computed(() => {
   const targetId = TtApp.state.peek.targetSlotId
   if (!targetId)
     return null
   return TtApp.state.session?.playerSlots.find(slot => slot.slotId === targetId) ?? null
-})
-
-const actorSlotIds = computed(() => {
-  const ids = new Set(TtApp.state.peek.active.map(pair => pair.actorSlotId))
-  if (TtApp.state.peek.targetSlotId && mySlotId.value)
-    ids.add(mySlotId.value)
-  return ids
-})
-
-const targetSlotIds = computed(() => {
-  const ids = new Set(TtApp.state.peek.active.map(pair => pair.targetSlotId))
-  if (TtApp.state.peek.targetSlotId)
-    ids.add(TtApp.state.peek.targetSlotId)
-  return ids
 })
 
 const peekPairs = computed(() => {
@@ -129,30 +93,72 @@ function onOutsidePointerDown(e: PointerEvent) {
   const panel = peekPanel.value
   if (panel?.contains(e.target as Node))
     return
-  // Клик по фигуре игрока обрабатывает onPlayerClick: он либо переключит руку, либо закроет эту.
-  if (e.target instanceof Element && e.target.closest('[data-tabletop-player-slot]'))
+  // Клики по canvas (включая клик по другому аватару) обрабатывает input controller.
+  if (e.target instanceof HTMLCanvasElement)
     return
   stopTabletopPeek()
 }
 
-onMounted(() => document.addEventListener('pointerdown', onOutsidePointerDown, true))
-onUnmounted(() => document.removeEventListener('pointerdown', onOutsidePointerDown, true))
+const panelAnchor = ref<{ x: number, y: number, radius: number, viewportWidth: number, viewportHeight: number } | null>(null)
+let anchorFrame = 0
+let anchorRunning = false
 
-function onPlayerClick(slot: PlayerSlot) {
-  if (!slot.peerId)
-    return
-  if (slot.slotId === mySlotId.value) {
-    if (TtApp.state.peek.targetSlotId)
-      stopTabletopPeek()
-    return
-  }
-  if (TtApp.state.peek.targetSlotId === slot.slotId) {
-    stopTabletopPeek()
+function tickPanelAnchor() {
+  const targetId = TtApp.state.peek.targetSlotId
+  if (!targetId) {
+    anchorRunning = false
+    anchorFrame = 0
+    panelAnchor.value = null
     return
   }
-  stopTabletopPeek()
-  requestTabletopPeek(slot.slotId, 'all')
+  panelAnchor.value = TtApp.getPlayerTokenScreenState(targetId) ?? panelAnchor.value
+  anchorFrame = requestAnimationFrame(tickPanelAnchor)
 }
+
+function startPanelAnchor() {
+  if (anchorRunning)
+    return
+  anchorRunning = true
+  tickPanelAnchor()
+}
+
+const peekPanelStyle = computed(() => {
+  const a = panelAnchor.value
+  if (!a)
+    return {}
+  const halfWidth = Math.min(320, Math.max(80, a.viewportWidth / 2 - 12))
+  const left = Math.max(halfWidth + 8, Math.min(a.viewportWidth - halfWidth - 8, a.x))
+  const above = a.y - a.radius - 12
+  const placeBelow = above < 230
+  return {
+    left: `${left}px`,
+    top: `${placeBelow
+      ? a.y + a.radius + 12
+      : above}px`,
+    transform: placeBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
+  }
+})
+
+watch(
+  () => TtApp.state.peek.targetSlotId,
+  (targetId) => {
+    if (targetId)
+      startPanelAnchor()
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onOutsidePointerDown, true)
+  if (TtApp.state.peek.targetSlotId)
+    startPanelAnchor()
+})
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', onOutsidePointerDown, true)
+  if (anchorFrame)
+    cancelAnimationFrame(anchorFrame)
+  anchorRunning = false
+})
 
 function onPeekItemClick(entry: PeekDisplayItem) {
   const targetSlotId = TtApp.state.peek.targetSlotId
@@ -170,7 +176,7 @@ function onPeekItemClick(entry: PeekDisplayItem) {
 
 <template>
   <div class="player-dock" @pointerdown.stop>
-    <div v-if="targetSlot" ref="peekPanel" class="peek-panel">
+    <div v-if="targetSlot" ref="peekPanel" class="peek-panel" :style="peekPanelStyle">
       <div class="peek-panel__header">
         <span>{{ t('tabletop.hand') }} · {{ targetSlot.nickname || t('call.player') }} · {{ peekItems.length }}</span>
         <button
@@ -210,173 +216,30 @@ function onPeekItemClick(entry: PeekDisplayItem) {
         {{ t('tabletop.looks_at') }} <span class="peek-indicator__target">{{ pair.targetName }}</span>
       </span>
     </div>
-
-    <div class="player-strip">
-      <div v-for="slot in filledSlots" :key="slot.slotId" class="player-slot">
-        <button
-          type="button"
-          class="player-figure"
-          :data-tabletop-player-slot="slot.slotId"
-          :class="{
-            'player-figure--actor': actorSlotIds.has(slot.slotId),
-            'player-figure--target': targetSlotIds.has(slot.slotId),
-            'player-figure--peeking': TtApp.state.peek.targetSlotId === slot.slotId,
-          }"
-          :title="t('tabletop.hand_actions_for', { name: (slot.nickname || t('call.player')) })"
-          @click="onPlayerClick(slot)"
-        >
-          <span class="player-figure__avatar">
-            <AppIcon class="player-figure__user" name="user" :size="34" />
-            <span class="player-figure__avatar-image">
-              <IdbImage :file-key="slot.avatarId || 'dog'" store-type="assets" />
-            </span>
-          </span>
-          <span class="player-figure__name">
-            {{ slot.nickname || t('call.player') }}
-          </span>
-        </button>
-      </div>
-    </div>
   </div>
 </template>
 
 <style scoped>
 .player-dock {
   position: absolute;
-  left: 50%;
-  bottom: 10px;
+  inset: 0;
   z-index: 22;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  width: min(740px, calc(100vw - 40px));
-  max-width: calc(100% - 16px);
   pointer-events: none;
-  transform: translateX(-50%);
   user-select: none;
 }
 
-.peek-panel,
-.peek-indicator {
-  pointer-events: auto;
-}
-
-.player-strip {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-evenly;
-  gap: 2px;
-  width: 100%;
-  pointer-events: none;
-}
-
-.player-slot {
-  position: relative;
-  display: flex;
-  flex: 0 1 72px;
-  align-items: flex-end;
-  justify-content: center;
-  min-width: 0;
-  min-height: 58px;
-}
-
-.player-figure {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 3px 4px 2px;
-  color: var(--tt-text);
-  font: inherit;
-  font-size: 10px;
-  line-height: 1.15;
-  background-color: color-mix(in srgb, var(--tt-bg) 40%, transparent);
-  border: 1px solid transparent;
-  border-radius: 10px;
-  opacity: 0.58;
-  cursor: pointer;
-  pointer-events: auto;
-  transition:
-    opacity 150ms ease,
-    border-color 150ms ease,
-    background-color 150ms ease,
-    transform 150ms ease;
-}
-
-.player-figure:hover,
-.player-figure--peeking {
-  opacity: 0.98;
-  background-color: color-mix(in srgb, var(--tt-surface) 72%, transparent);
-  transform: translateY(-2px);
-}
-
-.player-figure--actor {
-  border-color: var(--status-success);
-  background-color: color-mix(in srgb, var(--status-success) 16%, transparent);
-  opacity: 0.95;
-  box-shadow: 0 0 12px color-mix(in srgb, var(--status-success) 45%, transparent);
-}
-
-.player-figure--target {
-  border-color: var(--tt-danger);
-  background-color: color-mix(in srgb, var(--tt-danger) 16%, transparent);
-  opacity: 0.95;
-  box-shadow: 0 0 12px color-mix(in srgb, var(--tt-danger) 45%, transparent);
-}
-
-.player-figure--actor.player-figure--target {
-  border-color: var(--tt-danger);
-}
-
-.player-figure--actor .player-figure__name {
-  color: var(--status-success);
-}
-
-.player-figure--target .player-figure__name {
-  color: var(--tt-danger);
-}
-
-.player-figure__avatar {
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  color: var(--tt-text-secondary);
-}
-
-.player-figure__user {
-  opacity: 0.7;
-}
-
-.player-figure__avatar-image {
+.peek-panel {
   position: absolute;
-  top: 1px;
-  left: 50%;
-  width: 18px;
-  height: 18px;
-  overflow: hidden;
-  border: 1px solid var(--tt-border);
-  border-radius: 50%;
-  background-color: var(--tt-surface);
-  transform: translateX(-50%);
-}
-
-.player-figure__name {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  white-space: nowrap;
+  pointer-events: auto;
 }
 
 .peek-indicator {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
   display: flex;
+  transform: translateX(-50%);
+  pointer-events: none;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
@@ -408,6 +271,7 @@ function onPeekItemClick(entry: PeekDisplayItem) {
 
 .peek-panel {
   width: min(640px, 100%);
+  max-width: calc(100% - 24px);
   padding: 8px 10px 10px;
   color: var(--tt-text);
   background-color: color-mix(in srgb, var(--tt-surface) 82%, transparent);

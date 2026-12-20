@@ -592,4 +592,100 @@ describe('tabletop input controller', () => {
     }))
     controller.unbind()
   })
+
+  it('drags a player avatar individually without selecting it', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    const slot = host.state.session!.playerSlots[0]!
+    const start = { ...slot.worldPos! }
+    host.state.selectedIds = ['keep-me']
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 550, 810))
+    expect(host.state.selectedIds).toEqual([])
+    canvas.dispatch('pointermove', createPointerEvent(0, 570, 810))
+    expect(slot.worldPos).toEqual({ x: start.x + 1, y: start.y })
+    canvas.dispatch('pointerup', createPointerEvent(0, 570, 810))
+
+    expect(host.dispatch).toHaveBeenCalledWith({
+      type: 'move_entities',
+      updates: [
+        {
+          id: slot.slotId,
+          kind: 'player',
+          x: start.x + 1,
+          y: start.y,
+        },
+      ],
+    })
+    expect(slot.worldPos).toEqual(start)
+    controller.unbind()
+  })
+
+  it('opens the hand of a clicked player avatar', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const handlePlayerAvatarClick = vi.fn()
+    const host = makeHost({ handlePlayerAvatarClick })
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 550, 810))
+    canvas.dispatch('pointerup', createPointerEvent(0, 550, 810))
+
+    expect(handlePlayerAvatarClick).toHaveBeenCalledWith('slot-0')
+    controller.unbind()
+  })
+
+  it('rotates a player avatar on hold and dispatches rotate_entities', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    vi.useFakeTimers()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    const slot = host.state.session!.playerSlots[0]!
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 550, 810))
+    vi.advanceTimersByTime(250)
+    canvas.dispatch('pointermove', createPointerEvent(0, 600, 810))
+    expect(slot.rotation).toBe(90)
+    canvas.dispatch('pointerup', createPointerEvent(0, 600, 810))
+
+    expect(host.dispatch).toHaveBeenCalledWith({
+      type: 'rotate_entities',
+      updates: [
+        { id: 'slot-0', kind: 'player', rotation: 90 },
+      ],
+    })
+    expect(slot.rotation).toBe(0)
+    controller.unbind()
+  })
+
+  it('does not let an avatar drag onto the tabletop', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    const slot = host.state.session!.playerSlots[0]!
+    const start = { ...slot.worldPos! }
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 550, 810))
+    canvas.dispatch('pointermove', createPointerEvent(0, 50, 50))
+    expect(slot.worldPos).toEqual(start)
+    canvas.dispatch('pointerup', createPointerEvent(0, 50, 50))
+    expect(host.dispatch).not.toHaveBeenCalled()
+    controller.unbind()
+  })
 })

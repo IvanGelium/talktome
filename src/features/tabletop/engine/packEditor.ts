@@ -262,6 +262,8 @@ class PackEditorController {
         borderWidth: 2,
         borderOpacity: 20,
         borderColor: '#d7a84a',
+        boxColor: '#3b4652',
+        label: 'Зона мастера',
       },
       grid: {
         enabled: true,

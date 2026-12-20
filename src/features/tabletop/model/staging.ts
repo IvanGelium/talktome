@@ -7,6 +7,8 @@ export const DEFAULT_STAGING_CONFIG: TabletopStagingConfig = {
   borderWidth: 2,
   borderOpacity: 20,
   borderColor: '#d7a84a',
+  boxColor: '#3b4652',
+  label: 'Зона мастера',
 }
 
 export interface StagingRect {
@@ -14,6 +16,13 @@ export interface StagingRect {
   y: number
   width: number
   height: number
+}
+
+export const STAGING_BOX_MIN_DECOR_SIZE = 2
+
+/** При зоне меньше 2 юнитов по любой оси дизайн и надпись на крышке не рисуются. */
+export function isStagingBoxDecorVisible(rect: StagingRect): boolean {
+  return rect.width >= STAGING_BOX_MIN_DECOR_SIZE && rect.height >= STAGING_BOX_MIN_DECOR_SIZE
 }
 
 export function normalizeStagingConfig(
@@ -25,6 +34,12 @@ export function normalizeStagingConfig(
     ? config.borderColor
     : DEFAULT_STAGING_CONFIG.borderColor
   const borderOpacity = Number(config?.borderOpacity)
+  const boxColor = typeof config?.boxColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.boxColor)
+    ? config.boxColor
+    : DEFAULT_STAGING_CONFIG.boxColor
+  const label = typeof config?.label === 'string'
+    ? config.label.replace(/[\r\n]+/g, ' ').trim().slice(0, 40)
+    : DEFAULT_STAGING_CONFIG.label
   return {
     enabled: config?.enabled === true,
     axis: config?.axis === 'y'
@@ -40,6 +55,8 @@ export function normalizeStagingConfig(
       ? Math.max(0, Math.min(100, Math.round(borderOpacity)))
       : DEFAULT_STAGING_CONFIG.borderOpacity,
     borderColor,
+    boxColor,
+    label,
   }
 }
 

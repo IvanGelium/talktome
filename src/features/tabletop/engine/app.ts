@@ -26,7 +26,7 @@ import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/d
 import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
 import { hasAnimatedLighting, LIGHT_FLICKER_REFRESH_MS, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
-import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
+import { getPlayerSlot, getPlayerSlotById, normalizePlayerTokenLayout, PLAYER_TOKEN_HALF_SIZE } from '@/features/tabletop/model/playerSlots'
 import {
   canGroupSelectedIntoStack,
   canMergeSelectedIntoStack,
@@ -353,19 +353,65 @@ class TabletopApplication {
   }
 
   private getPlayerSlotWorldTarget(slotId: string): { x: number, y: number } | null {
-    if (typeof document === 'undefined' || !this.canvas)
+    const session = this.state.session
+    const slot = session
+      ? getPlayerSlotById(session, slotId)
+      : undefined
+    if (!slot?.worldPos)
       return null
-    const element = document.querySelector(`[data-tabletop-player-slot="${slotId}"]`)
-    if (!(element instanceof HTMLElement))
+    return { x: slot.worldPos.x, y: slot.worldPos.y }
+  }
+
+  /** Экранная позиция аватара (относительно canvas) для всплывающей руки. */
+  getPlayerTokenScreenState(slotId: string): {
+    x: number
+    y: number
+    radius: number
+    viewportWidth: number
+    viewportHeight: number
+  } | null {
+    if (!this.canvas)
       return null
-    const rect = element.getBoundingClientRect()
-    const canvasRect = this.canvas.getBoundingClientRect()
-    return this.camera.screenToWorld(
-      rect.left + rect.width / 2 - canvasRect.left,
-      rect.top + rect.height / 2 - canvasRect.top,
-      canvasRect.width,
-      canvasRect.height,
-    )
+    const session = this.state.session
+    const slot = session
+      ? getPlayerSlotById(session, slotId)
+      : undefined
+    if (!slot?.worldPos)
+      return null
+    const dx = (slot.worldPos.x - this.camera.x) * this.camera.zoom
+    const dy = (slot.worldPos.y - this.camera.y) * this.camera.zoom
+    const cos = Math.cos(this.camera.rotation)
+    const sin = Math.sin(this.camera.rotation)
+    const rect = this.canvas.getBoundingClientRect()
+    return {
+      x: rect.width * 0.5 + dx * cos - dy * sin,
+      y: rect.height * 0.5 + dx * sin + dy * cos,
+      radius: PLAYER_TOKEN_HALF_SIZE * this.camera.zoom,
+      viewportWidth: rect.width,
+      viewportHeight: rect.height,
+    }
+  }
+
+  handlePlayerAvatarClick(slotId: string): void {
+    const session = this.state.session
+    const slot = session
+      ? getPlayerSlotById(session, slotId)
+      : undefined
+    if (!slot?.peerId)
+      return
+    if (slotId === this.getLocalSlotId() || this.state.peek.targetSlotId === slotId) {
+      this.closePlayerHand()
+      return
+    }
+    if (this.state.peek.targetSlotId)
+      this.closePlayerHand()
+    void import('@/features/tabletop/net/session').then(module => module.requestTabletopPeek(slotId, 'all'))
+  }
+
+  closePlayerHand(): void {
+    if (!this.state.peek.targetSlotId)
+      return
+    void import('@/features/tabletop/net/session').then(module => module.stopTabletopPeek())
   }
 
   private refreshPeekViewsAfterChange(): void {
@@ -1090,6 +1136,7 @@ class TabletopApplication {
     snapshot.lighting = normalizeLightingConfig(snapshot.lighting, snapshot.worldSize)
     snapshot.staging = normalizeStagingConfig(snapshot.staging)
     snapshot.drawing = normalizeDrawingDocument(snapshot.drawing)
+    normalizePlayerTokenLayout(snapshot)
     if (!Array.isArray(snapshot.frames))
       snapshot.frames = []
     snapshot.frames = snapshot.frames.map(normalizeFrame)
@@ -1546,15 +1593,12 @@ class TabletopApplication {
       this.game_update(dt)
       const session = this.state.session
       const animatedLighting = hasAnimatedLighting(session?.lighting)
-      const stagingFogActive = Boolean(session?.staging?.enabled)
-        && Boolean(session?.lighting?.enabled)
-        && session?.hostPeerId !== this.state.localPeerId
-      const animationFrameDue = (animatedLighting || stagingFogActive)
+      const lightingFrameDue = animatedLighting
         && now - this.lastLightingRenderAt >= LIGHT_FLICKER_REFRESH_MS
       if (
         this.renderDirty
         || this.animations.hasActive()
-        || animationFrameDue
+        || lightingFrameDue
       ) {
         this.render_update()
         this.renderDirty = false
@@ -1628,7 +1672,14 @@ class TabletopApplication {
       for (const id of this.state.selectedIds)
         animationFrame.hiddenIds.add(id)
     }
-    this.gfx.renderScene(this.state.session, this.camera, rect.width, rect.height, animationFrame)
+    this.gfx.renderScene(
+      this.state.session,
+      this.camera,
+      rect.width,
+      rect.height,
+      animationFrame,
+      this.state.session.hostPeerId !== this.state.localPeerId,
+    )
     this.gfx.renderSelectionOverlay(this.state.session, this.camera, rect.width, rect.height, {
       // Во время переноса исходники скрыты, а призрак рисуется отдельно в renderGhostMoveOverlay.
       selectedIds: new Set(this.state.ghostMove.active
@@ -1693,7 +1744,7 @@ class TabletopApplication {
       )
     }
     if (this.state.session.hostPeerId !== this.state.localPeerId) {
-      this.gfx.renderStagingMask(this.state.session, this.camera, rect.width, rect.height)
+      this.gfx.renderStagingBox(this.state.session, this.camera, rect.width, rect.height)
     }
     else {
       // Рамка — только для мастера: ему она показывает границу staging-зоны.

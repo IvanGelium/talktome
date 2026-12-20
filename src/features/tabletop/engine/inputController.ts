@@ -11,6 +11,7 @@ import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { recommendedHandSizeOfStack } from '@/features/tabletop/model/handSize'
+import { constrainPlayerTokenPosition, hitTestPlayerToken } from '@/features/tabletop/model/playerSlots'
 import { computeRulerArea } from '@/features/tabletop/model/ruler'
 import { isPointInStaging } from '@/features/tabletop/model/staging'
 
@@ -21,11 +22,19 @@ interface SelectionBox {
 
 interface RotatingTarget {
   id: string
-  kind: 'chip' | 'field' | 'frame' | 'stack'
+  kind: 'chip' | 'field' | 'frame' | 'stack' | 'player'
   center: Vec2
   initialRotation: number
   currentRotation: number
   editingChipId: string | null
+}
+
+interface PlayerGesture {
+  slotId: string
+  startWorld: Vec2
+  startSlotWorld: Vec2
+  startedRotation: number
+  moved: boolean
 }
 
 interface StackHoldAction {
@@ -41,7 +50,7 @@ interface StackHoldAction {
   recommendedHandSize: number
 }
 
-type HoldKind = 'item' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
+type HoldKind = 'item' | 'player' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
 
 export interface TabletopInputHost {
   state: TabletopAppState
@@ -68,6 +77,10 @@ export interface TabletopInputHost {
   mergeSelectedIntoStack: (targetStackId: string, mode: 'top' | 'bottom' | 'random') => void
   startGhostMove: (screenX?: number, screenY?: number) => void
   flipHandItem: (itemId: string) => void
+  /** Клик по аватару игрока: открыть/переключить его руку. */
+  handlePlayerAvatarClick?: (slotId: string) => void
+  /** Клик по пустому месту: закрыть открытую руку игрока. */
+  closePlayerHand?: () => void
 }
 
 const HOVER_HOTKEY_ACTIONS = new Set<TabletopActionId>([
@@ -85,6 +98,7 @@ export class TabletopInputController {
   private holdTimer: number | null = null
   private holdKind: HoldKind | null = null
   private rotatingTarget: RotatingTarget | null = null
+  private playerGesture: PlayerGesture | null = null
   private lineOriginWorld: { x: number, y: number } | null = null
   private isPanning = false
   private lastPointer = { x: 0, y: 0 }
@@ -280,6 +294,14 @@ export class TabletopInputController {
     this.clearHoldTimer()
     this.stackHoldAction = null
     this.hideStackHold()
+    if (this.playerGesture && this.host.state.session) {
+      const slot = this.host.state.session.playerSlots.find(item => item.slotId === this.playerGesture!.slotId)
+      if (slot) {
+        slot.worldPos = { ...this.playerGesture.startSlotWorld }
+        slot.rotation = this.playerGesture.startedRotation
+      }
+      this.playerGesture = null
+    }
     if (this.rotatingTarget && this.host.state.session) {
       const { id, kind, initialRotation } = this.rotatingTarget
       if (kind === 'chip') {
@@ -627,6 +649,43 @@ export class TabletopInputController {
 
     // 5. ЛКМ в режиме "Рука"
     if (e.button === 0 && this.host.state.activeTool === 'hand') {
+      const player = hitTestPlayerToken(this.host.state.session, world)
+      if (player?.worldPos) {
+        this.clearHoldTimer()
+        this.host.state.selectedIds = []
+        this.host.state.contextMenu.visible = false
+        this.pointerDownScreen = { x: screenX, y: screenY }
+        this.playerGesture = {
+          slotId: player.slotId,
+          startWorld: { ...world },
+          startSlotWorld: { ...player.worldPos },
+          startedRotation: player.rotation ?? 0,
+          moved: false,
+        }
+        this.holdKind = 'player'
+        this.holdTimer = window.setTimeout(() => {
+          this.holdTimer = null
+          this.holdKind = null
+          const gesture = this.playerGesture
+          if (!gesture)
+            return
+          const slot = this.host.state.session?.playerSlots.find(item => item.slotId === gesture.slotId)
+          if (!slot?.worldPos)
+            return
+          this.rotatingTarget = {
+            editingChipId: '',
+            id: gesture.slotId,
+            kind: 'player',
+            center: { ...slot.worldPos },
+            initialRotation: gesture.startedRotation,
+            currentRotation: gesture.startedRotation,
+          }
+        }, STACK_HOLD_START_MS)
+        this.canvas.setPointerCapture(e.pointerId)
+        return
+      }
+      this.host.closePlayerHand?.()
+
       const hit = this.hitTestTopAt(world, { ignoreLockedFields: true })
 
       if (hit) {
@@ -722,6 +781,34 @@ export class TabletopInputController {
         ? 0.5
         : Math.max(0.05, e.pressure)
       this.host.continueDrawingStroke(world, pressure, e.timeStamp)
+      return
+    }
+
+    if (this.playerGesture && this.host.state.session && this.rotatingTarget?.kind !== 'player') {
+      const gesture = this.playerGesture
+      const distance = Math.hypot(
+        pointerScreenX - this.pointerDownScreen.x,
+        pointerScreenY - this.pointerDownScreen.y,
+      )
+      if (distance <= 6 && !gesture.moved)
+        return
+      if (this.holdTimer !== null) {
+        clearTimeout(this.holdTimer)
+        this.holdTimer = null
+        this.holdKind = null
+      }
+      gesture.moved = true
+      const candidate = constrainPlayerTokenPosition(this.host.state.session.worldSize, {
+        x: gesture.startSlotWorld.x + this.host.state.pointerWorld.x - gesture.startWorld.x,
+        y: gesture.startSlotWorld.y + this.host.state.pointerWorld.y - gesture.startWorld.y,
+      })
+      if (candidate) {
+        const slot = this.host.state.session.playerSlots.find(item => item.slotId === gesture.slotId)
+        if (slot) {
+          slot.worldPos = candidate
+          this.host.invalidateRender()
+        }
+      }
       return
     }
 
@@ -828,6 +915,11 @@ export class TabletopInputController {
         if (f)
           f.rotation = snappedDeg
       }
+      else if (this.rotatingTarget.kind === 'player') {
+        const s = this.host.state.session.playerSlots.find(item => item.slotId === this.rotatingTarget!.id)
+        if (s)
+          s.rotation = snappedDeg
+      }
       return
     }
 
@@ -894,6 +986,44 @@ export class TabletopInputController {
       this.canvas?.releasePointerCapture(e.pointerId)
       this.updateHoverFromEvent(e)
       return
+    }
+
+    if (this.playerGesture) {
+      const gesture = this.playerGesture
+      if (this.rotatingTarget?.kind !== 'player') {
+        this.playerGesture = null
+        this.clearHoldTimer()
+        this.canvas?.releasePointerCapture(e.pointerId)
+        const session = this.host.state.session
+        const slot = session?.playerSlots.find(item => item.slotId === gesture.slotId)
+        if (session && slot) {
+          if (gesture.moved) {
+            const finalPosition = slot.worldPos
+              ? { ...slot.worldPos }
+              : { ...gesture.startSlotWorld }
+            slot.worldPos = { ...gesture.startSlotWorld }
+            slot.rotation = gesture.startedRotation
+            if (finalPosition.x !== gesture.startSlotWorld.x || finalPosition.y !== gesture.startSlotWorld.y) {
+              this.host.dispatch({
+                type: 'move_entities',
+                updates: [
+                  {
+                    id: gesture.slotId,
+                    kind: 'player',
+                    x: finalPosition.x,
+                    y: finalPosition.y,
+                  },
+                ],
+              })
+            }
+            this.host.invalidateRender()
+          }
+          else {
+            this.host.handlePlayerAvatarClick?.(gesture.slotId)
+          }
+        }
+        return
+      }
     }
 
     if (this.host.state.ghostMove.line?.active && this.canvas) {
@@ -1006,6 +1136,11 @@ export class TabletopInputController {
           if (f)
             f.rotation = initialRotation
         }
+        else if (kind === 'player') {
+          const s = this.host.state.session.playerSlots.find(item => item.slotId === id)
+          if (s)
+            s.rotation = initialRotation
+        }
         this.host.dispatch({
           type: 'rotate_entities',
           updates: [
@@ -1013,6 +1148,8 @@ export class TabletopInputController {
           ],
         })
       }
+      if (kind === 'player')
+        this.playerGesture = null
       return
     }
 

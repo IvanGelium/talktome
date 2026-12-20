@@ -376,7 +376,7 @@ export class TabletopAnimationDirector {
 
     // Стопки двигаются по chip-анимации, даже если состоят из карт.
     const chipUpdates = cmd.updates.filter((update) => {
-      if (update.kind === 'field' || update.kind === 'frame')
+      if (update.kind === 'field' || update.kind === 'frame' || update.kind === 'player')
         return false
       if (update.kind === 'stack')
         return true
@@ -391,6 +391,8 @@ export class TabletopAnimationDirector {
     const chipLandings: number[] = []
 
     for (const update of cmd.updates) {
+      if (update.kind === 'player')
+        continue
       if (update.kind === 'field' || update.kind === 'frame') {
         const field = update.kind === 'field'
           ? sessionBefore.fields.find(item => item.instanceId === update.id)

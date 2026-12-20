@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getStagingRect, isPointInStaging, normalizeStagingConfig } from '@/features/tabletop/model/staging'
+import { getStagingRect, isPointInStaging, isStagingBoxDecorVisible, normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { makeSession } from './fixtures'
 
 describe('staging zone', () => {
@@ -16,6 +16,8 @@ describe('staging zone', () => {
       borderWidth: 2,
       borderOpacity: 20,
       borderColor: '#d7a84a',
+      boxColor: '#3b4652',
+      label: 'Зона мастера',
     }
     expect(getStagingRect(session)).toEqual({ x: 46, y: 0, width: 4, height: 30 })
 
@@ -26,6 +28,8 @@ describe('staging zone', () => {
       borderWidth: 2,
       borderOpacity: 20,
       borderColor: '#d7a84a',
+      boxColor: '#3b4652',
+      label: 'Зона мастера',
     }
     session.grid.cellUnits = 2
     expect(getStagingRect(session)).toEqual({ x: 0, y: 24, width: 50, height: 6 })
@@ -42,6 +46,8 @@ describe('staging zone', () => {
       borderWidth: 2,
       borderOpacity: 20,
       borderColor: '#d7a84a',
+      boxColor: '#3b4652',
+      label: 'Зона мастера',
     }
     expect(getStagingRect(session)).toEqual({ x: 0, y: 0, width: 50, height: 30 })
   })
@@ -51,5 +57,15 @@ describe('staging zone', () => {
     expect(session.staging.borderOpacity).toBe(20)
     expect(normalizeStagingConfig({ enabled: true }).borderOpacity).toBe(20)
     expect(normalizeStagingConfig({ enabled: true, borderOpacity: 150 }).borderOpacity).toBe(100)
+  })
+
+  it('defaults the box color and label, and hides decor in narrow zones', () => {
+    const config = normalizeStagingConfig({ enabled: true })
+    expect(config.boxColor).toBe('#3b4652')
+    expect(config.label).toBe('Зона мастера')
+    expect(normalizeStagingConfig({ enabled: true, label: '  Имя\nширмы  ' }).label).toBe('Имя ширмы')
+    expect(isStagingBoxDecorVisible({ x: 0, y: 0, width: 1.99, height: 20 })).toBe(false)
+    expect(isStagingBoxDecorVisible({ x: 0, y: 0, width: 20, height: 1.99 })).toBe(false)
+    expect(isStagingBoxDecorVisible({ x: 0, y: 0, width: 2, height: 2 })).toBe(true)
   })
 })

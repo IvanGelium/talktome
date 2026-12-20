@@ -42,6 +42,49 @@ describe('authoritative tabletop validation', () => {
     })).toBeNull()
   })
 
+  it('lets a player move only their own avatar and keeps it off the table', () => {
+    const { session, guest } = sessionWithGuest()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'move_entities',
+      updates: [
+        {
+          id: guest.slotId,
+          kind: 'player',
+          x: 10,
+          y: -8,
+        },
+      ],
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'move_entities',
+      updates: [
+        {
+          id: session.playerSlots[0]!.slotId,
+          kind: 'player',
+          x: 10,
+          y: -8,
+        },
+      ],
+    })).toContain('он сам')
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'move_entities',
+      updates: [
+        {
+          id: guest.slotId,
+          kind: 'player',
+          x: 25,
+          y: 15,
+        },
+      ],
+    })).toContain('у стола')
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'rotate_entities',
+      updates: [
+        { id: guest.slotId, kind: 'player', rotation: 30 },
+      ],
+    })).toBeNull()
+  })
+
   it('lets any seated player add a valid drawing stroke', () => {
     const { session } = sessionWithGuest()
     const stroke = {

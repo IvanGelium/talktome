@@ -20,18 +20,19 @@ import type { Vec2 } from '@/types/basic'
 import { getOperationLayerId } from '@/features/drawing/model/drawing'
 import { snapRotationDeg } from '@/features/tabletop/model/cardMotion'
 import { normalizeLightingConfig } from '@/features/tabletop/model/lighting'
+import { normalizePlayerTokenLayout } from '@/features/tabletop/model/playerSlots'
 
 export type TabletopCommand
   = | {
     type: 'move_entities'
-    updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }>
+    updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack' | 'player', x: number, y: number, zIndex?: number, rotation?: number }>
     /** Необязательная подсказка для анимации линейной выкладки; состояние не меняет. */
     lineOrder?: string[]
   }
 
   | {
     type: 'rotate_entities'
-    updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', rotation: number }>
+    updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack' | 'player', rotation: number }>
   }
   | {
     type: 'flip_chips'
@@ -283,7 +284,7 @@ export interface ApplyCommandOptions {
 export function buildInverseCommand(session: TabletopSession, cmd: TabletopCommand): TabletopCommand | null {
   switch (cmd.type) {
     case 'move_entities': {
-      const prevUpdates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
+      const prevUpdates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack' | 'player', x: number, y: number, zIndex?: number, rotation?: number }> = []
       for (const u of cmd.updates) {
         if (u.kind === 'chip') {
           const c = session.chips.find(item => item.instanceId === u.id)
@@ -345,6 +346,20 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
             })
           }
         }
+        else if (u.kind === 'player') {
+          const s = session.playerSlots.find(item => item.slotId === u.id)
+          if (s?.worldPos) {
+            prevUpdates.push({
+              id: u.id,
+              kind: 'player',
+              x: s.worldPos.x,
+              y: s.worldPos.y,
+              ...(u.rotation !== undefined
+                ? { rotation: s.rotation ?? 0 }
+                : {}),
+            })
+          }
+        }
       }
       return prevUpdates.length > 0
         ? { type: 'move_entities', updates: prevUpdates }
@@ -352,7 +367,7 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
     }
 
     case 'rotate_entities': {
-      const prevUpdates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', rotation: number }> = []
+      const prevUpdates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack' | 'player', rotation: number }> = []
       for (const u of cmd.updates) {
         if (u.kind === 'chip') {
           const c = session.chips.find(item => item.instanceId === u.id)
@@ -373,6 +388,11 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
           const s = session.stacks.find(item => item.instanceId === u.id)
           if (s)
             prevUpdates.push({ id: u.id, kind: 'stack', rotation: s.rotation })
+        }
+        else if (u.kind === 'player') {
+          const s = session.playerSlots.find(item => item.slotId === u.id)
+          if (s)
+            prevUpdates.push({ id: u.id, kind: 'player', rotation: s.rotation ?? 0 })
         }
       }
       return prevUpdates.length > 0
@@ -589,6 +609,14 @@ export function applyCommandToSession(
               s.rotation = snapRotationDeg(u.rotation)
           }
         }
+        else if (u.kind === 'player') {
+          const s = session.playerSlots.find(item => item.slotId === u.id)
+          if (s) {
+            s.worldPos = { x: u.x, y: u.y }
+            if (u.rotation !== undefined)
+              s.rotation = snapRotationDeg(u.rotation)
+          }
+        }
       }
       break
     }
@@ -612,6 +640,11 @@ export function applyCommandToSession(
         }
         else if (u.kind === 'stack') {
           const s = session.stacks.find(item => item.instanceId === u.id)
+          if (s)
+            s.rotation = snapRotationDeg(u.rotation)
+        }
+        else if (u.kind === 'player') {
+          const s = session.playerSlots.find(item => item.slotId === u.id)
           if (s)
             s.rotation = snapRotationDeg(u.rotation)
         }
@@ -887,11 +920,14 @@ export function applyCommandToSession(
             borderWidth: 2,
             borderOpacity: 20,
             borderColor: '#d7a84a',
+            boxColor: '#3b4652',
+            label: 'Зона мастера',
           }),
           ...staging,
         }
       }
       session.lighting = normalizeLightingConfig(session.lighting, session.worldSize)
+      normalizePlayerTokenLayout(session)
       break
     }
 
