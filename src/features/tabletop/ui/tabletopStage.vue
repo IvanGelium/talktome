@@ -125,9 +125,30 @@ function handleMasterPanelKey(e: KeyboardEvent) {
   toggleSettings()
 }
 
+function releaseNonTextControlFocus(event: Event) {
+  const target = event.target
+  if (!(target instanceof HTMLElement))
+    return
+  if (target instanceof HTMLInputElement) {
+    if ([
+      'range',
+      'checkbox',
+      'radio',
+      'color',
+      'file',
+    ].includes(target.type)) {
+      target.blur()
+    }
+  }
+  else if (target instanceof HTMLSelectElement) {
+    target.blur()
+  }
+}
+
 onMounted(async () => {
   window.addEventListener('paste', handleFramePaste)
   window.addEventListener('keydown', handleMasterPanelKey)
+  document.addEventListener('change', releaseNonTextControlFocus)
   TtApp.setViewportElement(viewportRef.value)
   await ensureDefaultGamepacks()
   if (canvasRef.value) {
@@ -138,6 +159,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('paste', handleFramePaste)
   window.removeEventListener('keydown', handleMasterPanelKey)
+  document.removeEventListener('change', releaseNonTextControlFocus)
   TtApp.unmount()
 })
 

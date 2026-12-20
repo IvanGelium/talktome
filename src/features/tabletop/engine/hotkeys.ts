@@ -60,11 +60,33 @@ export function serializeKeyEvent(e: KeyboardEvent): string {
   return parts.join('+')
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'range',
+  'checkbox',
+  'radio',
+  'color',
+  'file',
+  'button',
+  'submit',
+  'reset',
+  'image',
+])
+
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement))
     return false
+  if (target.isContentEditable)
+    return true
   const tag = target.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+  if (tag === 'TEXTAREA')
+    return true
+  if (tag === 'INPUT') {
+    const type = (target as HTMLInputElement).type.toLowerCase()
+    return !NON_TEXT_INPUT_TYPES.has(type)
+  }
+  if (tag === 'SELECT')
+    return false
+  return false
 }
 
 /** Горячие клавиши, активные только в художественном режиме. */

@@ -363,6 +363,81 @@ describe('tabletop input controller', () => {
     expect(host.continueDrawingStroke).toHaveBeenCalledWith(expect.anything(), 0.5, 112)
     controller.unbind()
   })
+  it('keeps Ctrl+Z working while a range input is focused', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    class FakeHTMLElement {
+      tagName: string
+      type: string
+      isContentEditable = false
+      constructor(tagName: string, type = 'text') {
+        this.tagName = tagName
+        this.type = type
+      }
+    }
+    vi.stubGlobal('HTMLElement', FakeHTMLElement)
+    const host = makeHost({
+      keybindings: { 'Ctrl+KeyZ': 'undo' },
+    })
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    windowTarget.dispatch('keydown', {
+      ...createKeyboardEvent('KeyZ'),
+      ctrlKey: true,
+      target: new FakeHTMLElement('INPUT', 'range'),
+    })
+    expect(host.handleKeyboardAction).toHaveBeenCalledWith('undo', expect.anything())
+    controller.unbind()
+  })
+
+  it('lets Space and Ctrl+Z through a focused number input without stealing digit typing', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    class FakeHTMLElement {
+      tagName: string
+      type: string
+      isContentEditable = false
+      blurred = false
+      constructor(tagName: string, type = 'text') {
+        this.tagName = tagName
+        this.type = type
+      }
+
+      blur() { this.blurred = true }
+    }
+    vi.stubGlobal('HTMLElement', FakeHTMLElement)
+    const handleKeyboardAction = vi.fn()
+    const host = makeHost({
+      keybindings: { 'Ctrl+KeyZ': 'undo', 'Digit2': 'tool_paint' },
+      handleKeyboardAction,
+    })
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    const number = new FakeHTMLElement('INPUT', 'number')
+    windowTarget.dispatch('keydown', {
+      ...createKeyboardEvent('KeyZ'),
+      ctrlKey: true,
+      target: number,
+    })
+    expect(handleKeyboardAction).toHaveBeenCalledWith('undo', expect.anything())
+    windowTarget.dispatch('keydown', {
+      ...createKeyboardEvent('Space'),
+      target: number,
+    })
+    expect(number.blurred).toBe(true)
+
+    handleKeyboardAction.mockClear()
+    const number2 = new FakeHTMLElement('INPUT', 'number')
+    windowTarget.dispatch('keydown', {
+      ...createKeyboardEvent('Digit2'),
+      target: number2,
+    })
+    expect(handleKeyboardAction).not.toHaveBeenCalled()
+    controller.unbind()
+  })
+
   it('uses hovered entity for hover hotkeys and passes modifiers to the action', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)
@@ -583,6 +658,105 @@ describe('tabletop input controller', () => {
     canvas.dispatch('pointerup', createPointerEvent(0, 50, 90))
     expect(host.drawFromStackToGhost).not.toHaveBeenCalled()
     expect(host.state.stackPopup.visible).toBe(false)
+    controller.unbind()
+  })
+
+  it('places a single carried chip on a plain click without merging into another chip', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.session!.chips.push(
+      makeChip('carry', {
+        worldPos: { x: 5, y: 5 },
+      }),
+      makeChip('target', {
+        worldPos: { x: 0, y: 0 },
+      }),
+    )
+    host.state.selectedIds = ['carry']
+    host.state.ghostMove.active = true
+    host.canMergeSelectedWithChip = vi.fn(() => true)
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    canvas.dispatch('pointerup', createPointerEvent(0, 50, 50))
+
+    expect(host.canMergeSelectedWithChip).not.toHaveBeenCalled()
+    expect(host.mergeSelectedWithChip).not.toHaveBeenCalled()
+    expect(host.commitGhostMove).toHaveBeenCalled()
+    controller.unbind()
+  })
+
+  it('merges a carried chip into another chip only on Alt+click', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.session!.chips.push(
+      makeChip('carry', {
+        worldPos: { x: 5, y: 5 },
+      }),
+      makeChip('target', {
+        worldPos: { x: 0, y: 0 },
+      }),
+    )
+    host.state.selectedIds = ['carry']
+    host.state.ghostMove.active = true
+    host.canMergeSelectedWithChip = vi.fn(() => true)
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      altKey: true,
+    })
+
+    expect(host.mergeSelectedWithChip).toHaveBeenCalledTimes(1)
+    expect(host.commitGhostMove).not.toHaveBeenCalled()
+    controller.unbind()
+  })
+
+  it('commits a held single chip and rotates it with the pointer', async () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.session!.chips.push(makeChip('carry', {
+      worldPos: { x: 0, y: 0 },
+    }))
+    host.state.selectedIds = ['carry']
+    host.state.ghostMove.active = true
+    host.commitGhostMove = vi.fn(() => {
+      host.state.ghostMove.active = false
+      host.state.selectedIds = []
+      return Promise.resolve({
+        id: 'carry',
+        center: { x: 0, y: 0 },
+        rotation: 0,
+      })
+    })
+    vi.useFakeTimers()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    await vi.advanceTimersByTimeAsync(250)
+    expect(host.commitGhostMove).toHaveBeenCalledWith({ forRotation: true })
+    canvas.dispatch('pointermove', createPointerEvent(0, 60, 50))
+    expect(host.state.session!.chips[0]!.rotation).toBe(90)
+    canvas.dispatch('pointerup', createPointerEvent(0, 60, 50))
+
+    expect(host.dispatch).toHaveBeenCalledWith({
+      type: 'rotate_entities',
+      updates: [
+        { id: 'carry', kind: 'chip', rotation: 90 },
+      ],
+    })
     controller.unbind()
   })
 

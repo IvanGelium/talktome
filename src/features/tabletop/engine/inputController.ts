@@ -37,6 +37,12 @@ interface PlayerGesture {
   moved: boolean
 }
 
+interface GhostCommitResult {
+  id: string
+  center: Vec2
+  rotation: number
+}
+
 interface StackHoldAction {
   type: 'draw' | 'merge'
   stackId: string
@@ -50,7 +56,17 @@ interface StackHoldAction {
   recommendedHandSize: number
 }
 
-type HoldKind = 'item' | 'player' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
+type HoldKind = 'item' | 'player' | 'ghostRotate' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
+
+function blurActiveTextControl(): void {
+  if (typeof document === 'undefined')
+    return
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement))
+    return
+  if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)
+    active.blur()
+}
 
 function getDrawingPressure(event: PointerEvent): number {
   if (event.pointerType === 'mouse')
@@ -79,7 +95,7 @@ export interface TabletopInputHost {
   canMergeSelectedWithChip: (target: PlacedChip) => boolean
   takeCarriedChipsToHand: () => void
   cancelGhostMove: () => void
-  commitGhostMove: () => void
+  commitGhostMove: (options?: { forRotation?: boolean }) => void | Promise<GhostCommitResult | null>
   commitGhostLineLayout: (layout: LineLayout) => void
   mergeSelectedWithChip: (target: PlacedChip) => void
   drawFromStackToGhost: (stackId: string, count: number, from: 'top' | 'bottom' | 'random', screenX?: number, screenY?: number) => void
@@ -114,6 +130,7 @@ export class TabletopInputController {
   private holdKind: HoldKind | null = null
   private rotatingTarget: RotatingTarget | null = null
   private playerGesture: PlayerGesture | null = null
+  private pendingGhostRotation: { chipId: string, pointerId: number } | null = null
   private lineOriginWorld: { x: number, y: number } | null = null
   private isPanning = false
   private lastPointer = { x: 0, y: 0 }
@@ -307,6 +324,7 @@ export class TabletopInputController {
 
   private cancelActivePointerGesture(): void {
     this.clearHoldTimer()
+    this.pendingGhostRotation = null
     this.stackHoldAction = null
     this.hideStackHold()
     if (this.playerGesture && this.host.state.session) {
@@ -432,8 +450,15 @@ export class TabletopInputController {
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
-    if (isTypingTarget(e.target))
-      return
+    if (isTypingTarget(e.target)) {
+      const target = e.target as HTMLElement | null
+      const isNumberField = target?.tagName === 'INPUT' && (target as HTMLInputElement).type === 'number'
+      // В number-поле пробел/командные хоткеи не печатают значение — отдаём их игре.
+      // Обычные цифры и буквы при этом продолжают редактировать поле.
+      if (!isNumberField || !(e.code === 'Space' || e.ctrlKey || e.metaKey))
+        return
+      target.blur()
+    }
 
     if (e.code === 'Space') {
       e.preventDefault()
@@ -471,6 +496,9 @@ export class TabletopInputController {
   private tryStackModifierAction(e: PointerEvent, world: { x: number, y: number }): boolean {
     if (this.host.state.activeTool !== 'hand')
       return false
+    // В режиме переноса Alt+клик — это бросок на цель (слияние), а не действие с рукой.
+    if (this.host.state.ghostMove.active)
+      return false
     if (e.button !== 0 && e.button !== 2)
       return false
     const alt = e.altKey === true
@@ -503,6 +531,8 @@ export class TabletopInputController {
   private onPointerDown = (e: PointerEvent) => {
     if (!this.canvas || !this.host.state.session)
       return
+    // Клик по canvas завершает редактирование поля и возвращает управление игре.
+    blurActiveTextControl()
     if (this.host.state.contextMenu.visible) {
       this.host.state.contextMenu.visible = false
     }
@@ -554,24 +584,24 @@ export class TabletopInputController {
           ignoreLockedFields: true,
           excludeIds: carryingIds,
         })
+        const altClick = e.altKey === true
+        const session = this.host.state.session
 
         this.pointerDownScreen = { x: screenX, y: screenY }
         this.clearHoldTimer()
 
-        // Вариант А: бросили несомое на существующую стопку с тем же kind -> подмешиваем (merge)
-        if (hit && hit.kind === 'stack' && !carryingIds.has(hit.id) && this.host.canMergeSelectedIntoStack(hit.item)) {
+        // Alt(Opt)+клик — слияние с целью под курсором (как было раньше).
+        if (altClick && hit && hit.kind === 'stack' && !carryingIds.has(hit.id) && this.host.canMergeSelectedIntoStack(hit.item)) {
           this.armStackHold('merge', hit.id, 1, e, screenX, screenY)
           return
         }
-
-        // Вариант Б: бросили карту на карту с тем же kind -> создаем новую стопку
-        if (hit && hit.kind === 'chip' && !carryingIds.has(hit.id) && this.host.canMergeSelectedWithChip(hit.item)) {
+        if (altClick && hit && hit.kind === 'chip' && !carryingIds.has(hit.id) && this.host.canMergeSelectedWithChip(hit.item)) {
           this.host.mergeSelectedWithChip(hit.item)
           return
         }
 
-        // Вариант В: для нескольких карт/фишек зажатие на месте включает предпросмотр линии.
-        if (getLineLayoutItems(this.host.state.session, this.host.state.selectedIds)) {
+        // Для нескольких карт/фишек зажатие на месте включает предпросмотр линии.
+        if (getLineLayoutItems(session, this.host.state.selectedIds)) {
           this.lineOriginWorld = { ...this.host.state.ghostMove.currentWorld }
           this.holdKind = 'line'
           this.holdTimer = window.setTimeout(() => {
@@ -583,7 +613,21 @@ export class TabletopInputController {
           return
         }
 
-        // Вариант Г: клик в пустое место -> ставим призраков на стол
+        // Одиночная карта/фишка: короткий клик просто ставит, удержание — ставит и
+        // включает вращение. Обычный клик по другой карте/стопке больше не сливает.
+        const onlyId = !altClick && this.host.state.selectedIds.length === 1
+          ? this.host.state.selectedIds[0]
+          : null
+        if (onlyId && session.chips.some(chip => chip.instanceId === onlyId)) {
+          this.holdKind = 'ghostRotate'
+          this.holdTimer = window.setTimeout(() => {
+            this.beginGhostRotateHold(onlyId, e.pointerId)
+          }, STACK_HOLD_START_MS)
+          this.canvas.setPointerCapture(e.pointerId)
+          return
+        }
+
+        // Клик (в том числе по карте/стопке) — просто поставить призраков на стол.
         this.host.commitGhostMove()
       }
       return
@@ -805,6 +849,10 @@ export class TabletopInputController {
       return
     }
 
+    // Ждём подтверждения переноса перед стартом вращения (у гостя — ответ хоста).
+    if (this.pendingGhostRotation)
+      return
+
     if (this.playerGesture && this.host.state.session && this.rotatingTarget?.kind !== 'player') {
       const gesture = this.playerGesture
       const distance = Math.hypot(
@@ -910,37 +958,7 @@ export class TabletopInputController {
         rect.width,
         rect.height,
       )
-      const angleRad = Math.atan2(
-        world.y - this.rotatingTarget.center.y,
-        world.x - this.rotatingTarget.center.x,
-      )
-      // +90°, чтобы верх фишки смотрел прямо на курсор; всегда квант 15°.
-      const rawDeg = (angleRad * 180) / Math.PI + 90
-      const snappedDeg = (Math.round(rawDeg / 15) * 15 + 360) % 360
-
-      this.rotatingTarget.currentRotation = snappedDeg
-
-      // Обновляем локально для плавного визуала (в историю и сеть уйдет на pointerup)
-      if (this.rotatingTarget.kind === 'chip') {
-        const c = this.host.state.session.chips.find(item => item.instanceId === this.rotatingTarget!.id)
-        if (c)
-          c.rotation = snappedDeg
-      }
-      else if (this.rotatingTarget.kind === 'field') {
-        const f = this.host.state.session.fields.find(item => item.instanceId === this.rotatingTarget!.id)
-        if (f)
-          f.rotation = snappedDeg
-      }
-      else if (this.rotatingTarget.kind === 'frame') {
-        const f = this.host.state.session.frames.find(item => item.instanceId === this.rotatingTarget!.id)
-        if (f)
-          f.rotation = snappedDeg
-      }
-      else if (this.rotatingTarget.kind === 'player') {
-        const s = this.host.state.session.playerSlots.find(item => item.slotId === this.rotatingTarget!.id)
-        if (s)
-          s.rotation = snappedDeg
-      }
+      this.applyRotatingTargetFromWorld(world)
       return
     }
 
@@ -993,6 +1011,68 @@ export class TabletopInputController {
     }
   }
 
+  private beginGhostRotateHold(chipId: string, pointerId: number): void {
+    this.holdTimer = null
+    this.holdKind = null
+    if (!this.host.state.ghostMove.active || !this.host.state.selectedIds.includes(chipId))
+      return
+
+    const result = this.host.commitGhostMove({ forRotation: true })
+    this.pendingGhostRotation = { chipId, pointerId }
+    void Promise.resolve(result).then((commit) => {
+      const pending = this.pendingGhostRotation
+      if (!pending || pending.chipId !== chipId || pending.pointerId !== pointerId)
+        return
+      this.pendingGhostRotation = null
+      if (!commit)
+        return
+      this.rotatingTarget = {
+        editingChipId: '',
+        id: commit.id,
+        kind: 'chip',
+        center: { ...commit.center },
+        initialRotation: commit.rotation,
+        currentRotation: commit.rotation,
+      }
+      this.host.invalidateRender()
+    }).catch((error) => {
+      console.error('[Tabletop] Не удалось перейти к вращению после переноса:', error)
+    })
+  }
+
+  private applyRotatingTargetFromWorld(world: Vec2): void {
+    const target = this.rotatingTarget
+    const session = this.host.state.session
+    if (!target || !session)
+      return
+    const angleRad = Math.atan2(world.y - target.center.y, world.x - target.center.x)
+    // +90°, чтобы верх фишки смотрел прямо на курсор; всегда квант 15°.
+    const rawDeg = (angleRad * 180) / Math.PI + 90
+    const snappedDeg = (Math.round(rawDeg / 15) * 15 + 360) % 360
+    target.currentRotation = snappedDeg
+
+    if (target.kind === 'chip') {
+      const chip = session.chips.find(item => item.instanceId === target.id)
+      if (chip)
+        chip.rotation = snappedDeg
+    }
+    else if (target.kind === 'field') {
+      const field = session.fields.find(item => item.instanceId === target.id)
+      if (field)
+        field.rotation = snappedDeg
+    }
+    else if (target.kind === 'frame') {
+      const frame = session.frames.find(item => item.instanceId === target.id)
+      if (frame)
+        frame.rotation = snappedDeg
+    }
+    else if (target.kind === 'player') {
+      const player = session.playerSlots.find(item => item.slotId === target.id)
+      if (player)
+        player.rotation = snappedDeg
+    }
+  }
+
   /** HandTray лежит поверх canvas и перехватывает pointermove — не даём призраку там замирать. */
   private onWindowPointerMove = (e: PointerEvent) => {
     if (!this.canvas || e.target === this.canvas)
@@ -1006,6 +1086,19 @@ export class TabletopInputController {
       this.host.endDrawingStroke()
       this.canvas?.releasePointerCapture(e.pointerId)
       this.updateHoverFromEvent(e)
+      return
+    }
+
+    if (this.pendingGhostRotation) {
+      this.pendingGhostRotation = null
+      this.canvas?.releasePointerCapture(e.pointerId)
+      return
+    }
+
+    if (this.holdTimer !== null && this.holdKind === 'ghostRotate') {
+      this.clearHoldTimer()
+      this.canvas?.releasePointerCapture(e.pointerId)
+      void this.host.commitGhostMove()
       return
     }
 

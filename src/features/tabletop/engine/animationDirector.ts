@@ -310,6 +310,12 @@ export class TabletopAnimationDirector {
     return this.entries.length > 0
   }
 
+  /** Убрать активные анимации сущности, не трогая ghost-записи. */
+  clearEntity(id: string): void {
+    this.removeEntriesFor([id])
+    this.hidden = this.hidden.filter(entry => entry.id !== id)
+  }
+
   getFrame(now = performance.now()): TabletopAnimationFrame {
     const transforms = new Map<string, TabletopVisualTransform>()
     const ghosts: TabletopAnimationGhost[] = []

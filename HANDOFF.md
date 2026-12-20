@@ -205,6 +205,20 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   update_stack_items со spawnedHandItems тоже даёт ghost из стопки к аватару;
   play_from_hand летит из аватара к новой фишке (move-entry по instanceId). Контекст
   playerTarget берёт slot.worldPos.
+- Фокус и хоткеи: `isTypingTarget` блокирует только текстовые поля/textarea/contenteditable
+  (range, checkbox, radio, color, file, select — не блокируют). После `change` не-текстовых
+  контролов в `tabletopStage` снимается фокус; pointerdown по canvas сбрасывает фокус
+  активного поля. Для number-инпута пробел и Ctrl/Meta-комбинации пропускаются в игру
+  (цифры продолжают работать). Это чинит Space-панораму и Ctrl+Z после UI-контролов.
+- Перенос (ghost move): обычный клик ставит выбранное без слияния (даже на стопку/карту);
+  Alt(Opt)+клик сохраняет прежнее слияние (armStackHold merge / mergeSelectedWithChip).
+  При активном ghost `tryStackModifierAction` не перехватывает Alt. Для одиночной
+  карты/фишки удержание LMB (`ghostRotate`) коммитит перенос через
+  `commitGhostMove({ forRotation: true })`, который возвращает центр/угол и гасит
+  move-анимацию через `animations.clearEntity`; затем включается обычный
+  rotatingTarget (шаг 15°). Для гостя есть `pendingGhostRotation` до ответа хоста.
+  Короткий клик до таймера просто коммитит. Линейная раскладка для нескольких
+  сохранена.
 - Линейка: `computeRulerArea` считает области по клеткам, а не по мировому радиусу:
   square — 5-10-5 steps, hex — cube distance; поддерживаются grid.offset/rotation
   (GhostPathPreview.rotation, отрисовка клеток с поворотом). Shapes: line, circle и

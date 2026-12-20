@@ -61,6 +61,15 @@ const groups: HelpGroup[] = [
     ],
   },
   {
+    title: 'tabletop.help_group_transfer',
+    rows: [
+      { keys: 'LMB', label: 'tabletop.help_transfer_place' },
+      { keys: 'Alt (Opt) + LMB', label: 'tabletop.help_transfer_merge' },
+      { keys: 'Hold LMB (1 chip)', label: 'tabletop.help_transfer_rotate' },
+      { keys: 'Hold LMB (multi)', label: 'tabletop.help_transfer_line' },
+    ],
+  },
+  {
     title: 'tabletop.help_group_hand',
     rows: [
       { keys: 'LMB', label: 'tabletop.help_hand_click' },

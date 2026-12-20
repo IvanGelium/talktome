@@ -2525,11 +2525,11 @@ class TabletopApplication {
     }
   }
 
-  commitGhostMove = () => {
+  commitGhostMove = async (options?: { forRotation?: boolean }): Promise<{ id: string, center: Vec2, rotation: number } | null> => {
     const session = this.state.session
     const gm = this.state.ghostMove
     if (!session || !gm.active)
-      return
+      return null
 
     const dx = gm.currentWorld.x - gm.dragStartWorld.x
     const dy = gm.currentWorld.y - gm.dragStartWorld.y
@@ -2557,6 +2557,10 @@ class TabletopApplication {
     const selectedFrames = session.frames
       .filter(f => this.state.selectedIds.includes(f.instanceId))
       .sort((a, b) => a.zIndex - b.zIndex)
+
+    const singleChip = this.state.selectedIds.length === 1 && selectedChips.length === 1
+      ? selectedChips[0]!
+      : null
 
     const updates: Array<{ id: string, kind: 'field' | 'frame' | 'chip' | 'stack', x: number, y: number, zIndex?: number, rotation?: number }> = []
     const cellUnits = session.grid.cellUnits > 0
@@ -2613,12 +2617,29 @@ class TabletopApplication {
       })
     }
 
-    if (updates.length > 0) {
-      this.dispatch({ type: 'move_entities', updates })
-    }
+    let dispatchPromise: Promise<TabletopCommand | null> | null = null
+    if (updates.length > 0)
+      dispatchPromise = this.dispatch({ type: 'move_entities', updates })
     this.cancelGhostMove()
     if (this.state.selectedIds.length === 1) {
       this.state.selectedIds = []
+    }
+
+    if (!options?.forRotation || !singleChip || !dispatchPromise)
+      return null
+    const applied = await dispatchPromise
+    if (!applied)
+      return null
+    // При удержании важно сразу видеть вращение, а не анимацию перелёта.
+    this.animations.clearEntity(singleChip.instanceId)
+    const moved = this.state.session?.chips.find(chip => chip.instanceId === singleChip.instanceId)
+    if (!moved)
+      return null
+    this.invalidateRender()
+    return {
+      id: moved.instanceId,
+      center: { ...moved.worldPos },
+      rotation: moved.rotation,
     }
   }
 
