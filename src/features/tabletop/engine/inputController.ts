@@ -5,7 +5,7 @@ import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
 import type { PlacedChip, PlacedStack } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { computeLineLayout, getLineLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_FULL_FRACTION, STACK_HOLD_RECOMMENDED_FRACTION, STACK_HOLD_START_MS, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, getLineLayoutItems, getStackSpreadLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_FULL_FRACTION, STACK_HOLD_RECOMMENDED_FRACTION, STACK_HOLD_START_MS, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
 import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
@@ -56,7 +56,7 @@ interface StackHoldAction {
   recommendedHandSize: number
 }
 
-type HoldKind = 'item' | 'player' | 'ghostRotate' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
+type HoldKind = 'item' | 'player' | 'ghostRotate' | 'stackSpread' | 'stackDraw' | 'stackMerge' | 'ghostMerge' | 'line'
 
 function blurActiveTextControl(): void {
   if (typeof document === 'undefined')
@@ -391,6 +391,38 @@ export class TabletopInputController {
     this.canvas?.setPointerCapture(e.pointerId)
   }
 
+  private enterStackSpreadPreview(stackId: string): void {
+    this.holdTimer = null
+    this.holdKind = null
+    const session = this.host.state.session
+    const stack = session?.stacks.find(item => item.instanceId === stackId)
+    if (!session || !this.host.state.ghostMove.active || !stack)
+      return
+    const items = getStackSpreadLayoutItems(stack)
+    if (items.length < 2)
+      return
+    const origin = this.lineOriginWorld ?? this.host.state.ghostMove.currentWorld
+    const layout = computeLineLayout({
+      origin,
+      pointer: this.host.state.ghostMove.currentWorld,
+      items,
+    })
+    if (!layout)
+      return
+    this.host.state.ghostMove.path = null
+    this.host.state.ghostMove.line = {
+      active: true,
+      originWorld: layout.origin,
+      pointerWorld: layout.pointer,
+      angleDeg: layout.angleDeg,
+      step: layout.step,
+      placements: layout.placements,
+      spreadStackId: stackId,
+    }
+    this.lineOriginWorld = null
+    this.host.invalidateRender()
+  }
+
   private enterLinePreview(): void {
     const session = this.host.state.session
     if (!session || !this.host.state.ghostMove.active)
@@ -424,7 +456,14 @@ export class TabletopInputController {
     const line = this.host.state.ghostMove.line
     if (!session || !line?.active)
       return
-    const items = getLineLayoutItems(session, this.host.state.selectedIds)
+    const items = line.spreadStackId
+      ? (() => {
+          const stack = session.stacks.find(item => item.instanceId === line.spreadStackId)
+          return stack
+            ? getStackSpreadLayoutItems(stack)
+            : null
+        })()
+      : getLineLayoutItems(session, this.host.state.selectedIds)
     if (!items)
       return
     const layout = computeLineLayout({
@@ -441,6 +480,9 @@ export class TabletopInputController {
       angleDeg: layout.angleDeg,
       step: layout.step,
       placements: layout.placements,
+      ...(line.spreadStackId
+        ? { spreadStackId: line.spreadStackId }
+        : {}),
     }
     this.host.invalidateRender()
   }
@@ -625,6 +667,18 @@ export class TabletopInputController {
           }, STACK_HOLD_START_MS)
           this.canvas.setPointerCapture(e.pointerId)
           return
+        }
+        if (onlyId) {
+          const stack = session.stacks.find(item => item.instanceId === onlyId)
+          if (stack && stack.items.length >= 2) {
+            this.lineOriginWorld = { ...this.host.state.ghostMove.currentWorld }
+            this.holdKind = 'stackSpread'
+            this.holdTimer = window.setTimeout(() => {
+              this.enterStackSpreadPreview(onlyId)
+            }, STACK_HOLD_START_MS)
+            this.canvas.setPointerCapture(e.pointerId)
+            return
+          }
         }
 
         // Клик (в том числе по карте/стопке) — просто поставить призраков на стол.
@@ -901,7 +955,7 @@ export class TabletopInputController {
 
     // ghostRotate не отменяется движением: курсор во время удержания продолжает
     // вести призрак; иначе повторный startGhostMove сбрасывает точку старта.
-    if (this.holdTimer !== null && this.holdKind !== 'line' && this.holdKind !== 'ghostRotate' && this.canvas) {
+    if (this.holdTimer !== null && this.holdKind !== 'line' && this.holdKind !== 'ghostRotate' && this.holdKind !== 'stackSpread' && this.canvas) {
       const rect = this.canvas.getBoundingClientRect()
       const sx = e.clientX - rect.left
       const sy = e.clientY - rect.top
@@ -1097,8 +1151,11 @@ export class TabletopInputController {
       return
     }
 
-    if (this.holdTimer !== null && this.holdKind === 'ghostRotate') {
+    if (this.holdTimer !== null && (this.holdKind === 'ghostRotate' || this.holdKind === 'stackSpread')) {
+      const isStackSpread = this.holdKind === 'stackSpread'
       this.clearHoldTimer()
+      if (isStackSpread)
+        this.lineOriginWorld = null
       this.canvas?.releasePointerCapture(e.pointerId)
       void this.host.commitGhostMove()
       return
@@ -1159,6 +1216,9 @@ export class TabletopInputController {
           angleDeg: line.angleDeg,
           step: line.step,
           placements: line.placements,
+          ...(line.spreadStackId
+            ? { spreadStackId: line.spreadStackId }
+            : {}),
         })
       }
       this.clearHoldTimer()

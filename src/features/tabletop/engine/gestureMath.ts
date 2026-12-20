@@ -1,4 +1,4 @@
-import type { TabletopSession } from '@/features/tabletop/types/session'
+import type { PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 
 export interface InputModifiers {
@@ -30,6 +30,25 @@ export interface LineLayout {
   angleDeg: number
   step: number
   placements: LinePlacement[]
+  /** Если линия — это разбор стопки, хранит id этой стопки. */
+  spreadStackId?: string
+}
+
+/** Уникальный id placement-а для элемента стопки при разборе колоды в линию. */
+export function stackSpreadPlacementId(stackId: string, itemIndex: number): string {
+  return `${stackId}:${itemIndex}`
+}
+
+/** Элементы стопки как отдельные карты для линейной раскладки (снизу вверх). */
+export function getStackSpreadLayoutItems(stack: PlacedStack): LineLayoutItem[] {
+  if (stack.items.length < 2)
+    return []
+  return stack.items.map((item, index) => ({
+    id: stackSpreadPlacementId(stack.instanceId, index),
+    width: item.config.aspectW * item.config.scale,
+    height: item.config.aspectH * item.config.scale,
+    zIndex: index,
+  }))
 }
 
 export const GESTURE_DRAG_THRESHOLD_PX = 6

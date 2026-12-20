@@ -7,6 +7,7 @@ import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { PlacedChip, PlacedField, PlacedStack, PlayerSlot, TabletopFrame, TabletopSession } from '@/features/tabletop/types/session'
 import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawing/model/drawing'
 import { bakeSvgToAlphaMask, bakeSvgToBitmap, buildChipSideSvg, buildChipStampMaskSvg } from '@/features/tabletop/engine/chipBaker'
+import { stackSpreadPlacementId } from '@/features/tabletop/engine/gestureMath'
 import { createMaterialDetailTexture } from '@/features/tabletop/engine/materialTextures'
 import { getFrameSide } from '@/features/tabletop/model/frame'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowWorldResolution, getStackHeight, LIGHT_FLICKER_REFRESH_MS, LIGHTING_EXPOSURE, SHADOW_LENGTH_SCALE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
@@ -923,6 +924,8 @@ export interface GhostRenderState {
   delta: { x: number, y: number }
   path: GhostPathPreview | null
   placements?: LinePlacement[] | null
+  /** Стопка, которую линейно раскладываем: вместо стопки рисуем её элементы. */
+  stackSpreadId?: string | null
 }
 
 export interface SelectionRenderState {
@@ -3167,6 +3170,35 @@ export class GraphicsContext {
     for (const stack of session.stacks) {
       if (!ghost.activeIds.has(stack.instanceId) || stack.items.length === 0)
         continue
+      if (ghost.stackSpreadId === stack.instanceId) {
+        for (const [index, item] of stack.items.entries()) {
+          const placement = placements.get(stackSpreadPlacementId(stack.instanceId, index))
+          if (!placement)
+            continue
+          const ghostChip: PlacedChip = {
+            instanceId: stackSpreadPlacementId(stack.instanceId, index),
+            packInstanceId: item.packInstanceId ?? stack.packInstanceId,
+            name: item.name,
+            entityType: item.entityType,
+            kind: stack.kind,
+            config: item.config,
+            backConfig: item.backConfig,
+            flippable: item.flippable,
+            isFlipped: stack.isFlipped,
+            worldPos: { x: placement.x, y: placement.y },
+            rotation: placement.rotation,
+            zIndex: index,
+            gmOnly: item.gmOnly,
+            canTakeToHand: item.canTakeToHand,
+            recommendedHandSize: item.recommendedHandSize,
+            teamId: item.teamId,
+            label: item.label,
+          }
+          this.drawChip(ghostChip)
+          this.drawChipTint(ghostChip, ghostTint)
+        }
+        continue
+      }
       const placement = placements.get(stack.instanceId)
       const ghostStack: PlacedStack = {
         ...stack,

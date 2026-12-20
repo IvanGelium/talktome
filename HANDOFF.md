@@ -205,6 +205,20 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   update_stack_items со spawnedHandItems тоже даёт ghost из стопки к аватару;
   play_from_hand летит из аватара к новой фишке (move-entry по instanceId). Контекст
   playerTarget берёт slot.worldPos.
+- Разбор колоды жестом: при переносе одиночной стопки (≥2 items) удержание LMB
+  включает линейный предпросмотр её элементов (`getStackSpreadLayoutItems`,
+  placement id `stackId:index`, `GhostLinePreviewState.spreadStackId`). Pointermove
+  до таймера не отменяет жест. На отпускании `commitGhostLineLayout` с
+  `spreadStackId` создаёт `chips` по placement-ам и отправляет `ungroup_stack`
+  (undo восстанавливает стопку); рендерер рисует элементы как ghost-чипсы.
+- Модалка «Добавить на стол» (`TabletopAddEntitiesDialog`): каталог из
+  `buildAddableEntities` (пак/поле/карта/чип), фильтр типа и поиск по name/kind,
+  чекбоксы, «Выбрать все»/«Сбросить выбор», кнопка с числом выбранных и
+  подтверждением вторым кликом при >100. Сверху список добавленного
+  (`session.spawnedPacks`) с кнопками «Сброс» и «Удалить». Одиночные добавления
+  получают уникальный `packInstanceId` и запись SpawnedPack с
+  `addedKind/templateId/templateKind`; `spawnPack` тоже пишет `addedKind:'pack'`.
+  «Сброс» заново спавнит шаблон/пак и удаляет старый instance.
 - Привязка стопок к паку: `ChipStackItem.packInstanceId?` хранит пак элемента.
   `chipToStackItem`/`stackItemsWithPack` переносят его через сборку/слияние/разбиение;
   новая стопка получает общий пак, если все элементы из одного пака. `createDrawnChips`

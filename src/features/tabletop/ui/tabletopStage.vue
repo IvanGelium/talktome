@@ -1,5 +1,4 @@
 <script setup vapor lang="ts">
-import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import type { PlacedField, TabletopFrame, TabletopGrid, TabletopLightingConfig, TabletopLightSettings, TabletopSession, TabletopStagingConfig } from '@/features/tabletop/types/session'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -22,6 +21,7 @@ import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
 import FrameContentDialog from '@/features/tabletop/ui/FrameContentDialog.vue'
 import FrameEditorDialog from '@/features/tabletop/ui/FrameEditorDialog.vue'
 import HandTray from '@/features/tabletop/ui/HandTray.vue'
+import TabletopAddEntitiesDialog from '@/features/tabletop/ui/TabletopAddEntitiesDialog.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
 import TabletopHelpPanel from '@/features/tabletop/ui/TabletopHelpPanel.vue'
 import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
@@ -33,12 +33,9 @@ import { useUserStore } from '@/store/useUserStore'
 const viewportRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const showSettings = ref(false)
-const showPackPicker = ref(false)
-const showEntityPicker = ref(false)
-const singleEntityChoice = ref('')
+const showAddEntitiesDialog = ref(false)
 const framePasteBusy = ref(false)
 const showLoadSessions = ref(false)
-const availablePacks = ref<TabletopGamepack[]>([])
 const savedSessions = ref<TabletopSession[]>([])
 const selectedFieldId = ref<string | null>(null)
 const sessionBusy = ref(false)
@@ -79,27 +76,6 @@ function frameSideSummary(frame: TabletopFrame): string {
   return t('tabletop.empty')
 }
 
-const singleEntityOptions = computed(() => {
-  const options: Array<{ label: string, value: string }> = []
-  for (const pack of availablePacks.value) {
-    for (const template of pack.fieldTemplates ?? []) {
-      options.push({
-        label: t('tabletop.pack_to_field', { pack: (pack.name), field: (template.name) }),
-        value: `field|${pack.id}|${template.id}`,
-      })
-    }
-    for (const template of pack.chips ?? []) {
-      const kind = template.entityType === 'card'
-        ? t('tabletop.card_2')
-        : t('tabletop.chip_2')
-      options.push({
-        label: `${pack.name} → ${kind} «${template.name}»`,
-        value: `chip|${pack.id}|${template.id}`,
-      })
-    }
-  }
-  return options
-})
 const connectedPlayers = computed(() => {
   const profile = userStore.profile.value
   const list = profile
@@ -302,7 +278,7 @@ async function confirmSessionLoad() {
     }
     notifyTabletopSessionReloaded()
     selectedFieldId.value = null
-    showPackPicker.value = false
+    showAddEntitiesDialog.value = false
     showLoadSessions.value = false
     showSettings.value = false
     pendingSessionLoad.value = null
@@ -314,23 +290,6 @@ async function confirmSessionLoad() {
   }
   finally {
     sessionBusy.value = false
-  }
-}
-
-async function openPackPicker() {
-  availablePacks.value = await tabletopDbService.getAllPacks()
-  showPackPicker.value = !showPackPicker.value
-}
-
-function handleSpawnPack(pack: TabletopGamepack) {
-  if (!isHost.value)
-    return
-  TtApp.spawnPack(pack)
-  showPackPicker.value = false
-  // Автоматически выбираем последнее добавленное поле для быстрой настройки
-  const fields = TtApp.state.session?.fields
-  if (fields && fields.length > 0) {
-    selectedFieldId.value = fields[fields.length - 1]!.instanceId
   }
 }
 
@@ -442,29 +401,6 @@ async function handleFramePaste(event: ClipboardEvent) {
   finally {
     framePasteBusy.value = false
   }
-}
-
-async function openEntityPicker() {
-  if (!isHost.value)
-    return
-  availablePacks.value = await tabletopDbService.getAllPacks()
-  showEntityPicker.value = !showEntityPicker.value
-  singleEntityChoice.value = ''
-}
-
-function handleSpawnSingleEntity() {
-  if (!isHost.value || !singleEntityChoice.value)
-    return
-  const [kind, packId, templateId] = singleEntityChoice.value.split('|')
-  const pack = availablePacks.value.find(item => item.id === packId)
-  if (!pack || !kind || !templateId)
-    return
-  if (kind === 'field')
-    TtApp.spawnSingleFieldFromPack(pack, templateId)
-  else
-    TtApp.spawnSingleChipFromPack(pack, templateId)
-  showEntityPicker.value = false
-  singleEntityChoice.value = ''
 }
 
 type EnvironmentPatch = Partial<Pick<TabletopSession, 'worldSize' | 'baseColor' | 'outColor' | 'lighting'>> & {
@@ -1406,45 +1342,10 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                 <div class="section-header">
                   <span class="settings-title">{{ t('tabletop.playing_fields') }}</span>
                   <div class="section-actions">
-                    <UiButton theme="tabletop" @click="openEntityPicker">
-                      {{ t('tabletop.show_entity') }}
-                    </UiButton>
-                    <UiButton theme="tabletop" @click="openPackPicker">
-                      {{ t('tabletop.pack') }}
+                    <UiButton theme="tabletop" @click="showAddEntitiesDialog = true">
+                      + {{ t('tabletop.add') }}
                     </UiButton>
                   </div>
-                </div>
-
-                <!-- Выбор одиночной сущности из сохранённых паков -->
-                <div v-if="showEntityPicker" class="pack-picker entity-picker-row">
-                  <UiSelect
-                    v-model="singleEntityChoice"
-                    theme="tabletop"
-                    :options="singleEntityOptions"
-                    :placeholder="t('tabletop.select_entity')"
-                  />
-                  <UiButton
-                    theme="tabletop"
-                    :disabled="!singleEntityChoice"
-                    @click="handleSpawnSingleEntity"
-                  >
-                    {{ t('tabletop.place') }}
-                  </UiButton>
-                </div>
-
-                <!-- Выпадающий список сохраненных паков -->
-                <div v-if="showPackPicker" class="pack-picker">
-                  <div v-if="availablePacks.length === 0" class="empty-hint">
-                    {{ t('tabletop.no_saved_packs') }}
-                  </div>
-                  <button
-                    v-for="pack in availablePacks"
-                    :key="pack.id"
-                    class="list-item"
-                    @click="handleSpawnPack(pack)"
-                  >
-                    {{ pack.name }} ({{ pack.sceneFields?.length ?? 0 }} {{ t('tabletop.fields') }} {{ pack.sceneChips?.length ?? 0 }} {{ t('tabletop.chips_2') }}
-                  </button>
                 </div>
 
                 <!-- Список полей на столе -->
@@ -1773,6 +1674,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <DicePanel v-if="gameInterfaceVisible" />
     <TabletopHelpPanel v-if="TtApp.state.session" />
     <ChipBattleInspector v-if="gameInterfaceVisible" />
+    <TabletopAddEntitiesDialog v-if="TtApp.state.session" v-model="showAddEntitiesDialog" />
     <FrameEditorDialog v-if="TtApp.state.session" />
     <FrameContentDialog v-if="TtApp.state.session" />
     <TabletopContextMenu />
@@ -2329,11 +2231,6 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   gap: var(--space-xs);
 }
 
-.entity-picker-row {
-  flex-direction: row;
-  align-items: center;
-}
-
 .settings-body {
   display: flex;
   flex-direction: column;
@@ -2394,7 +2291,6 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   cursor: pointer;
 }
 
-.pack-picker,
 .fields-list {
   display: flex;
   flex-direction: column;

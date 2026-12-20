@@ -798,6 +798,57 @@ describe('tabletop input controller', () => {
     controller.unbind()
   })
 
+  it('previews and spreads a held deck into a line layout', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    const items: ChipStackItem[] = Array.from({ length: 2 }, (_, index) => ({
+      name: `card-${index}`,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }))
+    host.state.session!.stacks.push(makeStack('deck', { items }))
+    host.state.selectedIds = ['deck']
+    host.state.ghostMove.active = true
+    vi.useFakeTimers()
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    canvas.dispatch('pointermove', createPointerEvent(0, 70, 50))
+    expect(host.startGhostMove).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(250)
+    expect(host.state.ghostMove.line?.active).toBe(true)
+    expect(host.state.ghostMove.line?.spreadStackId).toBe('deck')
+    expect(host.state.ghostMove.line?.placements.map(placement => placement.id)).toEqual(['deck:0', 'deck:1'])
+    canvas.dispatch('pointerup', createPointerEvent(0, 70, 50))
+
+    expect(host.commitGhostLineLayout).toHaveBeenCalledWith(expect.objectContaining({
+      spreadStackId: 'deck',
+      placements: [
+        {
+          id: 'deck:0',
+          x: 0,
+          y: 0,
+          rotation: 0,
+        },
+        {
+          id: 'deck:1',
+          x: 1,
+          y: 0,
+          rotation: 0,
+        },
+      ],
+    }))
+    controller.unbind()
+  })
+
   it('drags a player avatar individually without selecting it', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)

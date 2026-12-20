@@ -21,6 +21,8 @@ export interface GhostLinePreviewState {
   angleDeg: number
   step: number
   placements: LinePlacement[]
+  /** Если линия раскладывает содержимое одной стопки, это её instanceId. */
+  spreadStackId?: string
 }
 
 export interface GhostMoveState {

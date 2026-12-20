@@ -1,5 +1,7 @@
+import type { ChipStackItem } from '@/features/tabletop/types/session'
 import { describe, expect, it } from 'vitest'
-import { computeLineLayout, resolveStackHoldDirection, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
+import { computeLineLayout, getStackSpreadLayoutItems, resolveStackHoldDirection, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
+import { makeStack } from './fixtures'
 
 const items = [
   {
@@ -91,5 +93,48 @@ describe('gesture math', () => {
     })!
     expect(layout.step).toBe(2.1)
     expect(layout.placements.every(p => p.rotation === 270)).toBe(true)
+  })
+})
+
+describe('stack spread layout items', () => {
+  it('turns stack items into distinct line items using their own sizes', () => {
+    const items: ChipStackItem[] = [
+      {
+        name: 'a',
+        entityType: 'card',
+        config: { aspectW: 2, aspectH: 1, scale: 2 } as ChipStackItem['config'],
+        flippable: true,
+        canTakeToHand: true,
+        gmOnly: false,
+        teamId: null,
+      },
+      {
+        name: 'b',
+        entityType: 'card',
+        config: { aspectW: 2, aspectH: 1, scale: 2 } as ChipStackItem['config'],
+        flippable: true,
+        canTakeToHand: true,
+        gmOnly: false,
+        teamId: null,
+      },
+    ]
+    const stack = makeStack('deck', { items })
+    expect(getStackSpreadLayoutItems(stack)).toEqual([
+      {
+        id: 'deck:0',
+        width: 4,
+        height: 2,
+        zIndex: 0,
+      },
+      {
+        id: 'deck:1',
+        width: 4,
+        height: 2,
+        zIndex: 1,
+      },
+    ])
+    expect(getStackSpreadLayoutItems(makeStack('one', {
+      items: items.slice(0, 1),
+    }))).toEqual([])
   })
 })

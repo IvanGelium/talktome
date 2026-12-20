@@ -16,7 +16,7 @@ import { TabletopAnimationDirector } from '@/features/tabletop/engine/animationD
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
-import { getLineLayoutItems } from '@/features/tabletop/engine/gestureMath'
+import { getLineLayoutItems, stackSpreadPlacementId } from '@/features/tabletop/engine/gestureMath'
 import { isHostRandomRequest, resolveHostRandomRequest } from '@/features/tabletop/engine/hostIntents'
 import { ARTIST_KEYBINDINGS, DEFAULT_KEYBINDINGS } from '@/features/tabletop/engine/hotkeys'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
@@ -1763,6 +1763,9 @@ class TabletopApplication {
           },
           path: gm.line?.active ? null : gm.path,
           placements: gm.line?.active ? gm.line.placements : null,
+          stackSpreadId: gm.line?.active
+            ? (gm.line.spreadStackId ?? null)
+            : null,
         },
       )
     }
@@ -1923,10 +1926,10 @@ class TabletopApplication {
     })
   }
 
-  spawnPack(pack: TabletopGamepack) {
+  async spawnPack(pack: TabletopGamepack): Promise<boolean> {
     const session = this.state.session
     if (!session)
-      return
+      return false
 
     // 1. Вычисляем общий размер (Bounding Box) сцены пака
     let minX = Infinity
@@ -2111,7 +2114,7 @@ class TabletopApplication {
       }
     }
 
-    void this.dispatch({
+    const applied = await this.dispatch({
       type: 'spawn_pack_entities',
       teams: createdTeams,
       fields: spawnedFields,
@@ -2122,6 +2125,7 @@ class TabletopApplication {
         instanceId: packInstanceId,
         packId: pack.id,
         name: pack.name,
+        addedKind: 'pack',
         restrictToTeams: Boolean(pack.restrictToTeams),
         teamIds: [
           ...new Set(teamIdMap.values()),
@@ -2131,20 +2135,22 @@ class TabletopApplication {
         ? JSON.parse(JSON.stringify(pack.dicePresets))
         : undefined,
     })
+    return Boolean(applied)
   }
 
-  spawnSingleFieldFromPack(pack: TabletopGamepack, templateId: string): void {
+  async spawnSingleFieldFromPack(pack: TabletopGamepack, templateId: string): Promise<boolean> {
     const session = this.state.session
     const template = pack.fieldTemplates.find(item => item.id === templateId)
     if (!session || !template)
-      return
+      return false
+    const packInstanceId = crypto.randomUUID()
     const size = {
       x: Math.max(1, Math.round(template.defaultSize.x)),
       y: Math.max(1, Math.round(template.defaultSize.y)),
     }
     const field: PlacedField = {
       instanceId: crypto.randomUUID(),
-      packInstanceId: '',
+      packInstanceId,
       name: template.name,
       fieldAssetKey: template.fieldAssetKey,
       patternType: template.patternType,
@@ -2160,29 +2166,40 @@ class TabletopApplication {
       zIndex: session.fields.reduce((max, item) => Math.max(max, item.zIndex), -1) + 1,
       locked: false,
     }
-    void this.dispatch({
+    const applied = await this.dispatch({
       type: 'spawn_pack_entities',
       teams: [],
       fields: [field],
       chips: [],
       stacks: [],
-    }).then((applied) => {
-      if (applied)
-        this.state.selectedIds = [field.instanceId]
+      spawnedPack: {
+        instanceId: packInstanceId,
+        packId: pack.id,
+        name: template.name,
+        restrictToTeams: false,
+        teamIds: [],
+        addedKind: 'field',
+        templateId: template.id,
+        templateKind: template.patternType,
+      },
     })
+    if (applied)
+      this.state.selectedIds = [field.instanceId]
+    return Boolean(applied)
   }
 
-  spawnSingleChipFromPack(pack: TabletopGamepack, templateId: string): void {
+  async spawnSingleChipFromPack(pack: TabletopGamepack, templateId: string): Promise<boolean> {
     const session = this.state.session
     const template = pack.chips.find(item => item.id === templateId)
     if (!session || !template)
-      return
+      return false
+    const packInstanceId = crypto.randomUUID()
     const backTpl = template.flippable && template.backId
       ? pack.chipBacks.find(item => item.id === template.backId)
       : undefined
     const chip: PlacedChip = {
       instanceId: crypto.randomUUID(),
-      packInstanceId: '',
+      packInstanceId,
       name: template.name,
       entityType: template.entityType ?? 'chip',
       kind: template.kind,
@@ -2200,16 +2217,26 @@ class TabletopApplication {
       recommendedHandSize: template.recommendedHandSize,
       teamId: null,
     }
-    void this.dispatch({
+    const applied = await this.dispatch({
       type: 'spawn_pack_entities',
       teams: [],
       fields: [],
       chips: [chip],
       stacks: [],
-    }).then((applied) => {
-      if (applied)
-        this.state.selectedIds = [chip.instanceId]
+      spawnedPack: {
+        instanceId: packInstanceId,
+        packId: pack.id,
+        name: template.name,
+        restrictToTeams: false,
+        teamIds: [],
+        addedKind: template.entityType ?? 'chip',
+        templateId: template.id,
+        templateKind: template.kind,
+      },
     })
+    if (applied)
+      this.state.selectedIds = [chip.instanceId]
+    return Boolean(applied)
   }
 
   createFrame(): void {
@@ -2652,6 +2679,10 @@ class TabletopApplication {
   }
 
   commitGhostLineLayout = (layout: LineLayout) => {
+    if (layout.spreadStackId) {
+      this.commitGhostStackSpread(layout, layout.spreadStackId)
+      return
+    }
     const session = this.state.session
     const gm = this.state.ghostMove
     if (!session || !gm.active || !gm.line || layout.placements.length === 0)
@@ -2701,6 +2732,50 @@ class TabletopApplication {
         lineOrder: layout.placements.map(placement => placement.id),
       })
     }
+    this.cancelGhostMove()
+    if (this.state.selectedIds.length === 1)
+      this.state.selectedIds = []
+  }
+
+  private commitGhostStackSpread = (layout: LineLayout, stackId: string): void => {
+    const session = this.state.session
+    const gm = this.state.ghostMove
+    if (!session || !gm.active || !gm.line)
+      return
+    const stack = session.stacks.find(item => item.instanceId === stackId)
+    if (!stack || stack.items.length < 2 || layout.placements.length !== stack.items.length)
+      return
+    const placementById = new Map(layout.placements.map(placement => [placement.id, placement]))
+    let maxChipZ = session.chips.reduce((max, chip) => Math.max(max, chip.zIndex), -1)
+    const chips: PlacedChip[] = []
+    for (const [index, item] of stack.items.entries()) {
+      const placement = placementById.get(stackSpreadPlacementId(stack.instanceId, index))
+      if (!placement)
+        return
+      maxChipZ += 1
+      chips.push({
+        instanceId: crypto.randomUUID(),
+        packInstanceId: item.packInstanceId ?? stack.packInstanceId,
+        name: item.name,
+        entityType: item.entityType,
+        kind: stack.kind,
+        config: JSON.parse(JSON.stringify(item.config)),
+        backConfig: item.backConfig
+          ? JSON.parse(JSON.stringify(item.backConfig))
+          : undefined,
+        flippable: item.flippable,
+        isFlipped: stack.isFlipped,
+        worldPos: { x: placement.x, y: placement.y },
+        rotation: placement.rotation,
+        zIndex: maxChipZ,
+        gmOnly: item.gmOnly,
+        canTakeToHand: item.canTakeToHand,
+        recommendedHandSize: item.recommendedHandSize,
+        teamId: item.teamId,
+        label: item.label,
+      })
+    }
+    void this.dispatch({ type: 'ungroup_stack', stackId: stack.instanceId, chips })
     this.cancelGhostMove()
     if (this.state.selectedIds.length === 1)
       this.state.selectedIds = []

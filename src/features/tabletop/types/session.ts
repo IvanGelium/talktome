@@ -352,12 +352,20 @@ export interface TabletopSession {
   drawingAssetKey: string | null // ключ слепка слоя рисовалки в media-db
 }
 
+export type AddedEntityKind = 'pack' | EntityCategory
+
 export interface SpawnedPack {
   instanceId: string
   packId: string
   name: string
   restrictToTeams: boolean
   teamIds: string[]
+  /** Что было добавлено через диалог добавления: пак целиком или отдельная сущность. */
+  addedKind?: AddedEntityKind
+  /** id шаблона пака для сброса одиночной добавленной сущности. */
+  templateId?: string
+  /** kind шаблона для показа в списке. */
+  templateKind?: string
 }
 
 export interface ChipStackItem {
