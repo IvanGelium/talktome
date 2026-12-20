@@ -383,6 +383,101 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask, float
 }
 `
 
+const BACKGROUND_GLSL = `
+uniform vec2 u_worldSize;
+uniform vec3 u_outColor;
+uniform int u_lightCount;
+uniform vec3 u_lightColors[3];
+uniform vec2 u_lightPositions[3];
+uniform float u_lightHeights[3];
+uniform float u_lightPowers[3];
+
+const float BACKGROUND_AO_WIDTH = 4.0;
+const float BACKGROUND_DARK = 0.45;
+const float BACKGROUND_LIGHT_GAIN = 0.085;
+
+vec3 backgroundWorldColor(vec2 worldPos) {
+  vec2 outside = max(max(-worldPos, worldPos - u_worldSize), vec2(0.0));
+  float dist = length(outside);
+  float ao = 1.0 - smoothstep(0.0, BACKGROUND_AO_WIDTH, dist);
+  vec3 base = u_outColor * mix(1.0, BACKGROUND_DARK, ao);
+  vec3 glow = vec3(0.0);
+  for (int i = 0; i < 3; i++) {
+    if (i >= u_lightCount) break;
+    float radius = max(2.0, u_lightHeights[i] * 1.9);
+    float falloff = clamp(1.0 - length(worldPos - u_lightPositions[i]) / radius, 0.0, 1.0);
+    falloff *= falloff;
+    glow += u_lightColors[i] * (u_lightPowers[i] * falloff * BACKGROUND_LIGHT_GAIN);
+  }
+  return base + glow;
+}
+`
+
+const BACKGROUND_VS = `#version 300 es
+layout(location = 0) in vec2 a_pos;
+
+uniform vec2 u_resolution;
+uniform vec2 u_camPos;
+uniform float u_camZoom;
+uniform float u_camRot;
+
+out vec2 v_worldPos;
+
+void main() {
+  vec2 rotated = vec2(
+    (a_pos.x * 2.0 - 1.0) * u_resolution.x * 0.5 / u_camZoom,
+    -(a_pos.y * 2.0 - 1.0) * u_resolution.y * 0.5 / u_camZoom
+  );
+  float c = cos(u_camRot);
+  float s = sin(u_camRot);
+  vec2 rel = vec2(rotated.x * c + rotated.y * s, -rotated.x * s + rotated.y * c);
+  v_worldPos = u_camPos + rel;
+  gl_Position = vec4(a_pos.x * 2.0 - 1.0, a_pos.y * 2.0 - 1.0, 0.0, 1.0);
+}
+`
+
+const BACKGROUND_FS = `#version 300 es
+precision highp float;
+
+in vec2 v_worldPos;
+${BACKGROUND_GLSL}
+
+out vec4 outColor;
+
+void main() {
+  outColor = vec4(min(backgroundWorldColor(v_worldPos), vec3(1.0)), 1.0);
+}
+`
+
+const STAGING_FOG_FS = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+in vec2 v_worldPos;
+in vec2 v_shadowUV;
+${BACKGROUND_GLSL}
+uniform sampler2D u_detail;
+uniform float u_time;
+uniform float u_axis;
+
+out vec4 outColor;
+
+void main() {
+  vec3 bg = backgroundWorldColor(v_worldPos);
+  vec2 p = v_worldPos / 5.0;
+  float n1 = textureLod(u_detail, p + vec2(u_time * 0.015, u_time * 0.006), 3.0).g;
+  float n2 = textureLod(u_detail, p * 2.1 + vec2(-u_time * 0.012, u_time * 0.01), 2.5).b;
+  float n = clamp(n1 * 0.65 + n2 * 0.35, 0.0, 1.0);
+  float edgeCoord = mix(v_uv.x, v_uv.y, u_axis);
+  float fade = 1.0 - smoothstep(0.15, 0.95, edgeCoord + (n - 0.5) * 0.35);
+  float wisps = smoothstep(0.3, 0.8, n);
+  vec3 fogColor = u_outColor + vec3(0.09, 0.077, 0.064) * (0.45 + 0.55 * n);
+  vec3 color = mix(bg, fogColor, clamp(fade * (0.55 + 0.45 * wisps), 0.0, 1.0));
+  // Фон и туман одинаково непрозрачны: содержимое staging для игрока не видно.
+  outColor = vec4(color, 1.0);
+}
+`
+
 const SURFACE_FIELD_FS = `#version 300 es
 precision highp float;
 
@@ -712,6 +807,37 @@ interface ShadowSampleUniforms {
   u_tex: WebGLUniformLocation | null
 }
 
+interface BackgroundUniforms {
+  u_resolution: WebGLUniformLocation | null
+  u_camPos: WebGLUniformLocation | null
+  u_camZoom: WebGLUniformLocation | null
+  u_camRot: WebGLUniformLocation | null
+  u_worldSize: WebGLUniformLocation | null
+  u_outColor: WebGLUniformLocation | null
+  u_lightCount: WebGLUniformLocation | null
+  u_lightColors: WebGLUniformLocation | null
+  u_lightPositions: WebGLUniformLocation | null
+  u_lightHeights: WebGLUniformLocation | null
+  u_lightPowers: WebGLUniformLocation | null
+}
+
+interface StagingFogUniforms extends BackgroundUniforms {
+  u_rectPos: WebGLUniformLocation | null
+  u_rectSize: WebGLUniformLocation | null
+  u_rectRot: WebGLUniformLocation | null
+  u_detail: WebGLUniformLocation | null
+  u_time: WebGLUniformLocation | null
+  u_axis: WebGLUniformLocation | null
+}
+
+interface LightFrame {
+  count: number
+  colors: Float32Array
+  positions: Float32Array
+  heights: Float32Array
+  powers: Float32Array
+}
+
 interface SurfaceFieldUniforms extends FieldUniforms, SurfaceLightUniforms {
   u_stampMask: WebGLUniformLocation | null
   u_hasStampMask: WebGLUniformLocation | null
@@ -816,6 +942,8 @@ export class GraphicsContext {
   private surfaceFieldProgram: WebGLProgram
   private surfaceSolidProgram: WebGLProgram
   private shadowSampleProgram: WebGLProgram
+  private backgroundProgram: WebGLProgram
+  private stagingFogProgram: WebGLProgram
   private quadVao: WebGLVertexArrayObject
   private solidUniforms: SolidUniforms
   private fieldUniforms: FieldUniforms
@@ -823,6 +951,8 @@ export class GraphicsContext {
   private surfaceFieldUniforms: SurfaceFieldUniforms
   private surfaceSolidUniforms: SurfaceSolidUniforms
   private shadowSampleUniforms: ShadowSampleUniforms
+  private backgroundUniforms: BackgroundUniforms
+  private stagingFogUniforms: StagingFogUniforms
 
   private textures = new Map<string, CachedTexture>()
   private loadingKeys = new Set<string>()
@@ -859,6 +989,8 @@ export class GraphicsContext {
     this.surfaceFieldProgram = this.createProgram(SURFACE_FIELD_VS, SURFACE_FIELD_FS)
     this.surfaceSolidProgram = this.createProgram(SURFACE_SOLID_VS, SURFACE_SOLID_FS)
     this.shadowSampleProgram = this.createProgram(SHADOW_SAMPLE_VS, SHADOW_SAMPLE_FS)
+    this.backgroundProgram = this.createProgram(BACKGROUND_VS, BACKGROUND_FS)
+    this.stagingFogProgram = this.createProgram(SURFACE_SOLID_VS, STAGING_FOG_FS)
     this.quadVao = this.createQuadVao()
 
     this.solidUniforms = {
@@ -912,6 +1044,8 @@ export class GraphicsContext {
     this.surfaceFieldUniforms = this.createSurfaceFieldUniforms()
     this.surfaceSolidUniforms = this.createSurfaceSolidUniforms()
     this.shadowSampleUniforms = this.createShadowSampleUniforms()
+    this.backgroundUniforms = this.createBackgroundUniforms()
+    this.stagingFogUniforms = this.createStagingFogUniforms()
     this.materialDetailTexture = this.createMaterialDetailTexture()
   }
 
@@ -1014,6 +1148,50 @@ export class GraphicsContext {
     }
   }
 
+  private createBackgroundUniforms(): BackgroundUniforms {
+    const { gl } = this
+    const program = this.backgroundProgram
+    const loc = (name: string) => gl.getUniformLocation(program, name)
+    return {
+      u_resolution: loc('u_resolution'),
+      u_camPos: loc('u_camPos'),
+      u_camZoom: loc('u_camZoom'),
+      u_camRot: loc('u_camRot'),
+      u_worldSize: loc('u_worldSize'),
+      u_outColor: loc('u_outColor'),
+      u_lightCount: loc('u_lightCount'),
+      u_lightColors: loc('u_lightColors[0]'),
+      u_lightPositions: loc('u_lightPositions[0]'),
+      u_lightHeights: loc('u_lightHeights[0]'),
+      u_lightPowers: loc('u_lightPowers[0]'),
+    }
+  }
+
+  private createStagingFogUniforms(): StagingFogUniforms {
+    const { gl } = this
+    const program = this.stagingFogProgram
+    const loc = (name: string) => gl.getUniformLocation(program, name)
+    return {
+      u_resolution: loc('u_resolution'),
+      u_camPos: loc('u_camPos'),
+      u_camZoom: loc('u_camZoom'),
+      u_camRot: loc('u_camRot'),
+      u_rectPos: loc('u_rectPos'),
+      u_rectSize: loc('u_rectSize'),
+      u_rectRot: loc('u_rectRot'),
+      u_worldSize: loc('u_worldSize'),
+      u_outColor: loc('u_outColor'),
+      u_lightCount: loc('u_lightCount'),
+      u_lightColors: loc('u_lightColors[0]'),
+      u_lightPositions: loc('u_lightPositions[0]'),
+      u_lightHeights: loc('u_lightHeights[0]'),
+      u_lightPowers: loc('u_lightPowers[0]'),
+      u_detail: loc('u_detail'),
+      u_time: loc('u_time'),
+      u_axis: loc('u_axis'),
+    }
+  }
+
   private createMaterialDetailTexture(): WebGLTexture {
     const { gl } = this
     const data = createMaterialDetailTexture()
@@ -1071,6 +1249,7 @@ export class GraphicsContext {
     // Свет на поверхностях: shadow-маски нужны до отрисовки сцены, потому что
     // surface-шейдеры сэмплируют их сами.
     if (lightingEnabled) {
+      this.renderBackground(session, camera, cssWidth, cssHeight)
       this.renderShadowMasks(session, animation)
       this.applySurfaceLighting(session, camera, cssWidth, cssHeight)
     }
@@ -1286,7 +1465,38 @@ export class GraphicsContext {
     }
   }
 
-  /** Непрозрачная заливка staging-полосы поверх всего — только для не-мастера. */
+  /** Фоновый градиент: AO-кольцо у стола и слабые вклады ламп. Только при включённом свете. */
+  renderBackground(
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+  ): void {
+    const { gl } = this
+    const u = this.backgroundUniforms
+    const frame = this.getLightFrame(session)
+    const [r, g, b] = hexToRgba(session.outColor)
+    const blendWasEnabled = gl.isEnabled(gl.BLEND)
+    gl.useProgram(this.backgroundProgram)
+    gl.bindVertexArray(this.quadVao)
+    gl.uniform2f(u.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(u.u_camPos, camera.x, camera.y)
+    gl.uniform1f(u.u_camZoom, camera.zoom)
+    gl.uniform1f(u.u_camRot, camera.rotation)
+    gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
+    gl.uniform3f(u.u_outColor, r, g, b)
+    gl.uniform1i(u.u_lightCount, frame.count)
+    gl.uniform3fv(u.u_lightColors, frame.colors)
+    gl.uniform2fv(u.u_lightPositions, frame.positions)
+    gl.uniform1fv(u.u_lightHeights, frame.heights)
+    gl.uniform1fv(u.u_lightPowers, frame.powers)
+    gl.disable(gl.BLEND)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    if (blendWasEnabled)
+      gl.enable(gl.BLEND)
+  }
+
+  /** Непрозрачный туман staging-полосы поверх всего — только для не-мастера. */
   renderStagingMask(
     session: TabletopSession,
     camera: Camera2D,
@@ -1296,19 +1506,57 @@ export class GraphicsContext {
     const rect = getStagingRect(session)
     if (!rect)
       return
+    const config = normalizeStagingConfig(session.staging)
     const { gl } = this
+    if (!session.lighting.enabled) {
+      const blendWasEnabled = gl.isEnabled(gl.BLEND)
+      gl.useProgram(this.solidProgram)
+      gl.bindVertexArray(this.quadVao)
+      gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
+      gl.uniform2f(this.solidUniforms.u_rectPos, rect.x, rect.y)
+      gl.uniform2f(this.solidUniforms.u_rectSize, rect.width, rect.height)
+      gl.uniform1f(this.solidUniforms.u_rectRot, 0)
+      gl.uniform1i(this.solidUniforms.u_shape, 0)
+      gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(session.outColor))
+      gl.disable(gl.BLEND)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      if (blendWasEnabled)
+        gl.enable(gl.BLEND)
+      return
+    }
+    const u = this.stagingFogUniforms
+    const frame = this.getLightFrame(session)
+    const [r, g, b] = hexToRgba(session.outColor)
     const blendWasEnabled = gl.isEnabled(gl.BLEND)
-    gl.useProgram(this.solidProgram)
+    gl.useProgram(this.stagingFogProgram)
     gl.bindVertexArray(this.quadVao)
-    gl.uniform2f(this.solidUniforms.u_resolution, cssWidth, cssHeight)
-    gl.uniform2f(this.solidUniforms.u_camPos, camera.x, camera.y)
-    gl.uniform1f(this.solidUniforms.u_camZoom, camera.zoom)
-    gl.uniform1f(this.solidUniforms.u_camRot, camera.rotation)
-    gl.uniform2f(this.solidUniforms.u_rectPos, rect.x, rect.y)
-    gl.uniform2f(this.solidUniforms.u_rectSize, rect.width, rect.height)
-    gl.uniform1f(this.solidUniforms.u_rectRot, 0)
-    gl.uniform1i(this.solidUniforms.u_shape, 0)
-    gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(session.outColor))
+    gl.uniform2f(u.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(u.u_camPos, camera.x, camera.y)
+    gl.uniform1f(u.u_camZoom, camera.zoom)
+    gl.uniform1f(u.u_camRot, camera.rotation)
+    gl.uniform2f(u.u_rectPos, rect.x, rect.y)
+    gl.uniform2f(u.u_rectSize, rect.width, rect.height)
+    gl.uniform1f(u.u_rectRot, 0)
+    gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
+    gl.uniform3f(u.u_outColor, r, g, b)
+    gl.uniform1i(u.u_lightCount, frame.count)
+    gl.uniform3fv(u.u_lightColors, frame.colors)
+    gl.uniform2fv(u.u_lightPositions, frame.positions)
+    gl.uniform1fv(u.u_lightHeights, frame.heights)
+    gl.uniform1fv(u.u_lightPowers, frame.powers)
+    const time = Math.floor(performance.now() / LIGHT_FLICKER_REFRESH_MS)
+      * LIGHT_FLICKER_REFRESH_MS / 1000
+    gl.uniform1f(u.u_time, time)
+    gl.uniform1f(u.u_axis, config.axis === 'y'
+      ? 1
+      : 0)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, this.materialDetailTexture)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.uniform1i(u.u_detail, 2)
     gl.disable(gl.BLEND)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     if (blendWasEnabled)
@@ -1851,19 +2099,11 @@ export class GraphicsContext {
     gl.uniform1f(this.surfaceFieldUniforms.u_camRot, camera.rotation)
   }
 
-  private applySurfaceLighting(
-    session: TabletopSession,
-    camera: Camera2D,
-    cssWidth: number,
-    cssHeight: number,
-  ) {
-    const { gl } = this
-    const lighting = session.lighting
-    const activeLights = lighting.lights
+  private getLightFrame(session: TabletopSession): LightFrame {
+    const activeLights = session.lighting.lights
       .filter(light => light.enabled && light.power > 0)
       .slice(0, TABLETOP_MAX_LIGHTS)
     const count = activeLights.length
-
     const colors = new Float32Array(TABLETOP_MAX_LIGHTS * 3)
     const positions = new Float32Array(TABLETOP_MAX_LIGHTS * 2)
     const heights = new Float32Array(TABLETOP_MAX_LIGHTS)
@@ -1884,15 +2124,33 @@ export class GraphicsContext {
       heights[i] = light.height
       powers[i] = light.power / 100
     }
+    return {
+      count,
+      colors,
+      positions,
+      heights,
+      powers,
+    }
+  }
+
+  private applySurfaceLighting(
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+  ) {
+    const { gl } = this
+    const lighting = session.lighting
+    const frame = this.getLightFrame(session)
 
     const applyLights = (u: SurfaceLightUniforms): void => {
       gl.uniform1i(u.u_shadowA, 1)
       gl.uniform1i(u.u_detail, 2)
-      gl.uniform1i(u.u_lightCount, count)
-      gl.uniform3fv(u.u_lightColors, colors)
-      gl.uniform2fv(u.u_lightPositions, positions)
-      gl.uniform1fv(u.u_lightHeights, heights)
-      gl.uniform1fv(u.u_lightPowers, powers)
+      gl.uniform1i(u.u_lightCount, frame.count)
+      gl.uniform3fv(u.u_lightColors, frame.colors)
+      gl.uniform2fv(u.u_lightPositions, frame.positions)
+      gl.uniform1fv(u.u_lightHeights, frame.heights)
+      gl.uniform1fv(u.u_lightPowers, frame.powers)
       gl.uniform1f(u.u_ambient, lighting.ambient / 100)
       gl.uniform1f(u.u_exposure, LIGHTING_EXPOSURE)
       gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
@@ -2771,6 +3029,8 @@ export class GraphicsContext {
     this.gl.deleteProgram(this.surfaceFieldProgram)
     this.gl.deleteProgram(this.surfaceSolidProgram)
     this.gl.deleteProgram(this.shadowSampleProgram)
+    this.gl.deleteProgram(this.backgroundProgram)
+    this.gl.deleteProgram(this.stagingFogProgram)
     for (const item of this.bakedChips.values()) {
       this.gl.deleteTexture(item.texture)
       if (item.stampMask)

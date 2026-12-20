@@ -42,7 +42,7 @@ import {
 import { normalizeStagingConfig } from '@/features/tabletop/model/staging'
 import { t } from '@/i18n'
 import { assetVersions, mediaDbService } from '@/services/db/mediaDb'
-import { getEffectiveRenderDpr } from './renderBudget'
+import { getEffectiveRenderDpr, RENDER_DPR_CAP } from './renderBudget'
 import { GraphicsContext } from './renderer'
 
 const FRAME_IMAGE_MAX_TEXTURE_SIDE = 2048
@@ -1544,13 +1544,17 @@ class TabletopApplication {
       this.lastTime = now
 
       this.game_update(dt)
-      const animatedLighting = hasAnimatedLighting(this.state.session?.lighting)
-      const lightingFrameDue = animatedLighting
+      const session = this.state.session
+      const animatedLighting = hasAnimatedLighting(session?.lighting)
+      const stagingFogActive = Boolean(session?.staging?.enabled)
+        && Boolean(session?.lighting?.enabled)
+        && session?.hostPeerId !== this.state.localPeerId
+      const animationFrameDue = (animatedLighting || stagingFogActive)
         && now - this.lastLightingRenderAt >= LIGHT_FLICKER_REFRESH_MS
       if (
         this.renderDirty
         || this.animations.hasActive()
-        || lightingFrameDue
+        || animationFrameDue
       ) {
         this.render_update()
         this.renderDirty = false
@@ -1609,10 +1613,15 @@ class TabletopApplication {
     const rect = this.canvas.getBoundingClientRect()
     this.viewportWidth = rect.width
     this.viewportHeight = rect.height
+    const devicePixelRatio = window.devicePixelRatio || 1
+    const hasDrawing = this.state.session.drawing.operations.some(operation => !operation.undone)
+      || this.state.activeTool === 'paint'
     this.gfx.resize(
       rect.width,
       rect.height,
-      getEffectiveRenderDpr(rect.width, rect.height, window.devicePixelRatio || 1),
+      hasDrawing
+        ? Math.min(devicePixelRatio, RENDER_DPR_CAP)
+        : getEffectiveRenderDpr(rect.width, rect.height, devicePixelRatio),
     )
     const animationFrame = this.animations.getFrame()
     if (this.state.ghostMove.active) {
