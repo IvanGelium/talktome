@@ -297,7 +297,9 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   ход/раунд/внутриигровое время, «Закончить ход» владельцу текущего героя,
   мастеру «Следующий ход» (когда ход не его героя/не-героя), «Настройка боя»,
   «Завершить бой». `TabletopBattleDrawer.vue` — правый drawer мастера: HTML5
-  drag-n-drop переупорядочивание, добавить/убрать фишки, секунды раунда.
+  drag-n-drop переупорядочивание, добавить только выделенные на столе фишки
+  (`getBattleAddableChipIds`), убрать фишки, секунды раунда и «Пропустить ход»
+  (мастер передаёт ход следующему, даже если ход чужого героя).
   `TabletopChipPortrait.vue` рисует SVG-портрет через `buildChipSideSvg`;
   renderer подсвечивает `battleTurnChipId` и `battleHoverChipId` (в paint
   подсветка отключена), app state: `battleHoveredChipId`,
@@ -310,8 +312,8 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   комплекта). Команды `chip_kit_create` (мастер; name + выбранные chipIds),
   `chip_kit_delete`, `chip_kit_spawn` (мастер; kitId + готовые chips).
   UI: `TabletopChipKitsDialog.vue` — кнопка «Комплекты» в топбаре мастера;
-  сохранение выделенных фишек, список, «Заспавнить» (TtApp.spawnChipKit),
-  удалить.
+  широкая модалка (`UiDialog` prop `width`), сохранение выделенных фишек,
+  список, «Заспавнить» (TtApp.spawnChipKit), удалить.
 - Таймеры: общий `TabletopSession.timers?: TabletopTimer[]`, чистый модуль
   `model/timers.ts` (normal/hidden/flip/chess/cyclic), команды
   `timer_create` / `timer_action` / `timer_delete` / `timer_tick`. Создание и

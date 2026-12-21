@@ -58,6 +58,7 @@ function kitChipNames(kit: { chips: Array<{ name: string, heroName?: string }> }
     v-if="isHost"
     v-model="open"
     theme="tabletop"
+    width="min(780px, 94vw)"
     :title="t('tabletop.chip_kits')"
   >
     <div class="kits">
@@ -123,7 +124,7 @@ function kitChipNames(kit: { chips: Array<{ name: string, heroName?: string }> }
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: min(560px, 88vw);
+  width: 100%;
   color: var(--tt-text);
 }
 

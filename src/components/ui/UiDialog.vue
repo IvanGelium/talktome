@@ -1,5 +1,5 @@
 <script setup vapor lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 
 const props = withDefaults(
   defineProps<{
@@ -8,6 +8,8 @@ const props = withDefaults(
     theme?: 'app' | 'tabletop'
     x?: number
     y?: number
+    /** Необязательная ширина модалки (CSS width). */
+    width?: string
   }>(),
   {
     mode: 'modal',
@@ -16,6 +18,19 @@ const props = withDefaults(
 )
 
 const isOpen = defineModel<boolean>({ required: true })
+
+const dialogStyle = computed<Record<string, string> | undefined>(() => {
+  const style: Record<string, string> = {}
+  if (props.mode === 'popup' && props.x !== undefined && props.y !== undefined) {
+    style.left = `${props.x}px`
+    style.top = `${props.y}px`
+  }
+  if (props.width)
+    style.width = props.width
+  return Object.keys(style).length > 0
+    ? style
+    : undefined
+})
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
 
@@ -79,7 +94,7 @@ function onBackdropClick(e: MouseEvent) {
     ref="dialogRef"
     class="ui-dialog"
     :class="[`ui-dialog--${mode}`, { 'ui-dialog--tabletop': props.theme === 'tabletop' }]"
-    :style="mode === 'popup' && x !== undefined && y !== undefined ? { left: `${x}px`, top: `${y}px` } : undefined"
+    :style="dialogStyle"
     @close="close"
     @click="onBackdropClick"
   >

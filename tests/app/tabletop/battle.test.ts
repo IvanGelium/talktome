@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { applyCommandToSession } from '@/features/tabletop/engine/commands'
-import { advanceBattleTurn, createBattle, getBattleTurnNumber, setBattleCombatants } from '@/features/tabletop/model/battle'
+import { advanceBattleTurn, createBattle, getBattleAddableChipIds, getBattleTurnNumber, setBattleCombatants } from '@/features/tabletop/model/battle'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { makeChip } from './fixtures'
 
@@ -117,6 +117,15 @@ describe('battle tracker', () => {
     applyCommandToSession(session, { type: 'battle_end' })
     expect(session.battle).toBeNull()
     expect(validateTabletopCommand(session, 'host', { type: 'battle_end' })).toBeTruthy()
+  })
+
+  it('offers only selected chips that are not already in the battle for adding', () => {
+    const session = createDefaultSession('host')
+    session.chips.push(makeChip('hero'), makeChip('enemy'), makeChip('unselected'))
+    const battle = createBattle(['hero'])
+    expect(getBattleAddableChipIds(session, battle, ['hero', 'enemy'])).toEqual(['enemy'])
+    expect(getBattleAddableChipIds(session, battle, ['hero'])).toEqual([])
+    expect(getBattleAddableChipIds(session, battle, [])).toEqual([])
   })
 
   it('advances and reorders pure battle state deterministically', () => {

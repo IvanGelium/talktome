@@ -80,3 +80,15 @@ export function formatBattleTime(totalSeconds: number): string {
     return `${hours}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`
   return `${minutes}:${String(rest).padStart(2, '0')}`
 }
+
+export function getBattleAddableChipIds(
+  session: TabletopSession,
+  battle: TabletopBattle,
+  selectedIds: string[],
+): string[] {
+  const selected = new Set(selectedIds)
+  const combatants = new Set(battle.combatantChipIds)
+  return session.chips
+    .filter(chip => selected.has(chip.instanceId) && !combatants.has(chip.instanceId))
+    .map(chip => chip.instanceId)
+}

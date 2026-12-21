@@ -1,7 +1,7 @@
 <script setup vapor lang="ts">
 import { computed, ref } from 'vue'
 import { TtApp } from '@/features/tabletop/engine/app'
-import { BATTLE_MAX_ROUND_SECONDS, BATTLE_MIN_ROUND_SECONDS } from '@/features/tabletop/model/battle'
+import { BATTLE_MAX_ROUND_SECONDS, BATTLE_MIN_ROUND_SECONDS, getBattleAddableChipIds } from '@/features/tabletop/model/battle'
 import { getHeroDisplayName } from '@/features/tabletop/model/heroChips'
 import { t } from '@/i18n'
 import TabletopChipPortrait from './TabletopChipPortrait.vue'
@@ -30,12 +30,17 @@ const availableChips = computed(() => {
   const currentBattle = battle.value
   if (!currentSession || !currentBattle)
     return []
-  const combatantIds = new Set(currentBattle.combatantChipIds)
-  return currentSession.chips.filter(chip => !combatantIds.has(chip.instanceId))
+  const ids = new Set(getBattleAddableChipIds(currentSession, currentBattle, TtApp.state.selectedIds))
+  return currentSession.chips.filter(chip => ids.has(chip.instanceId))
 })
 
 async function setCombatantIds(chipIds: string[]) {
   await TtApp.dispatch({ type: 'battle_set_combatants', chipIds })
+}
+
+async function skipTurn() {
+  if ((battle.value?.combatantChipIds.length ?? 0) > 0)
+    await TtApp.dispatch({ type: 'battle_next_turn' })
 }
 
 async function addChip(chipId: string) {
@@ -150,6 +155,17 @@ function closeDrawer() {
       <p class="battle-drawer__caption">
         {{ t('tabletop.battle_round_hint') }}
       </p>
+      <div class="battle-drawer__skip-row">
+        <button
+          type="button"
+          class="battle-drawer__skip"
+          :disabled="combatants.length === 0"
+          @click="skipTurn"
+        >
+          {{ t('tabletop.battle_skip_turn') }}
+        </button>
+        <span class="battle-drawer__caption">{{ t('tabletop.battle_skip_turn_hint') }}</span>
+      </div>
 
       <section class="battle-drawer__section">
         <div class="battle-drawer__section-title">
@@ -199,11 +215,11 @@ function closeDrawer() {
 
       <section class="battle-drawer__section">
         <div class="battle-drawer__section-title">
-          <span>{{ t('tabletop.battle_add_chips') }}</span>
+          <span>{{ t('tabletop.battle_add_selected_chips') }}</span>
           <span>{{ availableChips.length }}</span>
         </div>
         <div v-if="availableChips.length === 0" class="battle-drawer__empty">
-          {{ t('tabletop.battle_no_available_chips') }}
+          {{ t('tabletop.battle_select_chips_to_add') }}
         </div>
         <div v-else class="battle-picker">
           <button
@@ -324,6 +340,38 @@ function closeDrawer() {
   background-color: var(--tt-bg);
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-sm);
+}
+
+.battle-drawer__skip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.battle-drawer__skip {
+  flex: none;
+  padding: 4px 9px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background-color: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.battle-drawer__skip:hover:not(:disabled) {
+  border-color: var(--tt-accent);
+  background-color: var(--tt-surface-hover);
+}
+
+.battle-drawer__skip:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .battle-drawer__section {
