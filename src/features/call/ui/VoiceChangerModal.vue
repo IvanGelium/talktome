@@ -1,48 +1,14 @@
 <script setup vapor lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { useCallStore } from '@/features/call/store'
 import { t } from '@/i18n'
 import { useUserStore } from '@/store/useUserStore'
 
-interface VoicePreset {
-  id: string
-  labelKey: string
-  pitch: number
-  formant: number
-}
-
 const isOpen = defineModel<boolean>({ required: true })
 const { profile, updateAudioSettings } = useUserStore()
 const { syncAudioSettings } = useCallStore()
-
-const voicePresets = computed<VoicePreset[]>(() => [
-  {
-    id: 'demon',
-    labelKey: 'call.voice_demon',
-    pitch: -7,
-    formant: -3,
-  },
-  {
-    id: 'baby',
-    labelKey: 'call.voice_baby',
-    pitch: 7,
-    formant: 4,
-  },
-  {
-    id: 'giant',
-    labelKey: 'call.voice_giant',
-    pitch: -12,
-    formant: -5,
-  },
-  {
-    id: 'alien',
-    labelKey: 'call.voice_alien',
-    pitch: 4,
-    formant: -6,
-  },
-])
 
 const enabled = ref(false)
 const pitch = ref(0)
@@ -50,12 +16,6 @@ const formant = ref(0)
 
 let applyTimer: ReturnType<typeof setTimeout> | null = null
 let applyChain: Promise<void> = Promise.resolve()
-
-const activePresetId = computed(() => {
-  if (!enabled.value)
-    return 'normal'
-  return voicePresets.value.find(preset => preset.pitch === pitch.value && preset.formant === formant.value)?.id ?? 'custom'
-})
 
 function readFromProfile() {
   const audio = profile.value?.audio
@@ -102,10 +62,8 @@ function selectNormalVoice() {
   enqueueApply(0)
 }
 
-function selectPreset(preset: VoicePreset) {
+function selectChangedVoice() {
   enabled.value = true
-  pitch.value = preset.pitch
-  formant.value = preset.formant
   enqueueApply(0)
 }
 
@@ -153,26 +111,24 @@ onUnmounted(flushApply)
         {{ t('call.voice_changer_hint') }}
       </p>
 
-      <div class="voice__presets" role="group" :aria-label="t('call.voice_changer')">
+      <div class="voice__modes" role="group" :aria-label="t('call.voice_changer')">
         <button
           type="button"
-          class="voice__preset"
-          :class="{ 'is-active': activePresetId === 'normal' }"
-          :aria-pressed="activePresetId === 'normal'"
+          class="voice__mode"
+          :class="{ 'is-active': !enabled }"
+          :aria-pressed="!enabled"
           @click="selectNormalVoice"
         >
           {{ t('call.voice_normal') }}
         </button>
         <button
-          v-for="preset in voicePresets"
-          :key="preset.id"
           type="button"
-          class="voice__preset"
-          :class="{ 'is-active': activePresetId === preset.id }"
-          :aria-pressed="activePresetId === preset.id"
-          @click="selectPreset(preset)"
+          class="voice__mode"
+          :class="{ 'is-active': enabled }"
+          :aria-pressed="enabled"
+          @click="selectChangedVoice"
         >
-          {{ t(preset.labelKey) }}
+          {{ t('call.voice_changed') }}
         </button>
       </div>
 
@@ -197,9 +153,6 @@ onUnmounted(flushApply)
         />
       </div>
 
-      <p v-if="activePresetId === 'custom'" class="voice__custom">
-        {{ t('call.voice_custom') }}
-      </p>
       <p class="voice__note">
         {{ t('call.voice_changer_note') }}
       </p>
@@ -216,26 +169,20 @@ onUnmounted(flushApply)
 }
 
 .voice__hint,
-.voice__note,
-.voice__custom {
+.voice__note {
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-xs);
   line-height: 1.4;
 }
 
-.voice__custom {
-  color: var(--primary);
-  font-weight: 600;
-}
-
-.voice__presets {
+.voice__modes {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
 }
 
-.voice__preset {
+.voice__mode {
   padding: 6px 10px;
   color: var(--text-primary);
   font: inherit;
@@ -249,12 +196,12 @@ onUnmounted(flushApply)
     background-color var(--transition-fast);
 }
 
-.voice__preset:hover {
+.voice__mode:hover {
   background-color: var(--bg-surface-hover);
   border-color: var(--primary);
 }
 
-.voice__preset.is-active {
+.voice__mode.is-active {
   color: var(--text-on-primary, #fff);
   background-color: var(--primary);
   border-color: var(--primary);

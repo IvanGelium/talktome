@@ -618,20 +618,25 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   `voiceFormantSemitones` (-8..8); дефолты добавлены в `generateDefaultProfile` и
   `normalizeUserProfile` подхватывает их для старых профилей. UI:
   `src/features/call/ui/VoiceChangerModal.vue` (кнопка «Войс-ченджер» в футере `CallView`);
-  пресеты «Обычный голос / Демон / Малыш / Великан / Чужой» + слайдеры тона/форманта.
+  два режима «Обычный голос» / «Изменённый голос» + слайдеры тона/форманта.
 - Тракт: mic source → RNNoise → highpass → **Signalsmith Stretch** → gain → compressor →
   analyser + MediaStreamDestination; soundpad по-прежнему подмешивается в destination.
   Stretch создаётся строго mono: `numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1],
   channelCount:1, channelCountMode:'explicit'`; сразу `configure({blockMs:40, intervalMs:10,
   splitComputation:true})`. `schedule()` получает `output: audioContext.currentTime + latency()`,
   `semitones`, `formantSemitones`, `formantCompensation:false`.
-- Bypass честный: при `voiceChangerEnabled=false` (в том числе «Обычный голос») нода физически
-  отключена от highpass/gain, звук идёт highpass → gain. При включении — highpass → Stretch → gain.
-  Узлы не пересоздаются при смене тона/форманта: `setVoiceChangerSettings` ставит schedule-задачи
-  в очередь, `syncAudioSettings` вызывает его без `reconfigureMicrophone`. При смене устройства/
-  RNNoise/компрессора граф пересобирается и учитывает текущие voice-настройки.
+- Bypass: постоянный лёгкий тракт highpass → bypassGain → gain (Gain 1/0). При
+  `voiceChangerEnabled=false` («Обычный голос») тяжёлая Stretch-нода отключена и освобождена
+  (`disconnect` + `port.close`), bypassGain=1; при включении нода создаётся/подключается
+  highpass → Stretch → gain, bypassGain=0. **Не рвать/переподключать bypass-провод**: именно
+  disconnect/reconnect прямого highpass→gain ломал микрофон после возврата на обычный голос.
+  При смене тона/форманта внутри включённого режима узлы не пересоздаются:
+  `setVoiceChangerSettings` ставит schedule-задачи в очередь, `syncAudioSettings` вызывает его
+  без `reconfigureMicrophone`. При смене устройства/RNNoise/компрессора граф пересобирается и
+  учитывает текущие voice-настройки.
 - Тесты: `tests/call/audioSession.test.ts` (ленивая загрузка, mono-опции, configure 40/10/split,
-  bypass-дисконнект, schedule output=currentTime+latency, отсутствие rebuild микрофона при смене
-  тона). Production-проверка: `vite build` выносит `SignalsmithStretch-*.js` отдельным ~99 КБ
+  bypassGain 1/0 без разрыва bypass-провода, освобождение/пересоздание ноды, schedule
+  output=currentTime+latency, отсутствие rebuild микрофона при смене тона). Production-проверка:
+  `vite build` выносит `SignalsmithStretch-*.js` отдельным ~99 КБ
   lazy-чанком; в обычном Chrome через `vite preview` (headless Chrome не запускает AudioWorklet)
   worklet загрузился, latency 0.05 с, audio context running.

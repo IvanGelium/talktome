@@ -65,15 +65,10 @@
     "call.to_the_background": "В фон",
     "call.turn_on_microphone": "Включить микрофон",
     "call.video": "Видео",
-    "call.voice_alien": "Чужой",
-    "call.voice_baby": "Малыш",
     "call.voice_changer": "Войс-ченджер",
     "call.voice_changer_hint": "Меняет только ваш голос перед отправкой в звонок. Собеседники услышат выбранный эффект.",
     "call.voice_changer_note": "«Обычный голос» полностью отключает обработку и не добавляет задержки. Эффект применяется только к вашему микрофону.",
-    "call.voice_custom": "Свой голос",
-    "call.voice_demon": "Демон",
     "call.voice_formant": "Формант (полутона)",
-    "call.voice_giant": "Великан",
     "call.voice_normal": "Обычный голос",
     "call.voice_pitch": "Тон (полутона)",
     "call.volume": "Громкость",
@@ -1149,6 +1144,7 @@
     "views.write_to_the_author": "Написать автору",
     "watchparty.error_loading_youtube_api_script": "Ошибка загрузки скрипта YouTube API",
     "watchparty.youtube_api_loading_timeout": "Таймаут загрузки YouTube API",
-    "watchparty.youtube_video_id": "YouTube видео ({id})"
+    "watchparty.youtube_video_id": "YouTube видео ({id})",
+    "call.voice_changed": "Изменённый голос"
   }
 }

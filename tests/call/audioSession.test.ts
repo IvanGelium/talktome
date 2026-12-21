@@ -224,22 +224,32 @@ describe('voice changer', () => {
     expect(node.port.close).toHaveBeenCalled()
   })
 
-  it('physically removes the voice node from the mic graph on normal voice', async () => {
+  it('keeps the bypass graph intact while toggling the voice node off and on', async () => {
     const lease = await acquireMicrophone({ useRnnoise: false })
     const input = createdBiquads[0]!
-    const gain = createdGains[0]!
-    expect(input.connect).toHaveBeenCalledWith(gain)
+    const mainGain = createdGains[0]!
+    const bypassGain = createdGains[1]!
+    expect(input.connect).toHaveBeenCalledWith(bypassGain)
+    expect(bypassGain.connect).toHaveBeenCalledWith(mainGain)
+    expect(bypassGain.gain.value).toBe(1)
 
     await setVoiceChangerSettings({ enabled: true, pitchSemitones: 2, formantSemitones: 1 })
     const node = stretchMock.nodes[0]!
-    expect(input.disconnect).toHaveBeenCalledWith(gain)
     expect(input.connect).toHaveBeenCalledWith(node)
-    expect(node.connect).toHaveBeenCalledWith(gain)
+    expect(node.connect).toHaveBeenCalledWith(mainGain)
+    expect(bypassGain.gain.value).toBe(0)
+    expect(input.disconnect).not.toHaveBeenCalledWith(bypassGain)
 
     await setVoiceChangerSettings({ enabled: false, pitchSemitones: 2, formantSemitones: 1 })
     expect(node.disconnect).toHaveBeenCalled()
-    const bypassConnections = input.connect.mock.calls.filter((call: unknown[]) => call[0] === gain)
-    expect(bypassConnections.length).toBeGreaterThanOrEqual(2)
+    expect(node.port.close).toHaveBeenCalled()
+    expect(bypassGain.gain.value).toBe(1)
+    expect(input.disconnect).not.toHaveBeenCalledWith(bypassGain)
+
+    await setVoiceChangerSettings({ enabled: true, pitchSemitones: 2, formantSemitones: 1 })
+    expect(stretchMock.factory).toHaveBeenCalledTimes(2)
+    expect(bypassGain.gain.value).toBe(0)
+    expect(stretchMock.nodes[1]!.connect).toHaveBeenCalledWith(mainGain)
     lease.release()
   })
 

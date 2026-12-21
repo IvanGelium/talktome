@@ -17,7 +17,8 @@ let voiceChangerNode: SignalsmithStretchNode | null = null
 let voiceChangerInputNode: AudioNode | null = null
 let voiceChangerOutputNode: AudioNode | null = null
 let voiceChangerConnected = false
-let voiceBypassConnected = false
+let voiceBypassGainNode: GainNode | null = null
+let voiceBypassEnabled = false
 let voiceChangerModulePromise: Promise<typeof import('signalsmith-stretch')> | null = null
 let voiceChangerApplyQueue: Promise<void> = Promise.resolve()
 
@@ -82,21 +83,16 @@ function normalizeVoiceChangerOptions(options: VoiceChangerOptions): VoiceChange
   }
 }
 
-function connectVoiceBypass(): void {
-  if (voiceBypassConnected || !voiceChangerInputNode || !voiceChangerOutputNode)
+/**
+ * Лёгкий постоянный bypass-тракт highpass → bypassGain → gain.
+ * Саму тяжёлую Stretch-ноду при обычном голосе отключаем и освобождаем,
+ * а этот Gain только глушим/открываем — так переключение не рвёт Web Audio граф.
+ */
+function setVoiceBypass(enabled: boolean): void {
+  if (!voiceBypassGainNode || voiceBypassEnabled === enabled)
     return
-  voiceChangerInputNode.connect(voiceChangerOutputNode)
-  voiceBypassConnected = true
-}
-
-function disconnectVoiceBypass(): void {
-  if (!voiceBypassConnected || !voiceChangerInputNode || !voiceChangerOutputNode)
-    return
-  try {
-    voiceChangerInputNode.disconnect(voiceChangerOutputNode)
-  }
-  catch {}
-  voiceBypassConnected = false
+  voiceBypassGainNode.gain.value = enabled ? 1 : 0
+  voiceBypassEnabled = enabled
 }
 
 function disconnectVoiceChangerRoute(): void {
@@ -170,7 +166,8 @@ async function applyVoiceChangerSettingsNow(rawOptions: VoiceChangerOptions): Pr
   if (!options.enabled) {
     if (voiceChangerConnected)
       disconnectVoiceChangerRoute()
-    connectVoiceBypass()
+    releaseVoiceChangerNode()
+    setVoiceBypass(true)
     return
   }
 
@@ -182,7 +179,7 @@ async function applyVoiceChangerSettingsNow(rawOptions: VoiceChangerOptions): Pr
       input.connect(node)
       node.connect(output)
       voiceChangerConnected = true
-      disconnectVoiceBypass()
+      setVoiceBypass(false)
     }
     const latency = await node.latency()
     if (audioCtx !== ctx || voiceChangerInputNode !== input || voiceChangerOutputNode !== output)
@@ -201,12 +198,12 @@ async function applyVoiceChangerSettingsNow(rawOptions: VoiceChangerOptions): Pr
     console.warn('[Audio] Не удалось включить войс-ченджер, возвращаемся к обычному голосу:', error)
     if (audioCtx === ctx) {
       disconnectVoiceChangerRoute()
-      connectVoiceBypass()
+      setVoiceBypass(true)
     }
   }
 }
 
-/** Сериализует частые переключения пресетов/слайдеров и лениво грузит Stretch. */
+/** Сериализует частые переключения режима/слайдеров и лениво грузит Stretch. */
 export function setVoiceChangerSettings(options: VoiceChangerOptions): Promise<void> {
   const normalized = normalizeVoiceChangerOptions(options)
   const next = voiceChangerApplyQueue
@@ -234,7 +231,9 @@ function disposeMicrophoneGraph(): void {
   releaseVoiceChangerNode()
   voiceChangerInputNode = null
   voiceChangerOutputNode = null
-  voiceBypassConnected = false
+  voiceBypassGainNode?.disconnect()
+  voiceBypassGainNode = null
+  voiceBypassEnabled = false
   highpass?.disconnect()
   highpass = null
   destinationNode?.disconnect()
@@ -326,7 +325,11 @@ async function buildMicrophoneGraph(params: MicrophoneOptions): Promise<void> {
   voiceChangerInputNode = lastNode
   voiceChangerOutputNode = gainNode
   voiceChangerConnected = false
-  voiceBypassConnected = false
+  voiceBypassEnabled = false
+  voiceBypassGainNode = audioCtx.createGain()
+  voiceBypassGainNode.gain.value = 1
+  lastNode.connect(voiceBypassGainNode)
+  voiceBypassGainNode.connect(gainNode)
   lastNode = gainNode
 
   if (useCompressor) {
@@ -346,7 +349,7 @@ async function buildMicrophoneGraph(params: MicrophoneOptions): Promise<void> {
 
   processedStream = destinationNode.stream
 
-  connectVoiceBypass()
+  setVoiceBypass(true)
   await setVoiceChangerSettings(voiceChangerOptionsFromMicrophoneOptions(params))
 
   if (micLevelListeners.size > 0) {

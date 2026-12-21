@@ -65,15 +65,10 @@
     "call.to_the_background": "To the background",
     "call.turn_on_microphone": "Turn on microphone",
     "call.video": "Video",
-    "call.voice_alien": "Alien",
-    "call.voice_baby": "Baby",
     "call.voice_changer": "Voice changer",
     "call.voice_changer_hint": "Changes only your voice before it is sent to the call. Other participants hear the selected effect.",
     "call.voice_changer_note": "“Normal voice” fully bypasses processing and adds no latency. The effect applies only to your microphone.",
-    "call.voice_custom": "Custom voice",
-    "call.voice_demon": "Demon",
     "call.voice_formant": "Formant (semitones)",
-    "call.voice_giant": "Giant",
     "call.voice_normal": "Normal voice",
     "call.voice_pitch": "Pitch (semitones)",
     "call.volume": "Volume",
@@ -1145,6 +1140,7 @@
     "views.write_to_the_author": "Write to the author",
     "watchparty.error_loading_youtube_api_script": "Error loading YouTube API script",
     "watchparty.youtube_api_loading_timeout": "YouTube API loading timeout",
-    "watchparty.youtube_video_id": "YouTube video ({id})"
+    "watchparty.youtube_video_id": "YouTube video ({id})",
+    "call.voice_changed": "Changed voice"
   }
 }
