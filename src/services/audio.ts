@@ -1,3 +1,4 @@
+import type { SignalsmithStretchNode } from 'signalsmith-stretch'
 import { loadRnnoise, RnnoiseWorkletNode } from '@/thirdParty/vendor-rnnoise'
 
 let audioCtx: AudioContext | null = null
@@ -12,12 +13,28 @@ let analyser: AnalyserNode | null = null
 let meterRaf: number | null = null
 let highpass: BiquadFilterNode | null = null
 let compressor: DynamicsCompressorNode | null = null
+let voiceChangerNode: SignalsmithStretchNode | null = null
+let voiceChangerInputNode: AudioNode | null = null
+let voiceChangerOutputNode: AudioNode | null = null
+let voiceChangerConnected = false
+let voiceBypassConnected = false
+let voiceChangerModulePromise: Promise<typeof import('signalsmith-stretch')> | null = null
+let voiceChangerApplyQueue: Promise<void> = Promise.resolve()
 
 export interface MicrophoneOptions {
   micId?: string
   micGain?: number // 0..2.0 (где 1.0 = 100%)
   useRnnoise?: boolean
   useCompressor?: boolean
+  voiceChangerEnabled?: boolean
+  voicePitchSemitones?: number
+  voiceFormantSemitones?: number
+}
+
+export interface VoiceChangerOptions {
+  enabled: boolean
+  pitchSemitones: number
+  formantSemitones: number
 }
 
 export interface MicrophoneLease {
@@ -43,6 +60,162 @@ export async function getAudioDevices() {
   }
 }
 
+function voiceChangerOptionsFromMicrophoneOptions(options: MicrophoneOptions): VoiceChangerOptions {
+  return {
+    enabled: options.voiceChangerEnabled === true,
+    pitchSemitones: options.voicePitchSemitones ?? 0,
+    formantSemitones: options.voiceFormantSemitones ?? 0,
+  }
+}
+
+function normalizeVoiceChangerOptions(options: VoiceChangerOptions): VoiceChangerOptions {
+  const pitch = Number.isFinite(options.pitchSemitones)
+    ? options.pitchSemitones
+    : 0
+  const formant = Number.isFinite(options.formantSemitones)
+    ? options.formantSemitones
+    : 0
+  return {
+    enabled: options.enabled,
+    pitchSemitones: Math.max(-24, Math.min(24, pitch)),
+    formantSemitones: Math.max(-12, Math.min(12, formant)),
+  }
+}
+
+function connectVoiceBypass(): void {
+  if (voiceBypassConnected || !voiceChangerInputNode || !voiceChangerOutputNode)
+    return
+  voiceChangerInputNode.connect(voiceChangerOutputNode)
+  voiceBypassConnected = true
+}
+
+function disconnectVoiceBypass(): void {
+  if (!voiceBypassConnected || !voiceChangerInputNode || !voiceChangerOutputNode)
+    return
+  try {
+    voiceChangerInputNode.disconnect(voiceChangerOutputNode)
+  }
+  catch {}
+  voiceBypassConnected = false
+}
+
+function disconnectVoiceChangerRoute(): void {
+  if (voiceChangerInputNode && voiceChangerNode) {
+    try {
+      voiceChangerInputNode.disconnect(voiceChangerNode)
+    }
+    catch {}
+  }
+  if (voiceChangerNode) {
+    try {
+      voiceChangerNode.disconnect()
+    }
+    catch {}
+  }
+  voiceChangerConnected = false
+}
+
+function releaseVoiceChangerNode(): void {
+  disconnectVoiceChangerRoute()
+  if (voiceChangerNode) {
+    try {
+      voiceChangerNode.port.close()
+    }
+    catch {}
+    voiceChangerNode = null
+  }
+}
+
+async function ensureVoiceChangerNode(): Promise<SignalsmithStretchNode | null> {
+  if (voiceChangerNode)
+    return voiceChangerNode
+  if (!audioCtx)
+    return null
+  if (!voiceChangerModulePromise)
+    voiceChangerModulePromise = import('signalsmith-stretch')
+  let voiceChangerModule: typeof import('signalsmith-stretch')
+  try {
+    voiceChangerModule = await voiceChangerModulePromise
+  }
+  catch (error) {
+    voiceChangerModulePromise = null
+    throw error
+  }
+  const { default: createVoiceChanger } = voiceChangerModule
+  const node = await createVoiceChanger(audioCtx, {
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    outputChannelCount: [1],
+    channelCount: 1,
+    channelCountMode: 'explicit',
+    channelInterpretation: 'speakers',
+  })
+  await node.configure({
+    blockMs: 40,
+    intervalMs: 10,
+    splitComputation: true,
+  })
+  voiceChangerNode = node
+  return node
+}
+
+async function applyVoiceChangerSettingsNow(rawOptions: VoiceChangerOptions): Promise<void> {
+  const options = normalizeVoiceChangerOptions(rawOptions)
+  const ctx = audioCtx
+  const input = voiceChangerInputNode
+  const output = voiceChangerOutputNode
+  if (!ctx || !input || !output)
+    return
+
+  if (!options.enabled) {
+    if (voiceChangerConnected)
+      disconnectVoiceChangerRoute()
+    connectVoiceBypass()
+    return
+  }
+
+  try {
+    const node = await ensureVoiceChangerNode()
+    if (!node || audioCtx !== ctx || voiceChangerInputNode !== input || voiceChangerOutputNode !== output)
+      return
+    if (!voiceChangerConnected) {
+      input.connect(node)
+      node.connect(output)
+      voiceChangerConnected = true
+      disconnectVoiceBypass()
+    }
+    const latency = await node.latency()
+    if (audioCtx !== ctx || voiceChangerInputNode !== input || voiceChangerOutputNode !== output)
+      return
+    await node.schedule({
+      active: true,
+      output: ctx.currentTime + (Number.isFinite(latency)
+        ? Math.max(0, latency)
+        : 0.05),
+      semitones: options.pitchSemitones,
+      formantSemitones: options.formantSemitones,
+      formantCompensation: false,
+    })
+  }
+  catch (error) {
+    console.warn('[Audio] Не удалось включить войс-ченджер, возвращаемся к обычному голосу:', error)
+    if (audioCtx === ctx) {
+      disconnectVoiceChangerRoute()
+      connectVoiceBypass()
+    }
+  }
+}
+
+/** Сериализует частые переключения пресетов/слайдеров и лениво грузит Stretch. */
+export function setVoiceChangerSettings(options: VoiceChangerOptions): Promise<void> {
+  const normalized = normalizeVoiceChangerOptions(options)
+  const next = voiceChangerApplyQueue
+    .catch(() => {})
+    .then(() => applyVoiceChangerSettingsNow(normalized))
+  voiceChangerApplyQueue = next.catch(() => {})
+  return next
+}
+
 function disposeMicrophoneGraph(): void {
   stopMeter()
   processedStream?.getTracks().forEach(track => track.stop())
@@ -58,6 +231,10 @@ function disposeMicrophoneGraph(): void {
   analyser = null
   compressor?.disconnect()
   compressor = null
+  releaseVoiceChangerNode()
+  voiceChangerInputNode = null
+  voiceChangerOutputNode = null
+  voiceBypassConnected = false
   highpass?.disconnect()
   highpass = null
   destinationNode?.disconnect()
@@ -144,7 +321,12 @@ async function buildMicrophoneGraph(params: MicrophoneOptions): Promise<void> {
   lastNode.connect(highpass)
   lastNode = highpass
 
-  lastNode.connect(gainNode)
+  // Точка вставки войс-ченджера: highpass -> [Stretch] -> gain.
+  // По умолчанию (и при «Обычном голосе») звук идёт напрямую через bypass.
+  voiceChangerInputNode = lastNode
+  voiceChangerOutputNode = gainNode
+  voiceChangerConnected = false
+  voiceBypassConnected = false
   lastNode = gainNode
 
   if (useCompressor) {
@@ -163,6 +345,9 @@ async function buildMicrophoneGraph(params: MicrophoneOptions): Promise<void> {
   lastNode.connect(destinationNode)
 
   processedStream = destinationNode.stream
+
+  connectVoiceBypass()
+  await setVoiceChangerSettings(voiceChangerOptionsFromMicrophoneOptions(params))
 
   if (micLevelListeners.size > 0) {
     startMeterLoop()

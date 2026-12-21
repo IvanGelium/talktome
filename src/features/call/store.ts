@@ -10,7 +10,7 @@ import { useCallTimer } from '@/composables/useCallTimer'
 import { PacketCodec } from '@/core/codec'
 import { isSameCallRoom } from '@/features/call/callIdentity'
 import { connectCallRoom } from '@/features/call/connectCall'
-import { microphoneOptionsFromProfile } from '@/features/call/microphoneOptions'
+import { microphoneOptionsFromProfile, voiceChangerOptionsFromProfile } from '@/features/call/microphoneOptions'
 import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
 import { callUnreadKey, clearChatUnread } from '@/features/chat/unread'
 import { useGroupSession } from '@/features/groups/session'
@@ -22,6 +22,7 @@ import {
   reconfigureMicrophone,
   setMicGain,
   setMuted,
+  setVoiceChangerSettings,
 } from '@/services/audio'
 import { callDbService, MESSAGE_PAGE_SIZE } from '@/services/db/callDb'
 import { mediaDbService } from '@/services/db/mediaDb'
@@ -125,6 +126,9 @@ export function useCallStore() {
   let appliedMicId: string | undefined
   let appliedRnnoise: boolean | undefined
   let appliedCompressor: boolean | undefined
+  let appliedVoiceChangerEnabled: boolean | undefined
+  let appliedVoicePitch: number | undefined
+  let appliedVoiceFormant: number | undefined
 
   async function setupAudio() {
     state.errorMsg = ''
@@ -132,6 +136,9 @@ export function useCallStore() {
     appliedMicId = audioCfg?.inputDeviceId
     appliedRnnoise = audioCfg?.noiseSuppression
     appliedCompressor = audioCfg?.useCompressor
+    appliedVoiceChangerEnabled = audioCfg?.voiceChangerEnabled ?? false
+    appliedVoicePitch = audioCfg?.voicePitchSemitones ?? 0
+    appliedVoiceFormant = audioCfg?.voiceFormantSemitones ?? 0
 
     try {
       if (!groupMicrophoneLease) {
@@ -422,19 +429,31 @@ export function useCallStore() {
       = hasActiveMic && appliedRnnoise !== audioCfg.noiseSuppression
     const isCompressorChanged
       = hasActiveMic && appliedCompressor !== audioCfg.useCompressor
+    const nextVoiceChangerEnabled = audioCfg.voiceChangerEnabled ?? false
+    const nextVoicePitch = audioCfg.voicePitchSemitones ?? 0
+    const nextVoiceFormant = audioCfg.voiceFormantSemitones ?? 0
+    const isVoiceChanged = hasActiveMic && (appliedVoiceChangerEnabled !== nextVoiceChangerEnabled
+      || appliedVoicePitch !== nextVoicePitch
+      || appliedVoiceFormant !== nextVoiceFormant)
 
     appliedMicId = audioCfg.inputDeviceId
     appliedRnnoise = audioCfg.noiseSuppression
     appliedCompressor = audioCfg.useCompressor
+    appliedVoiceChangerEnabled = nextVoiceChangerEnabled
+    appliedVoicePitch = nextVoicePitch
+    appliedVoiceFormant = nextVoiceFormant
 
-    if (isDeviceChanged || isRnnoiseChanged || isCompressorChanged) {
-      try {
+    try {
+      if (isDeviceChanged || isRnnoiseChanged || isCompressorChanged) {
         await reconfigureMicrophone(microphoneOptionsFromProfile(profile.value))
       }
-      catch (err) {
-        console.error('[Audio] Не удалось применить настройки микрофона:', err)
-        state.errorMsg = t('call.failed_to_switch_microphone_device')
+      else if (isVoiceChanged) {
+        await setVoiceChangerSettings(voiceChangerOptionsFromProfile(profile.value))
       }
+    }
+    catch (err) {
+      console.error('[Audio] Не удалось применить настройки микрофона:', err)
+      state.errorMsg = t('call.failed_to_switch_microphone_device')
     }
   }
   function startWatchParty(info: ParsedVideoInfo) {

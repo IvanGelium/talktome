@@ -3,7 +3,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   acquireMicrophone,
   reconfigureMicrophone,
+  setVoiceChangerSettings,
 } from '@/services/audio'
+
+const stretchMock = vi.hoisted(() => {
+  const nodes: any[] = []
+  const factory = vi.fn(async (_context: unknown, _options?: Record<string, unknown>) => {
+    const node = {
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      configure: vi.fn(async () => {}),
+      schedule: vi.fn(async () => {}),
+      latency: vi.fn(async () => 0.045),
+      port: {
+        close: vi.fn(),
+      },
+    }
+    nodes.push(node)
+    return node
+  })
+  return { factory, nodes }
+})
+
+vi.mock('signalsmith-stretch', () => ({
+  default: stretchMock.factory,
+}))
 
 vi.mock('@/thirdParty/vendor-rnnoise', () => ({
   loadRnnoise: vi.fn(async () => new ArrayBuffer(0)),
@@ -42,6 +66,8 @@ function fakeNode() {
 }
 
 let createdStreams: FakeStream[] = []
+let createdBiquads: any[] = []
+let createdGains: any[] = []
 const getUserMedia = vi.fn(async () => {
   const stream = new FakeStream()
   createdStreams.push(stream)
@@ -58,10 +84,14 @@ class FakeAudioContext {
   resume = vi.fn(async () => {})
 
   createMediaStreamSource = vi.fn(() => fakeNode())
-  createGain = vi.fn(() => ({
-    ...fakeNode(),
-    gain: { value: 0 },
-  }))
+  createGain = vi.fn(() => {
+    const gain = {
+      ...fakeNode(),
+      gain: { value: 0 },
+    }
+    createdGains.push(gain)
+    return gain
+  })
 
   createAnalyser = vi.fn(() => ({
     ...fakeNode(),
@@ -79,11 +109,15 @@ class FakeAudioContext {
     }
   })
 
-  createBiquadFilter = vi.fn(() => ({
-    ...fakeNode(),
-    type: '',
-    frequency: { value: 0 },
-  }))
+  createBiquadFilter = vi.fn(() => {
+    const biquad = {
+      ...fakeNode(),
+      type: '',
+      frequency: { value: 0 },
+    }
+    createdBiquads.push(biquad)
+    return biquad
+  })
 
   createDynamicsCompressor = vi.fn(() => ({
     ...fakeNode(),
@@ -97,6 +131,10 @@ class FakeAudioContext {
 
 beforeEach(() => {
   createdStreams = []
+  createdBiquads = []
+  createdGains = []
+  stretchMock.factory.mockClear()
+  stretchMock.nodes.length = 0
   getUserMedia.mockClear()
   vi.stubGlobal('AudioContext', FakeAudioContext)
   vi.stubGlobal('navigator', {
@@ -148,5 +186,80 @@ describe('microphone leases', () => {
   it('does not recreate the microphone when there are no active leases', async () => {
     await expect(reconfigureMicrophone({ useRnnoise: false })).resolves.toBe(false)
     expect(getUserMedia).not.toHaveBeenCalled()
+  })
+})
+
+describe('voice changer', () => {
+  it('lazily loads a mono Signalsmith node with low-latency settings', async () => {
+    const lease = await acquireMicrophone({ useRnnoise: false })
+    expect(stretchMock.factory).not.toHaveBeenCalled()
+
+    await setVoiceChangerSettings({
+      enabled: true,
+      pitchSemitones: -5,
+      formantSemitones: -2,
+    })
+
+    expect(stretchMock.factory).toHaveBeenCalledOnce()
+    expect(stretchMock.factory.mock.calls[0]![1]).toMatchObject({
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 1,
+      channelCountMode: 'explicit',
+    })
+    const node = stretchMock.nodes[0]!
+    expect(node.configure).toHaveBeenCalledWith({
+      blockMs: 40,
+      intervalMs: 10,
+      splitComputation: true,
+    })
+    expect(node.schedule).toHaveBeenCalledWith(expect.objectContaining({
+      active: true,
+      semitones: -5,
+      formantSemitones: -2,
+      output: 0.045,
+    }))
+    lease.release()
+    expect(node.port.close).toHaveBeenCalled()
+  })
+
+  it('physically removes the voice node from the mic graph on normal voice', async () => {
+    const lease = await acquireMicrophone({ useRnnoise: false })
+    const input = createdBiquads[0]!
+    const gain = createdGains[0]!
+    expect(input.connect).toHaveBeenCalledWith(gain)
+
+    await setVoiceChangerSettings({ enabled: true, pitchSemitones: 2, formantSemitones: 1 })
+    const node = stretchMock.nodes[0]!
+    expect(input.disconnect).toHaveBeenCalledWith(gain)
+    expect(input.connect).toHaveBeenCalledWith(node)
+    expect(node.connect).toHaveBeenCalledWith(gain)
+
+    await setVoiceChangerSettings({ enabled: false, pitchSemitones: 2, formantSemitones: 1 })
+    expect(node.disconnect).toHaveBeenCalled()
+    const bypassConnections = input.connect.mock.calls.filter((call: unknown[]) => call[0] === gain)
+    expect(bypassConnections.length).toBeGreaterThanOrEqual(2)
+    lease.release()
+  })
+
+  it('reschedules pitch and formant without rebuilding the microphone or reconfiguring the node', async () => {
+    const lease = await acquireMicrophone({ useRnnoise: false, voiceChangerEnabled: true })
+    expect(stretchMock.factory).toHaveBeenCalledOnce()
+    const node = stretchMock.nodes[0]!
+    expect(node.configure).toHaveBeenCalledOnce()
+    node.schedule.mockClear()
+
+    await setVoiceChangerSettings({ enabled: true, pitchSemitones: 3, formantSemitones: 2 })
+
+    expect(stretchMock.factory).toHaveBeenCalledOnce()
+    expect(getUserMedia).toHaveBeenCalledOnce()
+    expect(node.configure).toHaveBeenCalledOnce()
+    expect(node.schedule).toHaveBeenCalledWith(expect.objectContaining({
+      output: 0.045,
+      semitones: 3,
+      formantSemitones: 2,
+    }))
+    lease.release()
   })
 })

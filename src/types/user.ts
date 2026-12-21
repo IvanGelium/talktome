@@ -7,6 +7,9 @@ export interface AudioSettings {
   micVolume: number // 0..200 (%)
   noiseSuppression: boolean
   useCompressor: boolean // Компрессор динамического диапазона
+  voiceChangerEnabled: boolean
+  voicePitchSemitones: number // -12..12
+  voiceFormantSemitones: number // -8..8
   soundpadVolume: number // 0..100 (%)
   sfxVolume: number // 0..100 (%), громкость звуков интерфейса/игр
 }

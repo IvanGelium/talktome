@@ -12,15 +12,16 @@ import ParticipantCard from '@/features/call/ui/ParticipantCard.vue'
 
 import ScreenAnnotationCanvas from '@/features/call/ui/ScreenAnnotationCanvas.vue'
 import SoundpadModal from '@/features/call/ui/SoundpadModal.vue'
-
 import TableTopMiniCard from '@/features/call/ui/TableTopMiniCard.vue'
+
+import VoiceChangerModal from '@/features/call/ui/VoiceChangerModal.vue'
 import WatchPartyMiniCard from '@/features/call/ui/WatchPartyMiniCard.vue'
 import WatchPartyPlayer from '@/features/call/ui/WatchPartyPlayer.vue'
 import TabletopStage from '@/features/tabletop/ui/tabletopStage.vue'
 import { t } from '@/i18n'
 import { useUserStore } from '@/store/useUserStore'
 
-const { peers, upsertPeer } = useUserStore()
+const { peers, upsertPeer, profile } = useUserStore()
 const {
   state: callState,
   isInCall,
@@ -42,7 +43,9 @@ const isCarouselCollapsed = ref(false)
 const videoElRef = ref<HTMLVideoElement | null>(null)
 const screenPlayerRef = ref<HTMLElement | null>(null)
 const soundpadOpen = ref(false)
+const voiceChangerOpen = ref(false)
 const addVideoOpen = ref(false)
+const voiceChangerActive = computed(() => profile.value?.audio.voiceChangerEnabled === true)
 
 // const hasStageMedia = computed(() =>
 //   Boolean(
@@ -338,6 +341,14 @@ watch(
 
           {{ callState.isSharingScreen ? t('call.freeze_screen') : t('call.screen') }}
         </UiButton>
+        <UiButton
+          :variant="voiceChangerActive ? 'primary' : 'secondary'"
+          :title="t('call.voice_changer')"
+          @click="voiceChangerOpen = true"
+        >
+          <AppIcon name="audio-lines" :size="18" />
+          {{ t('call.voice_changer') }}
+        </UiButton>
         <UiButton variant="secondary" @click="soundpadOpen = true">
           <AppIcon name="party-popper" size="18" />
         </UiButton>
@@ -381,6 +392,7 @@ watch(
       </div>
     </UiDialog>
     <SoundpadModal v-model="soundpadOpen" />
+    <VoiceChangerModal v-model="voiceChangerOpen" />
     <AddVideoModal v-model="addVideoOpen" @start="startWatchParty" />
   </div>
 </template>

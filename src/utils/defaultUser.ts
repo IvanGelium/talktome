@@ -86,6 +86,9 @@ export function generateDefaultProfile(cryptoUserId: string): UserProfile {
       sfxVolume: 80,
       useCompressor: true,
       noiseSuppression: true,
+      voiceChangerEnabled: false,
+      voicePitchSemitones: 0,
+      voiceFormantSemitones: 0,
     },
   }
 }

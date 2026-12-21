@@ -609,3 +609,29 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   (rsvg-convert/Chrome), но временные файлы держать вне репозитория.
 - `git log` — линейная история; ветки `input-system`, `ds`, `main` и др. могут содержать старые
   линии, но текущая работа — в `main`. Проверяй `git log --oneline --decorate -5` перед слиянием.
+
+## 10. Войс-ченджер (звонок)
+
+- Пакет: `signalsmith-stretch@1.3.2` (MIT, ESM+WASM). Импортируется **только динамически**
+  внутри `src/services/audio.ts:ensureVoiceChangerNode()` при первом включении эффекта.
+- Настройки профиля: `AudioSettings.voiceChangerEnabled`, `voicePitchSemitones` (-12..12),
+  `voiceFormantSemitones` (-8..8); дефолты добавлены в `generateDefaultProfile` и
+  `normalizeUserProfile` подхватывает их для старых профилей. UI:
+  `src/features/call/ui/VoiceChangerModal.vue` (кнопка «Войс-ченджер» в футере `CallView`);
+  пресеты «Обычный голос / Демон / Малыш / Великан / Чужой» + слайдеры тона/форманта.
+- Тракт: mic source → RNNoise → highpass → **Signalsmith Stretch** → gain → compressor →
+  analyser + MediaStreamDestination; soundpad по-прежнему подмешивается в destination.
+  Stretch создаётся строго mono: `numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1],
+  channelCount:1, channelCountMode:'explicit'`; сразу `configure({blockMs:40, intervalMs:10,
+  splitComputation:true})`. `schedule()` получает `output: audioContext.currentTime + latency()`,
+  `semitones`, `formantSemitones`, `formantCompensation:false`.
+- Bypass честный: при `voiceChangerEnabled=false` (в том числе «Обычный голос») нода физически
+  отключена от highpass/gain, звук идёт highpass → gain. При включении — highpass → Stretch → gain.
+  Узлы не пересоздаются при смене тона/форманта: `setVoiceChangerSettings` ставит schedule-задачи
+  в очередь, `syncAudioSettings` вызывает его без `reconfigureMicrophone`. При смене устройства/
+  RNNoise/компрессора граф пересобирается и учитывает текущие voice-настройки.
+- Тесты: `tests/call/audioSession.test.ts` (ленивая загрузка, mono-опции, configure 40/10/split,
+  bypass-дисконнект, schedule output=currentTime+latency, отсутствие rebuild микрофона при смене
+  тона). Production-проверка: `vite build` выносит `SignalsmithStretch-*.js` отдельным ~99 КБ
+  lazy-чанком; в обычном Chrome через `vite preview` (headless Chrome не запускает AudioWorklet)
+  worklet загрузился, latency 0.05 с, audio context running.
