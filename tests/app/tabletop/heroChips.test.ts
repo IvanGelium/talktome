@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { applyCommandToSession } from '@/features/tabletop/engine/commands'
+import { canInteractWithChip } from '@/features/tabletop/engine/sessionActions'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createPlacedChipFromHand } from '@/features/tabletop/model/handActions'
 import {
@@ -13,11 +14,11 @@ import {
 import { createDrawnChips, planGroupSelectedIntoStack } from '@/features/tabletop/model/stackActions'
 import { makeChip, makeSession } from './fixtures'
 
-function addGuest(session: ReturnType<typeof createDefaultSession>) {
+function addGuest(session: ReturnType<typeof createDefaultSession>, peerId = 'guest') {
   const slot = session.playerSlots.find(item => item.peerId === null)
   if (!slot)
     throw new Error('No free guest slot')
-  slot.peerId = 'guest'
+  slot.peerId = peerId
   return slot
 }
 
@@ -48,6 +49,10 @@ describe('hero chip fields', () => {
     expect(isValidHeroChipPatch({ heroFlashlightBrightness: 101 })).toBe(false)
     expect(isValidHeroChipPatch({ heroAllSeeing: 'yes' })).toBe(false)
     expect(isValidHeroChipPatch({ heroPlayerSlotId: 'seat-1' })).toBe(false)
+    expect(isValidHeroChipPatch({ heroName: 'Ариэль' })).toBe(true)
+    expect(isValidHeroChipPatch({
+      heroName: 'x'.repeat(61),
+    })).toBe(false)
     expect(isValidHeroChipPatch({ extra: true })).toBe(false)
 
     const fields = pickHeroChipFields({
@@ -128,6 +133,158 @@ describe('hero chip fields', () => {
       id: 'hero',
       slotId: hostSlot.slotId,
     })).toBeNull()
+  })
+
+  it('gives only the hero or familiar owner and the master control over a hero chip', () => {
+    const session = createDefaultSession('host')
+    const ownerSlot = addGuest(session, 'owner')
+    addGuest(session, 'other')
+    session.chips.push(
+      makeChip('hero', { isHeroChip: true, heroPlayerSlotId: ownerSlot.slotId }),
+      makeChip('familiar', { masterId: 'hero' }),
+      makeChip('plain'),
+    )
+    const hero = session.chips.find(chip => chip.instanceId === 'hero')!
+    const familiar = session.chips.find(chip => chip.instanceId === 'familiar')!
+    expect(canInteractWithChip(session, 'owner', hero)).toBe(true)
+    expect(canInteractWithChip(session, 'other', hero)).toBe(false)
+    expect(canInteractWithChip(session, 'host', hero)).toBe(true)
+    expect(canInteractWithChip(session, 'owner', familiar)).toBe(true)
+    expect(canInteractWithChip(session, 'other', familiar)).toBe(false)
+    expect(canInteractWithChip(session, 'other', session.chips[2]!)).toBe(true)
+
+    expect(validateTabletopCommand(session, 'owner', {
+      type: 'update_hero_chip',
+      id: 'hero',
+      patch: { heroSpeed: 7 },
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'other', {
+      type: 'update_hero_chip',
+      id: 'hero',
+      patch: { heroSpeed: 7 },
+    })).toBeTruthy()
+    expect(validateTabletopCommand(session, 'owner', {
+      type: 'update_hero_chip',
+      id: 'hero',
+      patch: { isHeroChip: false },
+    })).toBeTruthy()
+    expect(validateTabletopCommand(session, 'owner', {
+      type: 'update_hero_chip',
+      id: 'familiar',
+      patch: { heroSpeed: 4 },
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'other', {
+      type: 'update_hero_chip',
+      id: 'familiar',
+      patch: { heroSpeed: 4 },
+    })).toBeTruthy()
+    expect(validateTabletopCommand(session, 'owner', {
+      type: 'update_chip',
+      id: 'hero',
+      patch: { name: 'Новое имя' },
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'other', {
+      type: 'update_chip',
+      id: 'hero',
+      patch: { name: 'Новое имя' },
+    })).toBeTruthy()
+    expect(validateTabletopCommand(session, 'owner', {
+      type: 'move_entities',
+      updates: [
+        { id: 'hero', kind: 'chip', x: 2, y: 2 },
+      ],
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'other', {
+      type: 'move_entities',
+      updates: [
+        { id: 'hero', kind: 'chip', x: 2, y: 2 },
+      ],
+    })).toBeTruthy()
+
+    const otherSlot = session.playerSlots.find(slot => slot.peerId === 'other')!
+    expect(validateTabletopCommand(session, 'other', {
+      type: 'set_hero_chip_player',
+      id: 'hero',
+      slotId: otherSlot.slotId,
+    })).toBeTruthy()
+    expect(validateTabletopCommand(session, 'owner', {
+      type: 'set_hero_chip_player',
+      id: 'hero',
+      slotId: null,
+    })).toBeNull()
+    applyCommandToSession(session, { type: 'set_hero_chip_player', id: 'hero', slotId: null })
+    expect(validateTabletopCommand(session, 'other', {
+      type: 'set_hero_chip_player',
+      id: 'hero',
+      slotId: otherSlot.slotId,
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'host', {
+      type: 'set_hero_chip_player',
+      id: 'hero',
+      slotId: ownerSlot.slotId,
+    })).toBeNull()
+  })
+
+  it('copies hero stats to a newly assigned familiar and lets its master owner reconfigure it', () => {
+    const session = createDefaultSession('host')
+    const ownerSlot = addGuest(session, 'owner')
+    addGuest(session, 'other')
+    session.chips.push(
+      makeChip('hero', {
+        isHeroChip: true,
+        heroPlayerSlotId: ownerSlot.slotId,
+        heroSpeed: 8,
+        heroVisionBright: 14,
+        heroVisionDim: 9,
+        heroVisionDark: 5,
+        heroAllSeeing: true,
+        heroBlinded: true,
+        heroFlashlightBrightness: 72,
+        heroFlashlightEnabled: true,
+      }),
+      makeChip('familiar'),
+    )
+    applyCommandToSession(session, {
+      type: 'update_hero_chip',
+      id: 'hero',
+      patch: {
+        heroFamiliarChipIds: ['familiar'],
+      },
+    })
+    const hero = session.chips[0]!
+    const familiar = session.chips[1]!
+    expect(familiar.masterId).toBe('hero')
+    expect(familiar.heroSpeed).toBe(8)
+    expect(familiar.heroVisionBright).toBe(14)
+    expect(familiar.heroVisionDim).toBe(9)
+    expect(familiar.heroVisionDark).toBe(5)
+    expect(familiar.heroAllSeeing).toBe(true)
+    expect(familiar.heroBlinded).toBe(true)
+    expect(familiar.heroFlashlightBrightness).toBe(72)
+    expect(familiar.heroFlashlightEnabled).toBe(true)
+    expect(validateTabletopCommand(session, 'owner', {
+      type: 'update_hero_chip',
+      id: 'familiar',
+      patch: { heroSpeed: 5 },
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'other', {
+      type: 'update_hero_chip',
+      id: 'familiar',
+      patch: { heroSpeed: 5 },
+    })).toBeTruthy()
+    applyCommandToSession(session, {
+      type: 'update_hero_chip',
+      id: 'familiar',
+      patch: { heroSpeed: 5 },
+    })
+    expect(familiar.heroSpeed).toBe(5)
+    expect(hero.heroSpeed).toBe(8)
+    applyCommandToSession(session, {
+      type: 'update_hero_chip',
+      id: 'hero',
+      patch: { heroFamiliarChipIds: [] },
+    })
+    expect(familiar.masterId).toBeNull()
   })
 
   it('keeps hero fields when chip becomes a stack item, is drawn back and returns from hand', () => {

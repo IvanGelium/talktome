@@ -1145,6 +1145,8 @@ export interface SelectionRenderState {
   selectedIds: Set<string>
   selectionBox: { start: { x: number, y: number }, end: { x: number, y: number } } | null
   hoveredId?: string | null
+  battleTurnChipId?: string | null
+  battleHoverChipId?: string | null
 }
 
 function hexToRgba(hex: string, alpha = 1): [number, number, number, number] {
@@ -3066,6 +3068,25 @@ export class GraphicsContext {
       const hoveredChip = session.chips.find(chip => chip.instanceId === selection.hoveredId)
       if (hoveredChip)
         this.drawChipTint(hoveredChip, hoverHighlight)
+    }
+
+    // 1c. Батл-трекер: текущий ход и чип под наведённым портретом.
+    if (selection.battleTurnChipId || selection.battleHoverChipId) {
+      gl.useProgram(this.fieldProgram)
+      gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+      gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+      gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+      gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+      const turnChip = selection.battleTurnChipId
+        ? session.chips.find(chip => chip.instanceId === selection.battleTurnChipId)
+        : undefined
+      if (turnChip)
+        this.drawChipTint(turnChip, [0.95, 0.58, 0.2, 0.42])
+      const battleHoveredChip = selection.battleHoverChipId
+        ? session.chips.find(chip => chip.instanceId === selection.battleHoverChipId)
+        : undefined
+      if (battleHoveredChip && battleHoveredChip.instanceId !== selection.battleTurnChipId)
+        this.drawChipTint(battleHoveredChip, [0.95, 0.78, 0.35, 0.38])
     }
 
     // 2. Подсветка выделенных полей (с их углом поворота!) и рамки выделения (угол = 0)

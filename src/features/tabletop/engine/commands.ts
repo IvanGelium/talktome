@@ -21,8 +21,10 @@ import type {
 } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { getOperationLayerId } from '@/features/drawing/model/drawing'
+import { advanceBattleTurn, createBattle, setBattleCombatants } from '@/features/tabletop/model/battle'
 import { snapRotationDeg } from '@/features/tabletop/model/cardMotion'
-import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
+import { CHIP_KIT_MAX_COUNT, createChipKitFromSession } from '@/features/tabletop/model/chipKits'
+import { copyHeroStatsToFamiliar, pickHeroChipFields } from '@/features/tabletop/model/heroChips'
 import { normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 import { normalizePlayerTokenLayout } from '@/features/tabletop/model/playerSlots'
 import { pruneTabletopPings, TABLETOP_PING_MAX } from '@/features/tabletop/model/tabletopPings'
@@ -239,6 +241,39 @@ export type TabletopCommand
     type: 'set_hero_chip_player'
     id: string
     slotId: string | null
+  }
+  | {
+    type: 'battle_start'
+    roundSeconds?: number
+  }
+  | {
+    type: 'battle_end'
+  }
+  | {
+    type: 'battle_next_turn'
+  }
+  | {
+    type: 'battle_set_combatants'
+    chipIds: string[]
+  }
+  | {
+    type: 'battle_set_round_seconds'
+    roundSeconds: number
+  }
+  | {
+    type: 'chip_kit_create'
+    id: string
+    name: string
+    chipIds: string[]
+  }
+  | {
+    type: 'chip_kit_delete'
+    id: string
+  }
+  | {
+    type: 'chip_kit_spawn'
+    kitId: string
+    chips: PlacedChip[]
   }
   | {
     type: 'update_environment'
@@ -1118,6 +1153,60 @@ export function applyCommandToSession(
       session.stacks.push(...cmd.restoredStacks)
       break
     }
+    case 'battle_start': {
+      if (!session.battle) {
+        const heroIds = session.chips
+          .filter(chip => chip.isHeroChip === true)
+          .sort((a, b) => a.zIndex - b.zIndex)
+          .map(chip => chip.instanceId)
+        session.battle = createBattle(heroIds, cmd.roundSeconds)
+      }
+      break
+    }
+    case 'battle_end': {
+      session.battle = null
+      break
+    }
+    case 'battle_next_turn': {
+      if (session.battle)
+        session.battle = advanceBattleTurn(session.battle)
+      break
+    }
+    case 'battle_set_combatants': {
+      if (session.battle)
+        session.battle = setBattleCombatants(session.battle, cmd.chipIds)
+      break
+    }
+    case 'battle_set_round_seconds': {
+      if (session.battle) {
+        session.battle = {
+          ...session.battle,
+          roundSeconds: cmd.roundSeconds,
+        }
+      }
+      break
+    }
+    case 'chip_kit_create': {
+      const kit = createChipKitFromSession(session, cmd.id, cmd.name, cmd.chipIds)
+      if (kit) {
+        session.chipKits = [
+          ...(session.chipKits ?? []),
+          kit,
+        ].slice(-CHIP_KIT_MAX_COUNT)
+      }
+      break
+    }
+    case 'chip_kit_delete': {
+      session.chipKits = (session.chipKits ?? []).filter(kit => kit.id !== cmd.id)
+      break
+    }
+    case 'chip_kit_spawn': {
+      const existingIds = new Set(session.chips.map(chip => chip.instanceId))
+      const newChips = cmd.chips.filter(chip => !existingIds.has(chip.instanceId))
+      if (newChips.length > 0)
+        session.chips.push(...newChips)
+      break
+    }
     case 'update_hero_chip': {
       const chip = session.chips.find(item => item.instanceId === cmd.id)
       if (chip) {
@@ -1128,10 +1217,14 @@ export function applyCommandToSession(
           for (const other of session.chips) {
             if (other.instanceId === chip.instanceId)
               continue
-            if (familiarIds.has(other.instanceId))
+            if (familiarIds.has(other.instanceId)) {
+              if (other.masterId !== chip.instanceId)
+                copyHeroStatsToFamiliar(chip, other)
               other.masterId = chip.instanceId
-            else if (other.masterId === chip.instanceId)
+            }
+            else if (other.masterId === chip.instanceId) {
               other.masterId = null
+            }
           }
         }
       }

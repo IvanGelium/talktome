@@ -74,5 +74,7 @@ export function createDefaultSession(
     dicePresets: [],
     timers: [],
     pings: [],
+    battle: null,
+    chipKits: [],
   }
 }

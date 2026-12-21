@@ -16,13 +16,49 @@ export function getPlayerTeamId(session: TabletopSession, peerId: string): strin
   return getPlayerSlot(session, peerId)?.teamId ?? null
 }
 
+export interface ChipAccessTarget {
+  gmOnly: boolean
+  teamId: string | null
+  packInstanceId?: string
+  isHeroChip?: boolean
+  heroPlayerSlotId?: string | null
+  masterId?: string | null
+}
+
+/**
+ * slotId владельца героя/фамильяра. У фамильяра владелец берётся у его masterId
+ * (рекурсивно, с защитой от циклов). null — герой ещё ничей.
+ */
+export function getChipOwnerSlotId(
+  session: TabletopSession,
+  target: ChipAccessTarget,
+  visited = new Set<string>(),
+): string | null {
+  if (target.isHeroChip)
+    return target.heroPlayerSlotId ?? null
+  if (!target.masterId || visited.has(target.masterId))
+    return null
+  const master = session.chips.find(chip => chip.instanceId === target.masterId)
+  if (!master)
+    return null
+  visited.add(target.masterId)
+  return getChipOwnerSlotId(session, master, visited)
+}
+
 export function canInteractWithChip(
   session: TabletopSession,
   peerId: string,
-  target: { gmOnly: boolean, teamId: string | null, packInstanceId?: string },
+  target: ChipAccessTarget,
 ): boolean {
   if (isGameMaster(session, peerId))
     return true
+
+  if (target.isHeroChip || target.masterId) {
+    const ownerSlotId = getChipOwnerSlotId(session, target)
+    const playerSlotId = getPlayerSlot(session, peerId)?.slotId ?? null
+    return Boolean(ownerSlotId && ownerSlotId === playerSlotId)
+  }
+
   if (target.gmOnly)
     return false
 

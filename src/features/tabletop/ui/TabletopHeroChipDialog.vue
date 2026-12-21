@@ -10,6 +10,7 @@ import { getHeroChipValues } from '@/features/tabletop/model/heroChips'
 import { t } from '@/i18n'
 
 interface HeroDraft {
+  name: string
   speed: number
   visionBright: number
   visionDim: number
@@ -36,8 +37,12 @@ const isMaster = computed(() => {
   return Boolean(session && session.hostPeerId === TtApp.state.localPeerId)
 })
 
+const dialogTitle = computed(() => targetChip.value?.isHeroChip === true
+  ? t('tabletop.hero_chip_settings')
+  : t('tabletop.hero_familiar_settings'))
+
 const open = computed({
-  get: () => Boolean(targetChip.value) && isMaster.value,
+  get: () => Boolean(targetChip.value),
   set: (value: boolean) => {
     if (!value)
       TtApp.state.editingHeroChipId = null
@@ -45,6 +50,7 @@ const open = computed({
 })
 
 const draft = ref<HeroDraft>({
+  name: '',
   speed: 0,
   visionBright: 0,
   visionDim: 0,
@@ -60,7 +66,8 @@ const draft = ref<HeroDraft>({
 
 const playerOptions = computed(() => {
   const session = TtApp.state.session
-  const occupied = session?.playerSlots.filter(slot => slot.peerId) ?? []
+  const occupied = session?.playerSlots.filter(slot => slot.peerId
+    && (isMaster.value || slot.peerId === TtApp.state.localPeerId)) ?? []
   return [
     {
       value: '',
@@ -103,6 +110,7 @@ watch(targetChip, (chip) => {
     return
   const values = getHeroChipValues(chip)
   draft.value = {
+    name: values.name || chip.name,
     speed: values.speed,
     visionBright: values.visionBright,
     visionDim: values.visionDim,
@@ -131,23 +139,30 @@ async function save() {
     type: 'update_hero_chip',
     id: chip.instanceId,
     patch: {
+      heroName: draft.value.name.trim().slice(0, 60),
       heroSpeed: numberOr(Number(draft.value.speed), 0),
       heroVisionBright: numberOr(Number(draft.value.visionBright), 0),
       heroVisionDim: numberOr(Number(draft.value.visionDim), 0),
       heroVisionDark: numberOr(Number(draft.value.visionDark), 0),
       heroAllSeeing: draft.value.allSeeing,
       heroBlinded: draft.value.blinded,
-      heroFamiliarChipIds: [...draft.value.familiarChipIds],
-      heroBattleTrackerId: draft.value.battleTrackerId.trim() || null,
       heroFlashlightBrightness: numberOr(Number(draft.value.flashlightBrightness), 0),
       heroFlashlightEnabled: draft.value.flashlightEnabled,
+      ...(chip.isHeroChip
+        ? {
+            heroFamiliarChipIds: [...draft.value.familiarChipIds],
+            heroBattleTrackerId: draft.value.battleTrackerId.trim() || null,
+          }
+        : {}),
     },
   })
-  await TtApp.dispatch({
-    type: 'set_hero_chip_player',
-    id: chip.instanceId,
-    slotId: draft.value.playerSlotId || null,
-  })
+  if (chip.isHeroChip) {
+    await TtApp.dispatch({
+      type: 'set_hero_chip_player',
+      id: chip.instanceId,
+      slotId: draft.value.playerSlotId || null,
+    })
+  }
   TtApp.state.editingHeroChipId = null
 }
 </script>
@@ -156,10 +171,14 @@ async function save() {
   <UiDialog
     v-model="open"
     theme="tabletop"
-    :title="t('tabletop.hero_chip_settings')"
+    :title="dialogTitle"
   >
     <div v-if="targetChip" class="hero-form">
       <div class="hero-form__grid">
+        <label class="hero-form__field hero-form__field--wide">
+          <span>{{ t('tabletop.hero_name') }}</span>
+          <input v-model="draft.name" type="text" class="hero-form__input" maxlength="60" :placeholder="targetChip.name">
+        </label>
         <label class="hero-form__field">
           <span>{{ t('tabletop.hero_speed') }}</span>
           <input v-model.number="draft.speed" type="number" min="0" max="999" step="0.5" class="hero-form__input">
@@ -188,43 +207,45 @@ async function save() {
         <UiToggle v-model="draft.blinded" theme="tabletop" />
       </div>
 
-      <UiSelect
-        :label="t('tabletop.hero_player')"
-        theme="tabletop"
-        :model-value="draft.playerSlotId ?? ''"
-        :options="playerOptions"
-        @update:model-value="(value) => draft.playerSlotId = value || null"
-      />
+      <template v-if="targetChip.isHeroChip === true">
+        <UiSelect
+          :label="t('tabletop.hero_player')"
+          theme="tabletop"
+          :model-value="draft.playerSlotId ?? ''"
+          :options="playerOptions"
+          @update:model-value="(value) => draft.playerSlotId = value || null"
+        />
 
-      <label class="hero-form__field">
-        <span>{{ t('tabletop.hero_familiars') }}</span>
-        <select
-          v-model="draft.familiarChipIds"
-          class="hero-form__multi"
-          multiple
-          size="4"
-          :aria-label="t('tabletop.hero_familiars')"
-        >
-          <option
-            v-for="option in familiarOptions.filter(option => option.value !== '')"
-            :key="option.value"
-            :value="option.value"
+        <label class="hero-form__field">
+          <span>{{ t('tabletop.hero_familiars') }}</span>
+          <select
+            v-model="draft.familiarChipIds"
+            class="hero-form__multi"
+            multiple
+            size="4"
+            :aria-label="t('tabletop.hero_familiars')"
           >
-            {{ option.label }}
-          </option>
-        </select>
-      </label>
+            <option
+              v-for="option in familiarOptions.filter(option => option.value !== '')"
+              :key="option.value"
+              :value="option.value"
+            >
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
 
-      <label class="hero-form__field">
-        <span>{{ t('tabletop.hero_battle_tracker_id') }}</span>
-        <input
-          v-model="draft.battleTrackerId"
-          type="text"
-          class="hero-form__input"
-          maxlength="120"
-          :placeholder="t('tabletop.hero_battle_tracker_id_placeholder')"
-        >
-      </label>
+        <label class="hero-form__field">
+          <span>{{ t('tabletop.hero_battle_tracker_id') }}</span>
+          <input
+            v-model="draft.battleTrackerId"
+            type="text"
+            class="hero-form__input"
+            maxlength="120"
+            :placeholder="t('tabletop.hero_battle_tracker_id_placeholder')"
+          >
+        </label>
+      </template>
 
       <div class="hero-form__row">
         <span>{{ t('tabletop.hero_flashlight_enabled') }}</span>
@@ -263,6 +284,10 @@ async function save() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 12px;
+}
+
+.hero-form__field--wide {
+  grid-column: 1 / -1;
 }
 
 .hero-form__field {

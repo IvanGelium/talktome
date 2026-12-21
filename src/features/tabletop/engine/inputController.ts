@@ -174,6 +174,12 @@ export class TabletopInputController {
     this.canvas = null
   }
 
+  private setBattleHoveredStageChipId(id: string | null): void {
+    if (this.host.state.battleHoveredStageChipId === id)
+      return
+    this.host.state.battleHoveredStageChipId = id
+  }
+
   private setHoveredId(id: string | null): void {
     if (this.host.state.hoveredId === id)
       return
@@ -214,6 +220,7 @@ export class TabletopInputController {
   private updateHoverFromEvent(e: PointerEvent): void {
     if (!this.canvas || !this.host.state.session || this.host.state.activeTool !== 'hand') {
       this.setHoveredId(null)
+      this.setBattleHoveredStageChipId(null)
       return
     }
     const rect = this.canvas.getBoundingClientRect()
@@ -224,6 +231,10 @@ export class TabletopInputController {
       rect.height,
     )
     const hit = this.hitTestTopAt(world, { ignoreLockedFields: true })
+    this.setBattleHoveredStageChipId(hit?.kind === 'chip'
+      && this.host.state.session.battle?.combatantChipIds.includes(hit.id)
+      ? hit.id
+      : null)
     this.setHoveredId(hit && this.isHitAllowed(hit)
       ? hit.id
       : null)
@@ -231,6 +242,7 @@ export class TabletopInputController {
 
   private onPointerLeave = () => {
     this.setHoveredId(null)
+    this.setBattleHoveredStageChipId(null)
   }
 
   private onWindowBlur = () => {

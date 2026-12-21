@@ -16,6 +16,7 @@ export const HERO_CHIP_MAX_FAMILIARS = 32
 export type TabletopHeroChipPatch = Partial<Omit<TabletopHeroChipFields, 'heroPlayerSlotId' | 'masterId' | 'heroFamiliarChipId'>>
 
 export interface HeroChipValues {
+  name: string
   speed: number
   visionBright: number
   visionDim: number
@@ -46,6 +47,7 @@ export function getHeroChipValues(chip: TabletopHeroChipFields): HeroChipValues 
       ? [chip.heroFamiliarChipId]
       : []
   return {
+    name: (chip.heroName ?? '').trim().slice(0, 60),
     speed: clamp(finiteOr(chip.heroSpeed, HERO_CHIP_DEFAULTS.speed), 0, HERO_CHIP_DISTANCE_MAX),
     visionBright: clamp(finiteOr(chip.heroVisionBright, HERO_CHIP_DEFAULTS.visionBright), 0, HERO_CHIP_DISTANCE_MAX),
     visionDim: clamp(finiteOr(chip.heroVisionDim, HERO_CHIP_DEFAULTS.visionDim), 0, HERO_CHIP_DISTANCE_MAX),
@@ -66,10 +68,30 @@ export function getHeroChipValues(chip: TabletopHeroChipFields): HeroChipValues 
   }
 }
 
+export function copyHeroStatsToFamiliar(
+  hero: TabletopHeroChipFields,
+  familiar: TabletopHeroChipFields,
+): void {
+  const stats = getHeroChipValues(hero)
+  familiar.heroSpeed = stats.speed
+  familiar.heroVisionBright = stats.visionBright
+  familiar.heroVisionDim = stats.visionDim
+  familiar.heroVisionDark = stats.visionDark
+  familiar.heroAllSeeing = stats.allSeeing
+  familiar.heroBlinded = stats.blinded
+  familiar.heroFlashlightBrightness = stats.flashlightBrightness
+  familiar.heroFlashlightEnabled = stats.flashlightEnabled
+}
+
+export function getHeroDisplayName(chip: { name: string, heroName?: string }): string {
+  return chip.heroName?.trim() || chip.name
+}
+
 export function heroChipDefaultPatch(chip: TabletopHeroChipFields): TabletopHeroChipPatch {
   const values = getHeroChipValues(chip)
   return {
     isHeroChip: true,
+    heroName: values.name || undefined,
     heroSpeed: values.speed,
     heroVisionBright: values.visionBright,
     heroVisionDim: values.visionDim,
@@ -87,6 +109,7 @@ export function heroChipDefaultPatch(chip: TabletopHeroChipFields): TabletopHero
 export function pickHeroChipFields(source: TabletopHeroChipFields): TabletopHeroChipFields {
   return {
     isHeroChip: source.isHeroChip,
+    heroName: source.heroName,
     heroSpeed: source.heroSpeed,
     heroVisionBright: source.heroVisionBright,
     heroVisionDim: source.heroVisionDim,
@@ -115,6 +138,7 @@ export function isValidHeroChipPatch(value: unknown): value is TabletopHeroChipP
   const patch = value as Record<string, unknown>
   const allowed = new Set([
     'isHeroChip',
+    'heroName',
     'heroSpeed',
     'heroVisionBright',
     'heroVisionDim',
@@ -130,6 +154,8 @@ export function isValidHeroChipPatch(value: unknown): value is TabletopHeroChipP
     if (!allowed.has(key))
       return false
   }
+  if (patch.heroName !== undefined && (typeof patch.heroName !== 'string' || patch.heroName.length > 60))
+    return false
   for (const key of [
     'isHeroChip',
     'heroAllSeeing',

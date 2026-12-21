@@ -22,6 +22,10 @@ import FrameContentDialog from '@/features/tabletop/ui/FrameContentDialog.vue'
 import FrameEditorDialog from '@/features/tabletop/ui/FrameEditorDialog.vue'
 import HandTray from '@/features/tabletop/ui/HandTray.vue'
 import TabletopAddEntitiesDialog from '@/features/tabletop/ui/TabletopAddEntitiesDialog.vue'
+import TabletopBattleDrawer from '@/features/tabletop/ui/TabletopBattleDrawer.vue'
+import TabletopBattleHud from '@/features/tabletop/ui/TabletopBattleHud.vue'
+import TabletopBattleTop from '@/features/tabletop/ui/TabletopBattleTop.vue'
+import TabletopChipKitsDialog from '@/features/tabletop/ui/TabletopChipKitsDialog.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
 import TabletopHelpPanel from '@/features/tabletop/ui/TabletopHelpPanel.vue'
 import TabletopHeroChipDialog from '@/features/tabletop/ui/TabletopHeroChipDialog.vue'
@@ -38,6 +42,7 @@ const viewportRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const showSettings = ref(false)
 const showAddEntitiesDialog = ref(false)
+const showKitsDialog = ref(false)
 const framePasteBusy = ref(false)
 const showLoadSessions = ref(false)
 const savedSessions = ref<TabletopSession[]>([])
@@ -610,6 +615,14 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       </button>
       <TabletopModeSwitch />
       <button
+        v-if="isHost && gameInterfaceVisible"
+        type="button"
+        class="tabletop-kits-button"
+        @click="showKitsDialog = true"
+      >
+        {{ t('tabletop.chip_kits') }}
+      </button>
+      <button
         type="button"
         class="fullscreen-icon-button"
         :title="t('tabletop.full_screen')"
@@ -619,6 +632,10 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
         <AppIcon name="maximize" :size="19" />
       </button>
     </div>
+
+    <TabletopBattleTop v-if="TtApp.state.session && gameInterfaceVisible" />
+    <TabletopBattleHud v-if="TtApp.state.session && gameInterfaceVisible" />
+    <TabletopBattleDrawer v-if="TtApp.state.session && gameInterfaceVisible" />
 
     <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.tabletopMode === 'rpg' && TtApp.state.activeTool !== 'paint'" />
 
@@ -1702,6 +1719,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <TabletopAddEntitiesDialog v-if="TtApp.state.session" v-model="showAddEntitiesDialog" />
     <FrameEditorDialog v-if="TtApp.state.session" />
     <TabletopHeroChipDialog v-if="TtApp.state.session" />
+    <TabletopChipKitsDialog v-if="TtApp.state.session" v-model="showKitsDialog" />
     <FrameContentDialog v-if="TtApp.state.session" />
     <TabletopContextMenu />
   </div>
@@ -2065,6 +2083,30 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+}
+
+.tabletop-kits-button {
+  align-self: center;
+  padding: 5px 9px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  background-color: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+  box-shadow: var(--tt-shadow-sm);
+  cursor: pointer;
+  opacity: 0.58;
+  transition:
+    opacity 150ms ease,
+    border-color 150ms ease;
+}
+
+.tabletop-kits-button:hover {
+  border-color: var(--tt-accent);
+  opacity: 0.95;
 }
 
 .master-label-button {

@@ -13,7 +13,7 @@ function selectShape(shape: RulerShape) {
 </script>
 
 <template>
-  <div class="ruler-toolbar" role="toolbar" :aria-label="t('tabletop.template_shape')" @pointerdown.stop>
+  <div class="ruler-toolbar" role="toolbar" :aria-label="t('tabletop.template_shape')" :class="{ 'has-battle': Boolean(TtApp.state.session?.battle) }" @pointerdown.stop>
     <button
       type="button"
       class="ruler-toolbar__toggle"
@@ -84,6 +84,10 @@ function selectShape(shape: RulerShape) {
   transition:
     opacity 150ms ease,
     border-color 150ms ease;
+}
+
+.ruler-toolbar.has-battle {
+  top: 100px;
 }
 
 .ruler-toolbar:hover,

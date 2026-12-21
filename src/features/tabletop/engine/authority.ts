@@ -2,6 +2,8 @@ import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { TabletopSession } from '@/features/tabletop/types/session'
 import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
+import { BATTLE_MAX_COMBATANTS, BATTLE_MAX_ROUND_SECONDS, BATTLE_MIN_ROUND_SECONDS, canAdvanceBattleTurn } from '@/features/tabletop/model/battle'
+import { CHIP_KIT_MAX_CHIPS, CHIP_KIT_MAX_COUNT, CHIP_KIT_NAME_MAX } from '@/features/tabletop/model/chipKits'
 import { isFrameSize, isValidFrameSide } from '@/features/tabletop/model/frame'
 import { isValidHeroChipPatch } from '@/features/tabletop/model/heroChips'
 import { getPlayerSlot, getPlayerSlotById, isPlayerTokenPositionValid } from '@/features/tabletop/model/playerSlots'
@@ -14,7 +16,12 @@ function canInteractWithStack(session: TabletopSession, peerId: string, stackId:
     return false
   if (stack.locked)
     return isGameMaster(session, peerId)
-  return canInteractWithChip(session, peerId, stack)
+  if (!canInteractWithChip(session, peerId, stack))
+    return false
+  if (isGameMaster(session, peerId))
+    return true
+  return !stack.items.some(item => (item.isHeroChip || item.masterId)
+    && !canInteractWithChip(session, peerId, item))
 }
 
 export function validateTabletopCommand(
@@ -210,10 +217,17 @@ export function validateTabletopCommand(
     }
 
     case 'update_hero_chip': {
-      if (!isHost)
-        return t('tabletop.this_action_is_available_only_to_the_gm')
-      if (!session.chips.some(chip => chip.instanceId === cmd.id))
+      const chip = session.chips.find(item => item.instanceId === cmd.id)
+      if (!chip)
         return t('tabletop.chip_not_found')
+      if (!isHost) {
+        if (!chip.isHeroChip && !chip.masterId)
+          return t('tabletop.this_action_is_available_only_to_the_gm')
+        if (!canInteractWithChip(session, actorPeerId, chip))
+          return t('tabletop.no_access_to_this_chip')
+        if ('isHeroChip' in cmd.patch)
+          return t('tabletop.only_the_gm_can_toggle_hero_chip')
+      }
       if (!isValidHeroChipPatch(cmd.patch))
         return t('tabletop.invalid_hero_chip_settings')
       return null
@@ -235,8 +249,111 @@ export function validateTabletopCommand(
           return t('tabletop.player_not_found_at_table')
         if (cmd.slotId !== null && cmd.slotId !== ownSlotId)
           return t('tabletop.you_can_only_assign_yourself_to_a_hero_chip')
-        if (cmd.slotId === null && chip.heroPlayerSlotId !== ownSlotId)
+        const ownerSlotId = chip.heroPlayerSlotId ?? null
+        if (cmd.slotId !== null && ownerSlotId !== null && ownerSlotId !== ownSlotId)
+          return t('tabletop.hero_chip_is_owned_by_another_player')
+        if (cmd.slotId === null && ownerSlotId !== ownSlotId)
           return t('tabletop.you_can_only_remove_yourself_from_a_hero_chip')
+      }
+      return null
+    }
+
+    case 'battle_start': {
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_control_the_battle')
+      if (session.battle)
+        return t('tabletop.battle_already_running')
+      if (cmd.roundSeconds !== undefined
+        && (!Number.isFinite(cmd.roundSeconds) || cmd.roundSeconds < BATTLE_MIN_ROUND_SECONDS
+          || cmd.roundSeconds > BATTLE_MAX_ROUND_SECONDS || !Number.isInteger(cmd.roundSeconds))) {
+        return t('tabletop.invalid_battle_round_seconds')
+      }
+      return null
+    }
+
+    case 'battle_end':
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_control_the_battle')
+      if (!session.battle)
+        return t('tabletop.battle_not_running')
+      return null
+
+    case 'battle_next_turn': {
+      if (!session.battle)
+        return t('tabletop.battle_not_running')
+      if (!canAdvanceBattleTurn(session, actorPeerId, session.battle))
+        return t('tabletop.you_cannot_advance_this_battle_turn')
+      return null
+    }
+
+    case 'battle_set_combatants': {
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_control_the_battle')
+      if (!session.battle)
+        return t('tabletop.battle_not_running')
+      if (!Array.isArray(cmd.chipIds) || cmd.chipIds.length > BATTLE_MAX_COMBATANTS
+        || new Set(cmd.chipIds).size !== cmd.chipIds.length
+        || cmd.chipIds.some(id => typeof id !== 'string' || !session.chips.some(chip => chip.instanceId === id))) {
+        return t('tabletop.invalid_battle_combatants')
+      }
+      return null
+    }
+
+    case 'battle_set_round_seconds': {
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_control_the_battle')
+      if (!session.battle)
+        return t('tabletop.battle_not_running')
+      if (!Number.isFinite(cmd.roundSeconds) || !Number.isInteger(cmd.roundSeconds)
+        || cmd.roundSeconds < BATTLE_MIN_ROUND_SECONDS || cmd.roundSeconds > BATTLE_MAX_ROUND_SECONDS) {
+        return t('tabletop.invalid_battle_round_seconds')
+      }
+      return null
+    }
+
+    case 'chip_kit_create': {
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_manage_chip_kits')
+      if ((session.chipKits?.length ?? 0) >= CHIP_KIT_MAX_COUNT)
+        return t('tabletop.too_many_chip_kits')
+      if (typeof cmd.id !== 'string' || !cmd.id || cmd.id.length > 120
+        || (session.chipKits ?? []).some(kit => kit.id === cmd.id)) {
+        return t('tabletop.invalid_chip_kit')
+      }
+      if (typeof cmd.name !== 'string' || !cmd.name.trim() || cmd.name.trim().length > CHIP_KIT_NAME_MAX)
+        return t('tabletop.invalid_chip_kit_name')
+      if (!Array.isArray(cmd.chipIds) || cmd.chipIds.length === 0
+        || cmd.chipIds.length > CHIP_KIT_MAX_CHIPS
+        || new Set(cmd.chipIds).size !== cmd.chipIds.length
+        || cmd.chipIds.some(id => typeof id !== 'string' || !session.chips.some(chip => chip.instanceId === id))) {
+        return t('tabletop.invalid_chip_kit_chips')
+      }
+      return null
+    }
+
+    case 'chip_kit_delete': {
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_manage_chip_kits')
+      if (!(session.chipKits ?? []).some(kit => kit.id === cmd.id))
+        return t('tabletop.chip_kit_not_found')
+      return null
+    }
+
+    case 'chip_kit_spawn': {
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_manage_chip_kits')
+      const kit = (session.chipKits ?? []).find(item => item.id === cmd.kitId)
+      if (!kit)
+        return t('tabletop.chip_kit_not_found')
+      if (!Array.isArray(cmd.chips) || cmd.chips.length === 0 || cmd.chips.length > CHIP_KIT_MAX_CHIPS)
+        return t('tabletop.invalid_chip_kit')
+      const ids = new Set(session.chips.map(chip => chip.instanceId))
+      for (const chip of cmd.chips) {
+        if (!chip || typeof chip.instanceId !== 'string' || !chip.instanceId || ids.has(chip.instanceId))
+          return t('tabletop.invalid_chip_kit')
+        if (!chip.worldPos || !Number.isFinite(chip.worldPos.x) || !Number.isFinite(chip.worldPos.y))
+          return t('tabletop.invalid_chip_kit')
+        ids.add(chip.instanceId)
       }
       return null
     }

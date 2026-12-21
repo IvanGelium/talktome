@@ -5,6 +5,7 @@ import type { ChipStackItem } from '@/features/tabletop/types/session'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Camera2D } from '@/features/tabletop/engine/camera2d'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
+import { createBattle } from '@/features/tabletop/model/battle'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createEmptyFrameSide } from '@/features/tabletop/model/frame'
 import { makeChip, makeStack } from './fixtures'
@@ -61,6 +62,9 @@ function makeState(): TabletopAppState {
     isHoveringHandZone: false,
     editingChipId: null,
     editingHeroChipId: null,
+    battleHoveredChipId: null,
+    battleHoveredStageChipId: null,
+    battleDrawerOpen: false,
     editingFrameId: null,
     editingFrameContent: null,
     ruler: {
@@ -475,6 +479,28 @@ describe('tabletop input controller', () => {
       target: number2,
     })
     expect(handleKeyboardAction).not.toHaveBeenCalled()
+    controller.unbind()
+  })
+
+  it('tracks battle hover for a non-owned hero chip without granting control', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.state.session = createDefaultSession('gm')
+    host.state.localPeerId = 'guest'
+    const slot = host.state.session.playerSlots.find(item => item.peerId === null)!
+    slot.peerId = 'guest'
+    host.state.session.chips.push(makeChip('hero', { isHeroChip: true }))
+    host.state.session.battle = createBattle(['hero'])
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointermove', createPointerEvent(0, 50, 50))
+    expect(host.state.hoveredId).toBeNull()
+    expect(host.state.battleHoveredStageChipId).toBe('hero')
+    canvas.dispatch('pointermove', createPointerEvent(0, 1, 1))
+    expect(host.state.battleHoveredStageChipId).toBeNull()
     controller.unbind()
   })
 

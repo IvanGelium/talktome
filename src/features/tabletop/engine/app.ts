@@ -21,6 +21,7 @@ import { isHostRandomRequest, resolveHostRandomRequest } from '@/features/tablet
 import { ARTIST_KEYBINDINGS, DEFAULT_KEYBINDINGS } from '@/features/tabletop/engine/hotkeys'
 import { TabletopInputController } from '@/features/tabletop/engine/inputController'
 import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
+import { createChipKitSpawnChips } from '@/features/tabletop/model/chipKits'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
 import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
@@ -121,6 +122,9 @@ class TabletopApplication {
     drawingFillTolerance: 0.12,
     selectedIds: [],
     hoveredId: null,
+    battleHoveredChipId: null,
+    battleHoveredStageChipId: null,
+    battleDrawerOpen: false,
     hoveredHandItemId: null,
     contextMenu: {
       visible: false,
@@ -1216,6 +1220,8 @@ class TabletopApplication {
     this.redoStack = []
     this.state.selectedIds = []
     this.state.hoveredId = null
+    this.state.battleHoveredChipId = null
+    this.state.battleHoveredStageChipId = null
     this.state.hoveredHandItemId = null
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
@@ -1223,6 +1229,7 @@ class TabletopApplication {
     this.state.ghostMove.line = null
     this.state.ghostMove.animationOriginWorld = null
     this.state.editingHeroChipId = null
+    this.state.battleDrawerOpen = false
     this.animations.clear()
     this.clearPeekView()
     this.state.session = snapshot
@@ -1253,6 +1260,8 @@ class TabletopApplication {
     this.redoStack = []
     this.state.selectedIds = []
     this.state.hoveredId = null
+    this.state.battleHoveredChipId = null
+    this.state.battleHoveredStageChipId = null
     this.state.hoveredHandItemId = null
     this.state.contextMenu.visible = false
     this.state.stackPopup.visible = false
@@ -1260,6 +1269,7 @@ class TabletopApplication {
     this.state.ghostMove.line = null
     this.state.ghostMove.animationOriginWorld = null
     this.state.editingHeroChipId = null
+    this.state.battleDrawerOpen = false
     this.animations.clear()
     this.clearPeekState()
     this.state.session = null
@@ -1673,6 +1683,8 @@ class TabletopApplication {
         this.state.session?.revision,
         this.state.localPeerId,
         this.state.hoveredId,
+        this.state.battleHoveredChipId,
+        this.state.battleHoveredStageChipId,
         this.state.hoveredHandItemId,
         this.state.activeTool,
         this.state.drawingTool,
@@ -1823,6 +1835,12 @@ class TabletopApplication {
         : selectedIds),
       selectionBox: this.input.selectionBox,
       hoveredId: this.state.ghostMove.active ? null : this.state.hoveredId,
+      battleTurnChipId: this.state.activeTool === 'paint'
+        ? null
+        : session.battle?.combatantChipIds[session.battle.currentIndex] ?? null,
+      battleHoverChipId: this.state.activeTool === 'paint'
+        ? null
+        : this.state.battleHoveredChipId,
     })
 
     const lassoPoints = this.lassoDraft
@@ -2349,6 +2367,31 @@ class TabletopApplication {
     })
     if (applied)
       this.state.selectedIds = [chip.instanceId]
+    return Boolean(applied)
+  }
+
+  async spawnChipKit(kitId: string): Promise<boolean> {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return false
+    const kit = session.chipKits?.find(item => item.id === kitId)
+    if (!kit)
+      return false
+    const maxZ = session.chips.reduce((max, chip) => Math.max(max, chip.zIndex), -1)
+    const chips = createChipKitSpawnChips(
+      kit,
+      session.worldSize,
+      { x: this.camera.x, y: this.camera.y },
+      maxZ + 1,
+    )
+    if (chips.length === 0)
+      return false
+    const applied = await this.dispatch({ type: 'chip_kit_spawn', kitId, chips })
+    if (applied) {
+      this.state.selectedIds = chips.map(chip => chip.instanceId)
+      this.state.battleHoveredChipId = null
+      this.state.battleHoveredStageChipId = null
+    }
     return Boolean(applied)
   }
 

@@ -81,6 +81,12 @@ export interface TabletopAppState {
   drawingFillTolerance: number
   selectedIds: string[]
   hoveredId: string | null
+  /** Чип, подсвеченный наведением на портрет в батл-трекере. */
+  battleHoveredChipId: string | null
+  /** Чип, на который наведён курсор на столе (для подсветки портрета). */
+  battleHoveredStageChipId: string | null
+  /** Локально открытый drawer настройки боя у мастера. */
+  battleDrawerOpen: boolean
   /** ID предмета под курсором в своей руке (для F — переворота). */
   hoveredHandItemId: string | null
   contextMenu: ContextMenuState

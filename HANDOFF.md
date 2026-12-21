@@ -246,14 +246,21 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   `heroFlashlightBrightness` (0..100), `heroFlashlightEnabled`, `masterId`
   (instanceId фишки-владельца у фамильяра); копируются через
   `model/heroChips.ts:pickHeroChipFields` во все chip↔stack item↔hand переносы.
-  Команды: `update_hero_chip` (только мастер; patch проверяет
-  `isValidHeroChipPatch`) и `set_hero_chip_player` (любой игрок может назначить
-  только свой slotId или снять себя; мастер — любой слот). UI: ПКМ по чипу —
-  мастерский toggle «Геройская фишка» + «Настройки героя»
-  (`TabletopHeroChipDialog.vue`), все видят владельца и кнопки «Забрать себе»/
-  «Убрать себя»; state `editingHeroChipId`. В диалоге фамильяры — multiple select;
-  при `update_hero_chip` с `heroFamiliarChipIds` команда синхронизирует
-  `masterId` выбранных фишек (и очищает у снятых).
+  `heroName` (отображаемое имя героя в бою; fallback — `name` фишки).
+  Права: `canInteractWithChip` для героя проверяет владельца по
+  `heroPlayerSlotId`, для фамильяра — владельца его hero-мастера через
+  `masterId` (рекурсивно); не-владельцу и без `masterId` доступен только
+  мастер. Это же правило применяется к move/rotate/flip/update_chip/
+  take_to_hand; `canInteractWithStack` также блокирует чужой hero-item в
+  стопке. `update_hero_chip` разрешён мастеру и владельцу героя/фамильяра
+  (не-мастеру нельзя менять `isHeroChip`); `set_hero_chip_player` — мастеру
+  любой слот, игроку только заявить свободного героя или снять себя.
+  UI: ПКМ по чипу — мастерский toggle «Геройская фишка» + «Настройки героя»
+  для мастера/владельца, «Настройки фамильяра» для его владельца; у не-владельца
+  скрыты редактирование и move/flip/rotate. В диалоге фамильяры — multiple
+  select; при `update_hero_chip` с `heroFamiliarChipIds` команда синхронизирует
+  `masterId` выбранных фишек, новому фамильяру копирует hero-статы
+  (`copyHeroStatsToFamiliar`), а дальше фамильяр можно перенастраивать отдельно.
 - Пинги: `TabletopPing {id,x,y,at,peerId}`, `session.pings`, TTL 2400мс;
   команда `ping_spot` (любой игрок, валидация границ стола, хост ставит at и
   peerId). Alt+click по пустому месту в ручном инструменте (поля считаются
@@ -267,11 +274,44 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   `TabletopModeSwitch.vue` — общий сегментный radiogroup всех трёх режимов в
   постоянно видимом топбаре; `TabletopRulerToolbar` только в НРИ (не в пати),
   с кнопкой-тогглом и формами; `gameInterfaceVisible = activeTool !== 'paint'`.
-  В НРИ пока тот же игровой UI (батл-трекер, рисование подземелий и войсченджер —
-  будущие расширения). Таймер-dock и DicePanel — в одном правом HUD-ряду
+  В НРИ доступен батл-трекер (см. ниже); рисование подземелий и войсченджер —
+  будущие расширения. HandTray перенесён вниз по центру (handle сверху, при
+  раскрытии body выезжает вверх; peek-indicator поднят над рукой), помощь — в
+  нижний левый угол. Таймер-dock и DicePanel — в одном правом HUD-ряду
   (`tabletop-hud-right`: таймеры слева, кубики в углу), dock остаётся mounted
   под `v-show`; стили HUD-элементов приведены к полупрозрачной кнопке Dice
   (`var(--tt-bg)`, `opacity .58`, hover .95), не пересекаются с линейкой.
+- Батл-трекер: `TabletopSession.battle?: TabletopBattle|null`
+  (`combatantChipIds`, `currentIndex`, `roundSeconds`, `completedRounds`,
+  `elapsedSeconds`), pure `model/battle.ts`. Команды: `battle_start` (мастер;
+  автоматом все `isHeroChip` на столе по zIndex, дефолт раунда 6 сек),
+  `battle_next_turn` (мастер или владелец текущего героя), `battle_set_combatants`
+  (мастер; add/remove/reorder с сохранением текущего чипа), `battle_set_round_seconds`
+  (1..3600), `battle_end`. При переходе через последнего участника
+  `completedRounds++` и `elapsedSeconds += roundSeconds`; номер хода —
+  `completedRounds * len + currentIndex + 1`.
+  UI: `TabletopBattleTop.vue` — кнопка «Начать бой» по центру сверху (мастер) и
+  карусель 9 слотов с рамкой текущего хода и стрелками окна при >9; hover с
+  портрета → `battleHoveredChipId`, hover с фишки → `battleHoveredStageChipId`
+  (для любого, без permission-gate). `TabletopBattleHud.vue` — внизу справа:
+  ход/раунд/внутриигровое время, «Закончить ход» владельцу текущего героя,
+  мастеру «Следующий ход» (когда ход не его героя/не-героя), «Настройка боя»,
+  «Завершить бой». `TabletopBattleDrawer.vue` — правый drawer мастера: HTML5
+  drag-n-drop переупорядочивание, добавить/убрать фишки, секунды раунда.
+  `TabletopChipPortrait.vue` рисует SVG-портрет через `buildChipSideSvg`;
+  renderer подсвечивает `battleTurnChipId` и `battleHoverChipId` (в paint
+  подсветка отключена), app state: `battleHoveredChipId`,
+  `battleHoveredStageChipId`, `battleDrawerOpen`.
+- Комплекты: `TabletopSession.chipKits?: TabletopChipKit[]`;
+  `TabletopChipKitChip = Omit<PlacedChip,'instanceId'|'worldPos'|'zIndex'> & {sourceChipId}`
+  — полный снимок состояния без позиции. `model/chipKits.ts`:
+  `createChipKitFromSession` (deep clone), `createChipKitSpawnChips` (новые id,
+  сетка вокруг камеры, zIndex, ремап `masterId` и `heroFamiliarChipIds` внутри
+  комплекта). Команды `chip_kit_create` (мастер; name + выбранные chipIds),
+  `chip_kit_delete`, `chip_kit_spawn` (мастер; kitId + готовые chips).
+  UI: `TabletopChipKitsDialog.vue` — кнопка «Комплекты» в топбаре мастера;
+  сохранение выделенных фишек, список, «Заспавнить» (TtApp.spawnChipKit),
+  удалить.
 - Таймеры: общий `TabletopSession.timers?: TabletopTimer[]`, чистый модуль
   `model/timers.ts` (normal/hidden/flip/chess/cyclic), команды
   `timer_create` / `timer_action` / `timer_delete` / `timer_tick`. Создание и

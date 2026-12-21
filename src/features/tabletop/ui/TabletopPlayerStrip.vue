@@ -235,7 +235,7 @@ function onPeekItemClick(entry: PeekDisplayItem) {
 
 .peek-indicator {
   position: absolute;
-  bottom: 10px;
+  bottom: 34px;
   left: 50%;
   display: flex;
   transform: translateX(-50%);

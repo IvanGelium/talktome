@@ -4,6 +4,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
+import { canInteractWithChip } from '@/features/tabletop/engine/sessionActions'
 import { heroChipDefaultPatch } from '@/features/tabletop/model/heroChips'
 import { getPlayerSlot, getPlayerSlotById } from '@/features/tabletop/model/playerSlots'
 import { t } from '@/i18n'
@@ -22,6 +23,12 @@ const inspectedChip = computed(() => {
 const isHostMenu = computed(() => {
   const session = TtApp.state.session
   return Boolean(session && session.hostPeerId === TtApp.state.localPeerId)
+})
+const canControlInspectedChip = computed(() => {
+  const target = menu.value.inspectedTarget
+  const session = TtApp.state.session
+  return Boolean(target?.kind === 'chip' && session
+    && canInteractWithChip(session, TtApp.state.localPeerId, target.item))
 })
 const localSlotId = computed(() => {
   const session = TtApp.state.session
@@ -339,24 +346,24 @@ function toggleInspectedFieldLock(val: boolean) {
         </div>
 
         <template v-if="menu.inspectedTarget.kind === 'chip'">
-          <div class="menu-row">
-            <span>{{ t('tabletop.gm_only') }}</span>
-            <UiToggle
-              theme="tabletop"
-              :model-value="menu.inspectedTarget.item.gmOnly"
-              @update:model-value="toggleInspectedChipGmOnly"
-            />
-          </div>
-          <div class="menu-col">
-            <span>{{ t('tabletop.team') }}</span>
-            <UiSelect
-              theme="tabletop"
-              :model-value="menu.inspectedTarget.item.teamId ?? ''"
-              :options="teamOptions"
-              @update:model-value="updateInspectedChipTeam"
-            />
-          </div>
           <template v-if="isHostMenu">
+            <div class="menu-row">
+              <span>{{ t('tabletop.gm_only') }}</span>
+              <UiToggle
+                theme="tabletop"
+                :model-value="menu.inspectedTarget.item.gmOnly"
+                @update:model-value="toggleInspectedChipGmOnly"
+              />
+            </div>
+            <div class="menu-col">
+              <span>{{ t('tabletop.team') }}</span>
+              <UiSelect
+                theme="tabletop"
+                :model-value="menu.inspectedTarget.item.teamId ?? ''"
+                :options="teamOptions"
+                @update:model-value="updateInspectedChipTeam"
+              />
+            </div>
             <div class="menu-row">
               <span>{{ t('tabletop.hero_chip') }}</span>
               <UiToggle
@@ -365,15 +372,24 @@ function toggleInspectedFieldLock(val: boolean) {
                 @update:model-value="toggleInspectedChipHero"
               />
             </div>
-            <UiButton
-              v-if="menu.inspectedTarget.item.isHeroChip === true"
-              theme="tabletop"
-              class="menu-btn"
-              @click="openHeroChipSettings(menu.inspectedTarget.id)"
-            >
-              {{ t('tabletop.hero_chip_settings') }}
-            </UiButton>
           </template>
+
+          <UiButton
+            v-if="menu.inspectedTarget.item.isHeroChip === true && canControlInspectedChip"
+            theme="tabletop"
+            class="menu-btn"
+            @click="openHeroChipSettings(menu.inspectedTarget.id)"
+          >
+            {{ t('tabletop.hero_chip_settings') }}
+          </UiButton>
+          <UiButton
+            v-else-if="menu.inspectedTarget.item.masterId && canControlInspectedChip"
+            theme="tabletop"
+            class="menu-btn"
+            @click="openHeroChipSettings(menu.inspectedTarget.id)"
+          >
+            {{ t('tabletop.hero_familiar_settings') }}
+          </UiButton>
 
           <template v-if="menu.inspectedTarget.item.isHeroChip === true">
             <div class="menu-col">
@@ -381,7 +397,7 @@ function toggleInspectedFieldLock(val: boolean) {
               <span class="hero-owner">{{ inspectedHeroPlayerName || t('tabletop.hero_no_player') }}</span>
             </div>
             <UiButton
-              v-if="localSlotId && menu.inspectedTarget.item.heroPlayerSlotId !== localSlotId"
+              v-if="localSlotId && !menu.inspectedTarget.item.heroPlayerSlotId"
               theme="tabletop"
               class="menu-btn"
               @click="claimInspectedHero"
@@ -399,7 +415,7 @@ function toggleInspectedFieldLock(val: boolean) {
           </template>
 
           <UiButton
-            v-if="!menu.inspectedTarget.item.isFlipped"
+            v-if="!menu.inspectedTarget.item.isFlipped && canControlInspectedChip"
             theme="tabletop"
             class="menu-btn"
             @click="TtApp.state.editingChipId = menu.inspectedTarget.id; menu.visible = false"
@@ -458,7 +474,7 @@ function toggleInspectedFieldLock(val: boolean) {
           </UiButton>
         </template>
 
-        <template v-if="menu.inspectedTarget.kind !== 'stack' && (menu.inspectedTarget.kind !== 'frame' || TtApp.canControlFrame(menu.inspectedTarget.item))">
+        <template v-if="(menu.inspectedTarget.kind === 'chip' ? canControlInspectedChip : menu.inspectedTarget.kind !== 'stack' && (menu.inspectedTarget.kind !== 'frame' || TtApp.canControlFrame(menu.inspectedTarget.item)))">
           <div class="menu-divider" />
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.startGhostMove()">
             {{ t('tabletop.move_m') }}

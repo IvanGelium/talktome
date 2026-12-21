@@ -235,6 +235,8 @@ export interface TabletopFrame {
 
 export interface TabletopHeroChipFields {
   isHeroChip?: boolean
+  /** Отображаемое имя героя (иначе берётся name фишки). */
+  heroName?: string
   /** Базовая скорость в юнитах. */
   heroSpeed?: number
   /** Дальность зрения в ярком / тусклом / тёмном свете, в юнитах. */
@@ -377,6 +379,34 @@ export interface TabletopPing {
   peerId: string | null
 }
 
+export interface TabletopBattle {
+  /** instanceId фишек на столе в порядке ходов. */
+  combatantChipIds: string[]
+  currentIndex: number
+  /** Внутриигровая длительность одного полного раунда, секунд. */
+  roundSeconds: number
+  /** Сколько полных раундов уже завершено. */
+  completedRounds: number
+  /** Накопленное внутриигровое время, секунд. */
+  elapsedSeconds: number
+}
+
+/**
+ * Снимок фишки для комплекта: полный стейт, кроме позиции на столе и zIndex.
+ * sourceChipId нужен, чтобы при спавне переназначить masterId/фамильяров
+ * на новые instanceId внутри того же комплекта.
+ */
+export type TabletopChipKitChip = Omit<PlacedChip, 'instanceId' | 'worldPos' | 'zIndex'> & {
+  sourceChipId: string
+}
+
+export interface TabletopChipKit {
+  id: string
+  name: string
+  chips: TabletopChipKitChip[]
+  createdAt: number
+}
+
 export interface TabletopSession {
   id: string
   name: string
@@ -392,6 +422,10 @@ export interface TabletopSession {
   timers?: TabletopTimer[]
   /** Короткоживущие пинги по столу. */
   pings?: TabletopPing[]
+  /** Текущий бой (порядок ходов и внутриигровое время). */
+  battle?: TabletopBattle | null
+  /** Комплекты фишек, сохранённые в рамках этой сессии. */
+  chipKits?: TabletopChipKit[]
 
   // Среда и мир
   worldSize: Vec2

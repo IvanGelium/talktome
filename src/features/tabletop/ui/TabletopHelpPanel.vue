@@ -209,12 +209,12 @@ onUnmounted(() => onMountedListeners(false))
 <style scoped>
 .help-dock {
   position: absolute;
-  right: 12px;
+  left: 12px;
   bottom: 12px;
   z-index: 38;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 8px;
   pointer-events: none;
   user-select: none;

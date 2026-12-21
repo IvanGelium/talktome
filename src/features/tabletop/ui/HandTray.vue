@@ -217,6 +217,10 @@ function onCarouselWheel(e: WheelEvent) {
     @pointerleave="onZoneLeave"
     @pointerdown.stop
   >
+    <!-- Видимый язычок-индикатор снизу экрана -->
+    <div class="hand-handle">
+      <span>{{ t('tabletop.hand_2') }}{{ myHand.length }})</span>
+    </div>
     <!-- Основное тело панели руки -->
     <div class="hand-body">
       <!-- Сценарий 1: Игрок несет сущность над рукой -->
@@ -319,25 +323,20 @@ function onCarouselWheel(e: WheelEvent) {
         </div>
       </div>
     </div>
-
-    <!-- Видимый язычок-индикатор сверху экрана -->
-    <div class="hand-handle">
-      <span>{{ t('tabletop.hand_2') }}{{ myHand.length }})</span>
-    </div>
   </div>
 </template>
 
 <style scoped>
 .hand-tray-dock {
   position: absolute;
-  top: 0;
+  bottom: 0;
   left: 50%;
   z-index: 35;
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* В свернутом виде панель уезжает вверх за край экрана, оставляя только язычок hand-handle */
-  transform: translate(-50%, calc(-100% + 26px));
+  /* В свернутом виде панель уезжает вниз за край экрана, оставляя только язычок hand-handle */
+  transform: translate(-50%, calc(100% - 26px));
   transition: transform var(--transition-normal);
 }
 
@@ -354,8 +353,8 @@ function onCarouselWheel(e: WheelEvent) {
   color: var(--tt-text);
   z-index: 45;
   border: 1px solid var(--tt-border);
-  border-top: none;
-  border-radius: 0 0 var(--tt-radius-lg) var(--tt-radius-lg);
+  border-bottom: none;
+  border-radius: var(--tt-radius-lg) var(--tt-radius-lg) 0 0;
   box-shadow: var(--tt-shadow-md);
   display: flex;
   align-items: center;
@@ -379,8 +378,8 @@ function onCarouselWheel(e: WheelEvent) {
   color: var(--tt-text);
   z-index: 45;
   border: 1px solid var(--tt-border);
-  border-top: none;
-  border-radius: 0 0 var(--tt-radius-md) var(--tt-radius-md);
+  border-bottom: none;
+  border-radius: var(--tt-radius-md) var(--tt-radius-md) 0 0;
   box-shadow: var(--tt-shadow-sm);
   font-size: var(--text-xs);
   font-weight: 600;
