@@ -299,10 +299,7 @@ watch(
 
 <style scoped>
 .timer-dock {
-  position: absolute;
-  top: 66px;
-  right: 12px;
-  z-index: 34;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -322,13 +319,22 @@ watch(
   gap: 5px;
   padding: 2px 4px 2px 8px;
   color: var(--tt-text-secondary);
-  font-size: 11px;
-  font-weight: 700;
-  background: color-mix(in srgb, var(--tt-surface) 76%, transparent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background-color: var(--tt-bg);
   border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-sm);
+  border-radius: var(--tt-radius-md);
   box-shadow: var(--tt-shadow-sm);
-  backdrop-filter: blur(8px);
+  opacity: 0.58;
+  transition:
+    opacity 150ms ease,
+    border-color 150ms ease;
+}
+
+.timer-dock__bar:hover,
+.timer-dock__bar:focus-within {
+  border-color: var(--tt-accent);
+  opacity: 0.95;
 }
 
 .timer-dock__title {
@@ -371,11 +377,21 @@ watch(
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: color-mix(in srgb, var(--tt-surface) 92%, transparent);
+  background-color: var(--tt-bg);
   border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-sm);
+  border-radius: var(--tt-radius-md);
   box-shadow: var(--tt-shadow-sm);
-  backdrop-filter: blur(8px);
+  opacity: 0.58;
+  transition:
+    opacity 150ms ease,
+    border-color 150ms ease;
+}
+
+.timer-card:hover,
+.timer-card:focus-within,
+.timer-card.is-alarm {
+  border-color: var(--tt-accent);
+  opacity: 0.95;
 }
 
 .timer-card.is-running {

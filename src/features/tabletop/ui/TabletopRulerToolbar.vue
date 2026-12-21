@@ -71,15 +71,25 @@ function selectShape(shape: RulerShape) {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  max-width: calc(100% - 28px);
+  /* справа оставляем колонку под таймеры и кубики */
+  max-width: calc(100% - 500px);
   padding: 7px 10px;
   color: var(--tt-text-secondary);
   font-size: var(--text-xs);
-  background: color-mix(in srgb, var(--tt-surface) 78%, transparent);
+  background-color: var(--tt-bg);
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-md);
   box-shadow: var(--tt-shadow-sm);
-  backdrop-filter: blur(8px);
+  opacity: 0.58;
+  transition:
+    opacity 150ms ease,
+    border-color 150ms ease;
+}
+
+.ruler-toolbar:hover,
+.ruler-toolbar:focus-within {
+  border-color: var(--tt-accent);
+  opacity: 0.95;
 }
 
 .ruler-toolbar__toggle {

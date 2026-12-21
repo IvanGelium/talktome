@@ -245,13 +245,19 @@ export interface TabletopHeroChipFields {
   heroAllSeeing?: boolean
   /** slotId игрока, соответствующего геройской фишке. */
   heroPlayerSlotId?: string | null
-  /** instanceId фишки фамильяра. */
-  heroFamiliarChipId?: string | null
   /** id персонажа в будущем батл-трекере. */
   heroBattleTrackerId?: string | null
   /** Яркость фонаря 0..100. */
   heroFlashlightBrightness?: number
   heroFlashlightEnabled?: boolean
+  /** Ослеплён: обзор/восприятие временно отключены. */
+  heroBlinded?: boolean
+  /** Фамильяры героя (instanceId фишек). */
+  heroFamiliarChipIds?: string[]
+  /** Старое одиночное поле для миграции сохранённых сессий. */
+  heroFamiliarChipId?: string | null
+  /** Для фишки-фамильяра/собственности: instanceId фишки-владельца. */
+  masterId?: string | null
 }
 
 export interface PlacedChip extends TabletopHeroChipFields {

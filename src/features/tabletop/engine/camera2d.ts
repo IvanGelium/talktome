@@ -69,6 +69,17 @@ export class Camera2D {
     this.targetY += before.y - after.y
   }
 
+  worldToScreen(worldX: number, worldY: number, viewportW: number, viewportH: number): Vec2 {
+    const dx = worldX - this.x
+    const dy = worldY - this.y
+    const cos = Math.cos(this.rotation)
+    const sin = Math.sin(this.rotation)
+    return {
+      x: viewportW * 0.5 + (dx * cos - dy * sin) * this.zoom,
+      y: viewportH * 0.5 + (dx * sin + dy * cos) * this.zoom,
+    }
+  }
+
   screenToWorld(screenX: number, screenY: number, viewportW: number, viewportH: number): Vec2 {
     const cx = screenX - viewportW * 0.5
     const cy = screenY - viewportH * 0.5

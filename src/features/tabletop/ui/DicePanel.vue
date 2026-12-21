@@ -241,10 +241,7 @@ function handleSaveAsPreset() {
 
 <style scoped>
 .dice-widget {
-  position: absolute;
-  top: var(--space-md);
-  right: var(--space-md);
-  z-index: 35;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -297,6 +294,10 @@ function handleSaveAsPreset() {
 }
 
 .dice-popover {
+  position: absolute;
+  top: calc(100% + var(--space-xs));
+  right: 0;
+  z-index: 1;
   width: 300px;
   max-height: 75vh;
   overflow-y: auto;

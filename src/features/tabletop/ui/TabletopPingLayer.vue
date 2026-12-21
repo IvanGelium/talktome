@@ -42,15 +42,8 @@ const views = computed<PingView[]>(() => {
   if (w <= 0 || h <= 0)
     return []
   const camera = TtApp.camera
-  const cos = Math.cos(camera.rotation)
-  const sin = Math.sin(camera.rotation)
   return activePings.value.map((ping) => {
-    const dx = ping.x - camera.x
-    const dy = ping.y - camera.y
-    const rotatedX = dx * cos - dy * sin
-    const rotatedY = dx * sin + dy * cos
-    const screenX = w * 0.5 + rotatedX * camera.zoom
-    const screenY = h * 0.5 - rotatedY * camera.zoom
+    const { x: screenX, y: screenY } = camera.worldToScreen(ping.x, ping.y, w, h)
     const inside = screenX >= 0 && screenX <= w && screenY >= 0 && screenY <= h
     if (inside) {
       return {

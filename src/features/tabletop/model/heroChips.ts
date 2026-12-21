@@ -11,8 +11,9 @@ export const HERO_CHIP_DEFAULTS = {
 export const HERO_CHIP_DISTANCE_MAX = 999
 export const HERO_CHIP_FLASHLIGHT_MAX = 100
 export const HERO_CHIP_ID_MAX = 120
+export const HERO_CHIP_MAX_FAMILIARS = 32
 
-export type TabletopHeroChipPatch = Partial<Omit<TabletopHeroChipFields, 'heroPlayerSlotId'>>
+export type TabletopHeroChipPatch = Partial<Omit<TabletopHeroChipFields, 'heroPlayerSlotId' | 'masterId' | 'heroFamiliarChipId'>>
 
 export interface HeroChipValues {
   speed: number
@@ -20,8 +21,9 @@ export interface HeroChipValues {
   visionDim: number
   visionDark: number
   allSeeing: boolean
+  blinded: boolean
   playerSlotId: string | null
-  familiarChipId: string | null
+  familiarChipIds: string[]
   battleTrackerId: string | null
   flashlightBrightness: number
   flashlightEnabled: boolean
@@ -38,14 +40,22 @@ function finiteOr(value: number | undefined, fallback: number): number {
 }
 
 export function getHeroChipValues(chip: TabletopHeroChipFields): HeroChipValues {
+  const familiarIds = Array.isArray(chip.heroFamiliarChipIds)
+    ? chip.heroFamiliarChipIds
+    : chip.heroFamiliarChipId
+      ? [chip.heroFamiliarChipId]
+      : []
   return {
     speed: clamp(finiteOr(chip.heroSpeed, HERO_CHIP_DEFAULTS.speed), 0, HERO_CHIP_DISTANCE_MAX),
     visionBright: clamp(finiteOr(chip.heroVisionBright, HERO_CHIP_DEFAULTS.visionBright), 0, HERO_CHIP_DISTANCE_MAX),
     visionDim: clamp(finiteOr(chip.heroVisionDim, HERO_CHIP_DEFAULTS.visionDim), 0, HERO_CHIP_DISTANCE_MAX),
     visionDark: clamp(finiteOr(chip.heroVisionDark, HERO_CHIP_DEFAULTS.visionDark), 0, HERO_CHIP_DISTANCE_MAX),
     allSeeing: chip.heroAllSeeing === true,
+    blinded: chip.heroBlinded === true,
     playerSlotId: chip.heroPlayerSlotId ?? null,
-    familiarChipId: chip.heroFamiliarChipId ?? null,
+    familiarChipIds: [
+      ...new Set(familiarIds.filter(id => typeof id === 'string' && id)),
+    ].slice(0, HERO_CHIP_MAX_FAMILIARS),
     battleTrackerId: chip.heroBattleTrackerId ?? null,
     flashlightBrightness: clamp(
       finiteOr(chip.heroFlashlightBrightness, HERO_CHIP_DEFAULTS.flashlightBrightness),
@@ -65,7 +75,8 @@ export function heroChipDefaultPatch(chip: TabletopHeroChipFields): TabletopHero
     heroVisionDim: values.visionDim,
     heroVisionDark: values.visionDark,
     heroAllSeeing: values.allSeeing,
-    heroFamiliarChipId: values.familiarChipId,
+    heroBlinded: values.blinded,
+    heroFamiliarChipIds: [...values.familiarChipIds],
     heroBattleTrackerId: values.battleTrackerId,
     heroFlashlightBrightness: values.flashlightBrightness,
     heroFlashlightEnabled: values.flashlightEnabled,
@@ -81,11 +92,16 @@ export function pickHeroChipFields(source: TabletopHeroChipFields): TabletopHero
     heroVisionDim: source.heroVisionDim,
     heroVisionDark: source.heroVisionDark,
     heroAllSeeing: source.heroAllSeeing,
+    heroBlinded: source.heroBlinded,
     heroPlayerSlotId: source.heroPlayerSlotId,
+    heroFamiliarChipIds: source.heroFamiliarChipIds
+      ? [...source.heroFamiliarChipIds]
+      : undefined,
     heroFamiliarChipId: source.heroFamiliarChipId,
     heroBattleTrackerId: source.heroBattleTrackerId,
     heroFlashlightBrightness: source.heroFlashlightBrightness,
     heroFlashlightEnabled: source.heroFlashlightEnabled,
+    masterId: source.masterId,
   }
 }
 
@@ -104,7 +120,8 @@ export function isValidHeroChipPatch(value: unknown): value is TabletopHeroChipP
     'heroVisionDim',
     'heroVisionDark',
     'heroAllSeeing',
-    'heroFamiliarChipId',
+    'heroBlinded',
+    'heroFamiliarChipIds',
     'heroBattleTrackerId',
     'heroFlashlightBrightness',
     'heroFlashlightEnabled',
@@ -113,7 +130,12 @@ export function isValidHeroChipPatch(value: unknown): value is TabletopHeroChipP
     if (!allowed.has(key))
       return false
   }
-  for (const key of ['isHeroChip', 'heroAllSeeing', 'heroFlashlightEnabled']) {
+  for (const key of [
+    'isHeroChip',
+    'heroAllSeeing',
+    'heroBlinded',
+    'heroFlashlightEnabled',
+  ]) {
     if (patch[key] !== undefined && typeof patch[key] !== 'boolean')
       return false
   }
@@ -138,9 +160,14 @@ export function isValidHeroChipPatch(value: unknown): value is TabletopHeroChipP
       return false
     }
   }
-  for (const key of ['heroFamiliarChipId', 'heroBattleTrackerId']) {
-    if (patch[key] !== undefined && !isNullableId(patch[key]))
+  if (patch.heroBattleTrackerId !== undefined && !isNullableId(patch.heroBattleTrackerId))
+    return false
+  if (patch.heroFamiliarChipIds !== undefined) {
+    if (!Array.isArray(patch.heroFamiliarChipIds)
+      || patch.heroFamiliarChipIds.length > HERO_CHIP_MAX_FAMILIARS
+      || patch.heroFamiliarChipIds.some(id => typeof id !== 'string' || id.length > HERO_CHIP_ID_MAX)) {
       return false
+    }
   }
   return true
 }

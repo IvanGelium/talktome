@@ -241,27 +241,37 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   перекрывает тень нижнего, но сохраняет свою тень на нижнем.
 - Hero-чипы: в `TabletopHeroChipFields` (на `PlacedChip`, `ChipStackItem`, `HandItem`)
   поля `isHeroChip`, `heroSpeed`, `heroVisionBright/Dim/Dark`, `heroAllSeeing`,
-  `heroPlayerSlotId`, `heroFamiliarChipId`, `heroBattleTrackerId`,
-  `heroFlashlightBrightness` (0..100), `heroFlashlightEnabled`; копируются через
+  `heroBlinded`, `heroPlayerSlotId`, `heroFamiliarChipIds` (массив; legacy
+  `heroFamiliarChipId` мигрируется при чтении), `heroBattleTrackerId`,
+  `heroFlashlightBrightness` (0..100), `heroFlashlightEnabled`, `masterId`
+  (instanceId фишки-владельца у фамильяра); копируются через
   `model/heroChips.ts:pickHeroChipFields` во все chip↔stack item↔hand переносы.
   Команды: `update_hero_chip` (только мастер; patch проверяет
   `isValidHeroChipPatch`) и `set_hero_chip_player` (любой игрок может назначить
   только свой slotId или снять себя; мастер — любой слот). UI: ПКМ по чипу —
   мастерский toggle «Геройская фишка» + «Настройки героя»
   (`TabletopHeroChipDialog.vue`), все видят владельца и кнопки «Забрать себе»/
-  «Убрать себя»; state `editingHeroChipId`.
+  «Убрать себя»; state `editingHeroChipId`. В диалоге фамильяры — multiple select;
+  при `update_hero_chip` с `heroFamiliarChipIds` команда синхронизирует
+  `masterId` выбранных фишек (и очищает у снятых).
 - Пинги: `TabletopPing {id,x,y,at,peerId}`, `session.pings`, TTL 2400мс;
   команда `ping_spot` (любой игрок, валидация границ стола, хост ставит at и
   peerId). Alt+click по пустому месту в ручном инструменте (поля считаются
   пустой поверхностью; staging игрокам недоступен) → `TtApp.pingAt(world)`.
   Звук `pingSound` в `playTabletopCommandSound`; DOM-слой
   `TabletopPingLayer.vue` рисует кольцо, а для вне экрана — стрелку на краю
-  (локальный TTL по времени получения, чтобы не зависеть от часов клиентов).
+  (локальный TTL по времени получения, чтобы не зависеть от часов клиентов;
+  `v-show` в paint сохраняет component mounted, поэтому старые пинги не
+  перезажигаются). Проекция мира в экран — `Camera2D.worldToScreen` (Y вниз).
 - Режимы стола: `tabletopMode` (1 — `party` «Пати-гейм», 3 — `rpg` «НРИ»), 2 — рисование.
-  Клавиши 1/3 переключают игровой режим (а не инструмент); в обоих доступен
-  переключатель линейки `TabletopRulerToolbar` с выбором формы, топбар-переключатель
-  режимов; `gameInterfaceVisible = activeTool !== 'paint'`. В НРИ пока тот же игровой
-  UI (батл-трекер, рисование подземелий и войсченджер — будущие расширения).
+  `TabletopModeSwitch.vue` — общий сегментный radiogroup всех трёх режимов в
+  постоянно видимом топбаре; `TabletopRulerToolbar` только в НРИ (не в пати),
+  с кнопкой-тогглом и формами; `gameInterfaceVisible = activeTool !== 'paint'`.
+  В НРИ пока тот же игровой UI (батл-трекер, рисование подземелий и войсченджер —
+  будущие расширения). Таймер-dock и DicePanel — в одном правом HUD-ряду
+  (`tabletop-hud-right`: таймеры слева, кубики в углу), dock остаётся mounted
+  под `v-show`; стили HUD-элементов приведены к полупрозрачной кнопке Dice
+  (`var(--tt-bg)`, `opacity .58`, hover .95), не пересекаются с линейкой.
 - Таймеры: общий `TabletopSession.timers?: TabletopTimer[]`, чистый модуль
   `model/timers.ts` (normal/hidden/flip/chess/cyclic), команды
   `timer_create` / `timer_action` / `timer_delete` / `timer_tick`. Создание и

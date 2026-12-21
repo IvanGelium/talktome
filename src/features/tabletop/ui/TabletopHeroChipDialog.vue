@@ -15,8 +15,9 @@ interface HeroDraft {
   visionDim: number
   visionDark: number
   allSeeing: boolean
+  blinded: boolean
   playerSlotId: string | null
-  familiarChipId: string | null
+  familiarChipIds: string[]
   battleTrackerId: string
   flashlightBrightness: number
   flashlightEnabled: boolean
@@ -49,8 +50,9 @@ const draft = ref<HeroDraft>({
   visionDim: 0,
   visionDark: 0,
   allSeeing: false,
+  blinded: false,
   playerSlotId: null,
-  familiarChipId: null,
+  familiarChipIds: [],
   battleTrackerId: '',
   flashlightBrightness: 50,
   flashlightEnabled: false,
@@ -106,8 +108,9 @@ watch(targetChip, (chip) => {
     visionDim: values.visionDim,
     visionDark: values.visionDark,
     allSeeing: values.allSeeing,
+    blinded: values.blinded,
     playerSlotId: values.playerSlotId,
-    familiarChipId: values.familiarChipId,
+    familiarChipIds: [...values.familiarChipIds],
     battleTrackerId: values.battleTrackerId ?? '',
     flashlightBrightness: values.flashlightBrightness,
     flashlightEnabled: values.flashlightEnabled,
@@ -133,7 +136,8 @@ async function save() {
       heroVisionDim: numberOr(Number(draft.value.visionDim), 0),
       heroVisionDark: numberOr(Number(draft.value.visionDark), 0),
       heroAllSeeing: draft.value.allSeeing,
-      heroFamiliarChipId: draft.value.familiarChipId || null,
+      heroBlinded: draft.value.blinded,
+      heroFamiliarChipIds: [...draft.value.familiarChipIds],
       heroBattleTrackerId: draft.value.battleTrackerId.trim() || null,
       heroFlashlightBrightness: numberOr(Number(draft.value.flashlightBrightness), 0),
       heroFlashlightEnabled: draft.value.flashlightEnabled,
@@ -179,6 +183,11 @@ async function save() {
         <UiToggle v-model="draft.allSeeing" theme="tabletop" />
       </div>
 
+      <div class="hero-form__row">
+        <span>{{ t('tabletop.hero_blinded') }}</span>
+        <UiToggle v-model="draft.blinded" theme="tabletop" />
+      </div>
+
       <UiSelect
         :label="t('tabletop.hero_player')"
         theme="tabletop"
@@ -187,13 +196,24 @@ async function save() {
         @update:model-value="(value) => draft.playerSlotId = value || null"
       />
 
-      <UiSelect
-        :label="t('tabletop.hero_familiar')"
-        theme="tabletop"
-        :model-value="draft.familiarChipId ?? ''"
-        :options="familiarOptions"
-        @update:model-value="(value) => draft.familiarChipId = value || null"
-      />
+      <label class="hero-form__field">
+        <span>{{ t('tabletop.hero_familiars') }}</span>
+        <select
+          v-model="draft.familiarChipIds"
+          class="hero-form__multi"
+          multiple
+          size="4"
+          :aria-label="t('tabletop.hero_familiars')"
+        >
+          <option
+            v-for="option in familiarOptions.filter(option => option.value !== '')"
+            :key="option.value"
+            :value="option.value"
+          >
+            {{ option.label }}
+          </option>
+        </select>
+      </label>
 
       <label class="hero-form__field">
         <span>{{ t('tabletop.hero_battle_tracker_id') }}</span>
@@ -261,6 +281,18 @@ async function save() {
   width: 100%;
   min-width: 0;
   height: 30px;
+  padding: 4px 7px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: 12px;
+  background: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.hero-form__multi {
+  width: 100%;
+  min-height: 82px;
   padding: 4px 7px;
   color: var(--tt-text);
   font: inherit;

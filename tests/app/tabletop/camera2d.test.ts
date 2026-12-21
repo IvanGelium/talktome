@@ -11,6 +11,15 @@ describe('camera2D', () => {
     expect(camera.screenToWorld(50, 50, 100, 100)).toEqual({ x: 10, y: 20 })
   })
 
+  it('projects larger world Y to the bottom of the screen', () => {
+    const camera = new Camera2D()
+    camera.x = 25
+    camera.y = 15
+    camera.zoom = 20
+    expect(camera.worldToScreen(25, 15, 1000, 600)).toEqual({ x: 500, y: 300 })
+    expect(camera.worldToScreen(25, 20, 1000, 600)).toEqual({ x: 500, y: 400 })
+  })
+
   it('pans in world units using the current zoom', () => {
     const camera = new Camera2D()
     camera.zoom = 2

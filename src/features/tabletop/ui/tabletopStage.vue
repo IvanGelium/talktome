@@ -25,6 +25,7 @@ import TabletopAddEntitiesDialog from '@/features/tabletop/ui/TabletopAddEntitie
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
 import TabletopHelpPanel from '@/features/tabletop/ui/TabletopHelpPanel.vue'
 import TabletopHeroChipDialog from '@/features/tabletop/ui/TabletopHeroChipDialog.vue'
+import TabletopModeSwitch from '@/features/tabletop/ui/TabletopModeSwitch.vue'
 import TabletopPingLayer from '@/features/tabletop/ui/TabletopPingLayer.vue'
 import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
 import TabletopRulerToolbar from '@/features/tabletop/ui/TabletopRulerToolbar.vue'
@@ -593,11 +594,11 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <div v-if="!TtApp.state.session" class="tabletop-waiting">
       {{ t('tabletop.waiting_for_table_status') }}
     </div>
-    <TabletopPingLayer v-if="TtApp.state.session && gameInterfaceVisible" />
+    <TabletopPingLayer v-if="TtApp.state.session" v-show="gameInterfaceVisible" />
 
-    <div v-if="TtApp.state.session && gameInterfaceVisible" class="tabletop-topbar">
+    <div v-if="TtApp.state.session" class="tabletop-topbar">
       <button
-        v-if="isHost"
+        v-if="isHost && gameInterfaceVisible"
         type="button"
         class="master-label-button"
         :aria-expanded="showSettings"
@@ -607,26 +608,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       >
         {{ t('call.gm') }}
       </button>
-      <div class="tabletop-mode-switch" role="group" :aria-label="t('tabletop.table_mode')">
-        <button
-          type="button"
-          class="tabletop-mode-tab"
-          :class="{ 'is-active': TtApp.state.tabletopMode === 'party' }"
-          :aria-pressed="TtApp.state.tabletopMode === 'party'"
-          @click="TtApp.setTabletopMode('party')"
-        >
-          {{ t('tabletop.mode_party') }}
-        </button>
-        <button
-          type="button"
-          class="tabletop-mode-tab"
-          :class="{ 'is-active': TtApp.state.tabletopMode === 'rpg' }"
-          :aria-pressed="TtApp.state.tabletopMode === 'rpg'"
-          @click="TtApp.setTabletopMode('rpg')"
-        >
-          {{ t('tabletop.mode_rpg') }}
-        </button>
-      </div>
+      <TabletopModeSwitch />
       <button
         type="button"
         class="fullscreen-icon-button"
@@ -638,8 +620,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       </button>
     </div>
 
-    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.activeTool !== 'paint'" />
-    <TabletopTimerDock v-if="TtApp.state.session" v-show="gameInterfaceVisible" />
+    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.tabletopMode === 'rpg' && TtApp.state.activeTool !== 'paint'" />
 
     <div
       v-if="TtApp.state.session && artInterfaceVisible"
@@ -1712,7 +1693,10 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       </div>
     </UiDialog>
     <HandTray v-if="gameInterfaceVisible" />
-    <DicePanel v-if="gameInterfaceVisible" />
+    <div v-if="TtApp.state.session" v-show="gameInterfaceVisible" class="tabletop-hud-right">
+      <TabletopTimerDock />
+      <DicePanel v-if="gameInterfaceVisible" />
+    </div>
     <TabletopHelpPanel v-if="TtApp.state.session" />
     <ChipBattleInspector v-if="gameInterfaceVisible" />
     <TabletopAddEntitiesDialog v-if="TtApp.state.session" v-model="showAddEntitiesDialog" />
@@ -1762,7 +1746,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
 .artist-dock {
   position: absolute;
-  top: 12px;
+  top: 56px;
   bottom: 12px;
   display: flex;
   flex-direction: column;
@@ -2058,6 +2042,21 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   background-color: color-mix(in srgb, #58aaff 10%, transparent);
 }
 
+.tabletop-hud-right {
+  position: absolute;
+  top: var(--space-md);
+  right: var(--space-md);
+  z-index: 35;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  pointer-events: none;
+}
+
+.tabletop-hud-right > * {
+  pointer-events: auto;
+}
+
 .tabletop-topbar {
   position: absolute;
   top: 10px;
@@ -2066,39 +2065,6 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-}
-
-.tabletop-mode-switch {
-  display: flex;
-  align-items: center;
-  align-self: center;
-  padding: 2px;
-  background: color-mix(in srgb, var(--tt-surface) 76%, transparent);
-  border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-sm);
-  backdrop-filter: blur(8px);
-}
-
-.tabletop-mode-tab {
-  padding: 4px 8px;
-  color: var(--tt-text-secondary);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-  background: transparent;
-  border: 0;
-  border-radius: calc(var(--tt-radius-sm) - 1px);
-  cursor: pointer;
-}
-
-.tabletop-mode-tab:hover {
-  color: var(--tt-text);
-}
-
-.tabletop-mode-tab.is-active {
-  color: var(--tt-on-accent);
-  background: var(--tt-accent);
 }
 
 .master-label-button {

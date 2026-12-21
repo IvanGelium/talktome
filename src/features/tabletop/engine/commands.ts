@@ -1120,8 +1120,21 @@ export function applyCommandToSession(
     }
     case 'update_hero_chip': {
       const chip = session.chips.find(item => item.instanceId === cmd.id)
-      if (chip)
+      if (chip) {
         Object.assign(chip, cmd.patch)
+        if (cmd.patch.heroFamiliarChipIds !== undefined) {
+          delete chip.heroFamiliarChipId
+          const familiarIds = new Set(cmd.patch.heroFamiliarChipIds)
+          for (const other of session.chips) {
+            if (other.instanceId === chip.instanceId)
+              continue
+            if (familiarIds.has(other.instanceId))
+              other.masterId = chip.instanceId
+            else if (other.masterId === chip.instanceId)
+              other.masterId = null
+          }
+        }
+      }
       break
     }
     case 'set_hero_chip_player': {

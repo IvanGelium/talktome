@@ -311,7 +311,7 @@ class TabletopApplication {
   }
 
   toggleRulerTool() {
-    if (this.state.activeTool === 'paint')
+    if (this.state.activeTool === 'paint' || this.state.tabletopMode !== 'rpg')
       return
     this.setActiveTool(this.state.activeTool === 'ruler'
       ? 'hand'

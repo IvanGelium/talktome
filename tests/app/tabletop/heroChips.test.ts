@@ -57,20 +57,24 @@ describe('hero chip fields', () => {
       heroVisionDim: 5,
       heroVisionDark: 2,
       heroAllSeeing: true,
+      heroBlinded: true,
       heroPlayerSlotId: 'seat-1',
-      heroFamiliarChipId: 'fam-1',
+      heroFamiliarChipIds: ['fam-1', 'fam-2'],
       heroBattleTrackerId: 'hero-1',
       heroFlashlightBrightness: 70,
       heroFlashlightEnabled: true,
+      masterId: 'hero-1',
     })
     expect(fields).toMatchObject({
       isHeroChip: true,
       heroSpeed: 8,
+      heroBlinded: true,
       heroPlayerSlotId: 'seat-1',
-      heroFamiliarChipId: 'fam-1',
+      heroFamiliarChipIds: ['fam-1', 'fam-2'],
       heroBattleTrackerId: 'hero-1',
       heroFlashlightBrightness: 70,
       heroFlashlightEnabled: true,
+      masterId: 'hero-1',
     })
   })
 
@@ -175,5 +179,39 @@ describe('hero chip fields', () => {
     expect(fromHand.isHeroChip).toBe(true)
     expect(fromHand.heroSpeed).toBe(8)
     expect(fromHand.heroAllSeeing).toBe(true)
+  })
+
+  it('migrates a single legacy familiar and mirrors familiar ids into masterId', () => {
+    expect(getHeroChipValues({ heroFamiliarChipId: 'legacy-familiar' }).familiarChipIds).toEqual(['legacy-familiar'])
+    expect(getHeroChipValues({
+      heroFamiliarChipIds: ['a', 'b', 'a'],
+    }).familiarChipIds).toEqual(['a', 'b'])
+    expect(isValidHeroChipPatch({ heroBlinded: true })).toBe(true)
+    expect(isValidHeroChipPatch({ heroBlinded: 'yes' })).toBe(false)
+    expect(isValidHeroChipPatch({
+      heroFamiliarChipIds: ['a', 2],
+    })).toBe(false)
+
+    const session = createDefaultSession('host')
+    session.chips.push(
+      makeChip('hero', { isHeroChip: true }),
+      makeChip('fam-a'),
+      makeChip('fam-b', { masterId: 'hero' }),
+    )
+    applyCommandToSession(session, {
+      type: 'update_hero_chip',
+      id: 'hero',
+      patch: {
+        heroFamiliarChipIds: ['fam-a'],
+      },
+    })
+    expect(session.chips.find(chip => chip.instanceId === 'fam-a')!.masterId).toBe('hero')
+    expect(session.chips.find(chip => chip.instanceId === 'fam-b')!.masterId).toBeNull()
+    applyCommandToSession(session, {
+      type: 'update_hero_chip',
+      id: 'hero',
+      patch: { heroFamiliarChipIds: [] },
+    })
+    expect(session.chips.find(chip => chip.instanceId === 'fam-a')!.masterId).toBeNull()
   })
 })
