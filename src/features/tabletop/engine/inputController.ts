@@ -90,6 +90,7 @@ export interface TabletopInputHost {
   dispatch: (command: TabletopCommand) => void
   handleKeyboardAction: (actionId: TabletopActionId, modifiers?: InputModifiers) => void
   invalidateRender: () => void
+  pingAt: (world: Vec2) => void
   beginDrawingStroke: (world: { x: number, y: number }, pressure: number, eventTime: number) => void
   continueDrawingStroke: (world: { x: number, y: number }, pressure: number, eventTime: number) => void
   endDrawingStroke: () => void
@@ -537,6 +538,25 @@ export class TabletopInputController {
     }
   }
 
+  private tryEmptyTablePing(e: PointerEvent, world: Vec2): boolean {
+    if (e.button !== 0 || !e.altKey || this.host.state.activeTool !== 'hand')
+      return false
+    if (this.host.state.ghostMove.active)
+      return false
+    const session = this.host.state.session
+    if (!session || !Number.isFinite(world.x) || !Number.isFinite(world.y))
+      return false
+    if (world.x < 0 || world.y < 0 || world.x > session.worldSize.x || world.y > session.worldSize.y)
+      return false
+    if (!isGameMaster(session, this.host.state.localPeerId) && isPointInStaging(session, world))
+      return false
+    const hit = this.hitTestTopAt(world, { ignoreLockedFields: true })
+    if (hit && hit.kind !== 'field')
+      return false
+    this.host.pingAt(world)
+    return true
+  }
+
   private tryStackModifierAction(e: PointerEvent, world: { x: number, y: number }): boolean {
     if (this.host.state.activeTool !== 'hand')
       return false
@@ -593,6 +613,8 @@ export class TabletopInputController {
     this.host.pointerWorld = world
 
     if (this.tryStackModifierAction(e, world))
+      return
+    if (this.tryEmptyTablePing(e, world))
       return
 
     // 0. Линейка

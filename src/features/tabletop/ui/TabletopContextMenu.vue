@@ -4,6 +4,8 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
+import { heroChipDefaultPatch } from '@/features/tabletop/model/heroChips'
+import { getPlayerSlot, getPlayerSlotById } from '@/features/tabletop/model/playerSlots'
 import { t } from '@/i18n'
 
 const menu = computed(() => TtApp.state.contextMenu)
@@ -11,6 +13,30 @@ const ghost = computed(() => TtApp.state.ghostMove)
 const ruler = computed(() => TtApp.state.ruler)
 const menusVisible = computed(() => TtApp.state.activeTool !== 'paint')
 const stackPopup = computed(() => TtApp.state.stackPopup)
+const inspectedChip = computed(() => {
+  const target = menu.value.inspectedTarget
+  return target?.kind === 'chip'
+    ? target.item
+    : null
+})
+const isHostMenu = computed(() => {
+  const session = TtApp.state.session
+  return Boolean(session && session.hostPeerId === TtApp.state.localPeerId)
+})
+const localSlotId = computed(() => {
+  const session = TtApp.state.session
+  return session
+    ? getPlayerSlot(session, TtApp.state.localPeerId)?.slotId ?? null
+    : null
+})
+const inspectedHeroPlayerName = computed(() => {
+  const chip = inspectedChip.value
+  const session = TtApp.state.session
+  const slotId = chip?.heroPlayerSlotId
+  if (!session || !slotId)
+    return ''
+  return getPlayerSlotById(session, slotId)?.nickname ?? ''
+})
 const stackHoldTitle = computed(() => {
   const direction = stackPopup.value.direction
   if (direction === 'cancel')
@@ -140,6 +166,46 @@ function updateInspectedChipTeam(teamId: string) {
     type: 'update_chip',
     id: target.id,
     patch: { teamId: teamId || null },
+  })
+}
+
+function toggleInspectedChipHero(value: boolean) {
+  const target = menu.value.inspectedTarget
+  if (target?.kind !== 'chip')
+    return
+  TtApp.dispatch({
+    type: 'update_hero_chip',
+    id: target.id,
+    patch: value
+      ? heroChipDefaultPatch(target.item)
+      : { isHeroChip: false },
+  })
+}
+
+function openHeroChipSettings(id: string) {
+  TtApp.state.editingHeroChipId = id
+  menu.value.visible = false
+}
+
+function claimInspectedHero() {
+  const target = menu.value.inspectedTarget
+  if (target?.kind !== 'chip' || !localSlotId.value)
+    return
+  TtApp.dispatch({
+    type: 'set_hero_chip_player',
+    id: target.id,
+    slotId: localSlotId.value,
+  })
+}
+
+function releaseInspectedHero() {
+  const target = menu.value.inspectedTarget
+  if (target?.kind !== 'chip')
+    return
+  TtApp.dispatch({
+    type: 'set_hero_chip_player',
+    id: target.id,
+    slotId: null,
   })
 }
 
@@ -290,6 +356,48 @@ function toggleInspectedFieldLock(val: boolean) {
               @update:model-value="updateInspectedChipTeam"
             />
           </div>
+          <template v-if="isHostMenu">
+            <div class="menu-row">
+              <span>{{ t('tabletop.hero_chip') }}</span>
+              <UiToggle
+                theme="tabletop"
+                :model-value="menu.inspectedTarget.item.isHeroChip === true"
+                @update:model-value="toggleInspectedChipHero"
+              />
+            </div>
+            <UiButton
+              v-if="menu.inspectedTarget.item.isHeroChip === true"
+              theme="tabletop"
+              class="menu-btn"
+              @click="openHeroChipSettings(menu.inspectedTarget.id)"
+            >
+              {{ t('tabletop.hero_chip_settings') }}
+            </UiButton>
+          </template>
+
+          <template v-if="menu.inspectedTarget.item.isHeroChip === true">
+            <div class="menu-col">
+              <span>{{ t('tabletop.hero_player') }}</span>
+              <span class="hero-owner">{{ inspectedHeroPlayerName || t('tabletop.hero_no_player') }}</span>
+            </div>
+            <UiButton
+              v-if="localSlotId && menu.inspectedTarget.item.heroPlayerSlotId !== localSlotId"
+              theme="tabletop"
+              class="menu-btn"
+              @click="claimInspectedHero"
+            >
+              {{ t('tabletop.hero_claim') }}
+            </UiButton>
+            <UiButton
+              v-if="localSlotId && menu.inspectedTarget.item.heroPlayerSlotId === localSlotId"
+              theme="tabletop"
+              class="menu-btn"
+              @click="releaseInspectedHero"
+            >
+              {{ t('tabletop.hero_release') }}
+            </UiButton>
+          </template>
+
           <UiButton
             v-if="!menu.inspectedTarget.item.isFlipped"
             theme="tabletop"
@@ -438,6 +546,11 @@ function toggleInspectedFieldLock(val: boolean) {
 </template>
 
 <style scoped>
+.hero-owner {
+  color: var(--tt-text);
+  font-weight: 600;
+}
+
 .ghost-badge {
   position: absolute;
   z-index: 30;

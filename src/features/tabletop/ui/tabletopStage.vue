@@ -24,6 +24,8 @@ import HandTray from '@/features/tabletop/ui/HandTray.vue'
 import TabletopAddEntitiesDialog from '@/features/tabletop/ui/TabletopAddEntitiesDialog.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
 import TabletopHelpPanel from '@/features/tabletop/ui/TabletopHelpPanel.vue'
+import TabletopHeroChipDialog from '@/features/tabletop/ui/TabletopHeroChipDialog.vue'
+import TabletopPingLayer from '@/features/tabletop/ui/TabletopPingLayer.vue'
 import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
 import TabletopRulerToolbar from '@/features/tabletop/ui/TabletopRulerToolbar.vue'
 import TabletopTimerDock from '@/features/tabletop/ui/TabletopTimerDock.vue'
@@ -591,6 +593,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <div v-if="!TtApp.state.session" class="tabletop-waiting">
       {{ t('tabletop.waiting_for_table_status') }}
     </div>
+    <TabletopPingLayer v-if="TtApp.state.session && gameInterfaceVisible" />
 
     <div v-if="TtApp.state.session && gameInterfaceVisible" class="tabletop-topbar">
       <button
@@ -1714,6 +1717,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <ChipBattleInspector v-if="gameInterfaceVisible" />
     <TabletopAddEntitiesDialog v-if="TtApp.state.session" v-model="showAddEntitiesDialog" />
     <FrameEditorDialog v-if="TtApp.state.session" />
+    <TabletopHeroChipDialog v-if="TtApp.state.session" />
     <FrameContentDialog v-if="TtApp.state.session" />
     <TabletopContextMenu />
   </div>

@@ -1,0 +1,288 @@
+<script setup vapor lang="ts">
+import { computed, ref, watch } from 'vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
+import UiSlider from '@/components/ui/UiSlider.vue'
+import UiToggle from '@/components/ui/UiToggle.vue'
+import { TtApp } from '@/features/tabletop/engine/app'
+import { getHeroChipValues } from '@/features/tabletop/model/heroChips'
+import { t } from '@/i18n'
+
+interface HeroDraft {
+  speed: number
+  visionBright: number
+  visionDim: number
+  visionDark: number
+  allSeeing: boolean
+  playerSlotId: string | null
+  familiarChipId: string | null
+  battleTrackerId: string
+  flashlightBrightness: number
+  flashlightEnabled: boolean
+}
+
+const targetChip = computed(() => {
+  const id = TtApp.state.editingHeroChipId
+  const session = TtApp.state.session
+  if (!id || !session)
+    return null
+  return session.chips.find(chip => chip.instanceId === id) ?? null
+})
+
+const isMaster = computed(() => {
+  const session = TtApp.state.session
+  return Boolean(session && session.hostPeerId === TtApp.state.localPeerId)
+})
+
+const open = computed({
+  get: () => Boolean(targetChip.value) && isMaster.value,
+  set: (value: boolean) => {
+    if (!value)
+      TtApp.state.editingHeroChipId = null
+  },
+})
+
+const draft = ref<HeroDraft>({
+  speed: 0,
+  visionBright: 0,
+  visionDim: 0,
+  visionDark: 0,
+  allSeeing: false,
+  playerSlotId: null,
+  familiarChipId: null,
+  battleTrackerId: '',
+  flashlightBrightness: 50,
+  flashlightEnabled: false,
+})
+
+const playerOptions = computed(() => {
+  const session = TtApp.state.session
+  const occupied = session?.playerSlots.filter(slot => slot.peerId) ?? []
+  return [
+    {
+      value: '',
+      label: t('tabletop.hero_no_player'),
+    },
+    ...occupied.map(slot => ({
+      value: slot.slotId,
+      label: slot.nickname || slot.slotId,
+    })),
+  ]
+})
+
+const familiarOptions = computed(() => {
+  const session = TtApp.state.session
+  const target = targetChip.value
+  if (!session || !target) {
+    return [
+      {
+        value: '',
+        label: t('tabletop.hero_no_familiar'),
+      },
+    ]
+  }
+  return [
+    {
+      value: '',
+      label: t('tabletop.hero_no_familiar'),
+    },
+    ...session.chips
+      .filter(chip => chip.instanceId !== target.instanceId)
+      .map(chip => ({
+        value: chip.instanceId,
+        label: chip.name || chip.instanceId,
+      })),
+  ]
+})
+
+watch(targetChip, (chip) => {
+  if (!chip)
+    return
+  const values = getHeroChipValues(chip)
+  draft.value = {
+    speed: values.speed,
+    visionBright: values.visionBright,
+    visionDim: values.visionDim,
+    visionDark: values.visionDark,
+    allSeeing: values.allSeeing,
+    playerSlotId: values.playerSlotId,
+    familiarChipId: values.familiarChipId,
+    battleTrackerId: values.battleTrackerId ?? '',
+    flashlightBrightness: values.flashlightBrightness,
+    flashlightEnabled: values.flashlightEnabled,
+  }
+}, { immediate: true })
+
+function numberOr(value: number, fallback: number): number {
+  return Number.isFinite(value)
+    ? value
+    : fallback
+}
+
+async function save() {
+  const chip = targetChip.value
+  if (!chip)
+    return
+  await TtApp.dispatch({
+    type: 'update_hero_chip',
+    id: chip.instanceId,
+    patch: {
+      heroSpeed: numberOr(Number(draft.value.speed), 0),
+      heroVisionBright: numberOr(Number(draft.value.visionBright), 0),
+      heroVisionDim: numberOr(Number(draft.value.visionDim), 0),
+      heroVisionDark: numberOr(Number(draft.value.visionDark), 0),
+      heroAllSeeing: draft.value.allSeeing,
+      heroFamiliarChipId: draft.value.familiarChipId || null,
+      heroBattleTrackerId: draft.value.battleTrackerId.trim() || null,
+      heroFlashlightBrightness: numberOr(Number(draft.value.flashlightBrightness), 0),
+      heroFlashlightEnabled: draft.value.flashlightEnabled,
+    },
+  })
+  await TtApp.dispatch({
+    type: 'set_hero_chip_player',
+    id: chip.instanceId,
+    slotId: draft.value.playerSlotId || null,
+  })
+  TtApp.state.editingHeroChipId = null
+}
+</script>
+
+<template>
+  <UiDialog
+    v-model="open"
+    theme="tabletop"
+    :title="t('tabletop.hero_chip_settings')"
+  >
+    <div v-if="targetChip" class="hero-form">
+      <div class="hero-form__grid">
+        <label class="hero-form__field">
+          <span>{{ t('tabletop.hero_speed') }}</span>
+          <input v-model.number="draft.speed" type="number" min="0" max="999" step="0.5" class="hero-form__input">
+        </label>
+        <label class="hero-form__field">
+          <span>{{ t('tabletop.hero_vision_bright') }}</span>
+          <input v-model.number="draft.visionBright" type="number" min="0" max="999" step="0.5" class="hero-form__input">
+        </label>
+        <label class="hero-form__field">
+          <span>{{ t('tabletop.hero_vision_dim') }}</span>
+          <input v-model.number="draft.visionDim" type="number" min="0" max="999" step="0.5" class="hero-form__input">
+        </label>
+        <label class="hero-form__field">
+          <span>{{ t('tabletop.hero_vision_dark') }}</span>
+          <input v-model.number="draft.visionDark" type="number" min="0" max="999" step="0.5" class="hero-form__input">
+        </label>
+      </div>
+
+      <div class="hero-form__row">
+        <span>{{ t('tabletop.hero_all_seeing') }}</span>
+        <UiToggle v-model="draft.allSeeing" theme="tabletop" />
+      </div>
+
+      <UiSelect
+        :label="t('tabletop.hero_player')"
+        theme="tabletop"
+        :model-value="draft.playerSlotId ?? ''"
+        :options="playerOptions"
+        @update:model-value="(value) => draft.playerSlotId = value || null"
+      />
+
+      <UiSelect
+        :label="t('tabletop.hero_familiar')"
+        theme="tabletop"
+        :model-value="draft.familiarChipId ?? ''"
+        :options="familiarOptions"
+        @update:model-value="(value) => draft.familiarChipId = value || null"
+      />
+
+      <label class="hero-form__field">
+        <span>{{ t('tabletop.hero_battle_tracker_id') }}</span>
+        <input
+          v-model="draft.battleTrackerId"
+          type="text"
+          class="hero-form__input"
+          maxlength="120"
+          :placeholder="t('tabletop.hero_battle_tracker_id_placeholder')"
+        >
+      </label>
+
+      <div class="hero-form__row">
+        <span>{{ t('tabletop.hero_flashlight_enabled') }}</span>
+        <UiToggle v-model="draft.flashlightEnabled" theme="tabletop" />
+      </div>
+      <UiSlider
+        v-model="draft.flashlightBrightness"
+        :label="t('tabletop.hero_flashlight_brightness')"
+        theme="tabletop"
+        :min="0"
+        :max="100"
+        :step="1"
+        unit="%"
+      />
+
+      <div class="hero-form__actions">
+        <UiButton theme="tabletop" @click="open = false">
+          {{ t('common.cancel') }}
+        </UiButton>
+        <UiButton theme="tabletop" variant="primary" @click="save">
+          {{ t('tabletop.save') }}
+        </UiButton>
+      </div>
+    </div>
+  </UiDialog>
+</template>
+
+<style scoped>
+.hero-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hero-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.hero-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--tt-text-secondary);
+  font-size: 11px;
+}
+
+.hero-form__field > span {
+  color: var(--tt-text-secondary);
+}
+
+.hero-form__input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 4px 7px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: 12px;
+  background: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.hero-form__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--tt-text-secondary);
+  font-size: 12px;
+}
+
+.hero-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+</style>

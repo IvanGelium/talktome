@@ -292,6 +292,17 @@ function timerLongSound(ctx: AudioContext) {
   }
 }
 
+function pingSound(ctx: AudioContext) {
+  const start = ctx.currentTime + 0.008
+  scheduleTone(ctx, start, 1568, 0.12, 0.055, {
+    endFrequency: 1760,
+    type: 'sine',
+  })
+  scheduleTone(ctx, start + 0.08, 2093, 0.18, 0.045, {
+    type: 'sine',
+  })
+}
+
 function diceRoll(ctx: AudioContext, count: number) {
   const sounds = Math.max(1, Math.min(count, 20))
   const interval = Math.min(0.06, 0.46 / sounds)
@@ -496,6 +507,10 @@ export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: Ta
 
       case 'dice_roll':
         diceRoll(ctx, cmd.record.rolls.length)
+        break
+
+      case 'ping_spot':
+        pingSound(ctx)
         break
 
       default:

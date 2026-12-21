@@ -60,6 +60,7 @@ function makeState(): TabletopAppState {
     },
     isHoveringHandZone: false,
     editingChipId: null,
+    editingHeroChipId: null,
     editingFrameId: null,
     editingFrameContent: null,
     ruler: {
@@ -130,6 +131,7 @@ function makeHost(overrides: Partial<TabletopInputHost> = {}): TabletopInputHost
     dispatch: vi.fn(),
     handleKeyboardAction: vi.fn(),
     invalidateRender: vi.fn(),
+    pingAt: vi.fn(),
     beginDrawingStroke: vi.fn(),
     continueDrawingStroke: vi.fn(),
     endDrawingStroke: vi.fn(),
@@ -184,6 +186,43 @@ afterEach(() => {
 })
 
 describe('tabletop input controller', () => {
+  it('pings on Alt+click on an empty table point but not on a chip or with another tool', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.camera.x = 25
+    host.camera.y = 15
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      altKey: true,
+    })
+    expect(host.pingAt).toHaveBeenCalledWith({ x: 25, y: 15 })
+
+    host.state.session!.chips.push(makeChip('chip-1', {
+      worldPos: { x: 25, y: 15 },
+    }))
+    ;(host.pingAt as ReturnType<typeof vi.fn>).mockClear()
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      altKey: true,
+    })
+    expect(host.pingAt).not.toHaveBeenCalled()
+
+    host.state.session!.chips = []
+    host.state.activeTool = 'ruler'
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 50, 50),
+      altKey: true,
+    })
+    expect(host.pingAt).not.toHaveBeenCalled()
+    controller.unbind()
+  })
+
   it('binds keyboard listeners and routes configured actions to the host', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)

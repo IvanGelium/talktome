@@ -233,7 +233,28 @@ export interface TabletopFrame {
   playersCanEdit: boolean
 }
 
-export interface PlacedChip {
+export interface TabletopHeroChipFields {
+  isHeroChip?: boolean
+  /** Базовая скорость в юнитах. */
+  heroSpeed?: number
+  /** Дальность зрения в ярком / тусклом / тёмном свете, в юнитах. */
+  heroVisionBright?: number
+  heroVisionDim?: number
+  heroVisionDark?: number
+  /** Игнорировать препятствия при расчёте обзора (на будущее). */
+  heroAllSeeing?: boolean
+  /** slotId игрока, соответствующего геройской фишке. */
+  heroPlayerSlotId?: string | null
+  /** instanceId фишки фамильяра. */
+  heroFamiliarChipId?: string | null
+  /** id персонажа в будущем батл-трекере. */
+  heroBattleTrackerId?: string | null
+  /** Яркость фонаря 0..100. */
+  heroFlashlightBrightness?: number
+  heroFlashlightEnabled?: boolean
+}
+
+export interface PlacedChip extends TabletopHeroChipFields {
   packInstanceId: string
   instanceId: string
   name: string
@@ -253,7 +274,7 @@ export interface PlacedChip {
   label?: string
 }
 
-export interface ChipStackItem {
+export interface ChipStackItem extends TabletopHeroChipFields {
   /** Заспавненный пак, из которого пришёл элемент (чтобы удаление пака чистило содержимое стопок). */
   packInstanceId?: string
   name: string
@@ -286,7 +307,7 @@ export interface PlacedStack {
   items: ChipStackItem[] // массив элементов от низа стопки (0) к верху (length - 1)
 }
 
-export interface HandItem {
+export interface HandItem extends TabletopHeroChipFields {
   id: string // уникальный ID элемента в руке
   packInstanceId?: string // сохраняем привязку к заспавненному паку
   name: string
@@ -340,6 +361,16 @@ export interface TabletopTimer {
   alarmSerial: number
 }
 
+export interface TabletopPing {
+  id: string
+  x: number
+  y: number
+  /** Epoch ms хоста, когда пинг был отправлен. */
+  at: number
+  /** Кто отправил — для цвета/подписи. */
+  peerId: string | null
+}
+
 export interface TabletopSession {
   id: string
   name: string
@@ -353,6 +384,8 @@ export interface TabletopSession {
   gmDiceHistory?: DiceRollRecord[]
   /** Общие таймеры стола (синхронизируются через команды сессии). */
   timers?: TabletopTimer[]
+  /** Короткоживущие пинги по столу. */
+  pings?: TabletopPing[]
 
   // Среда и мир
   worldSize: Vec2
@@ -395,7 +428,7 @@ export interface SpawnedPack {
   templateKind?: string
 }
 
-export interface ChipStackItem {
+export interface ChipStackItem extends TabletopHeroChipFields {
   name: string
   entityType: EntityCategory
   config: TabletopChipConfig

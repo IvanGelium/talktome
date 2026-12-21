@@ -3,6 +3,7 @@ import type { TabletopSession } from '@/features/tabletop/types/session'
 import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, getOperationLayerId, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MAX_DRAWING_STROKE_POINTS, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { isFrameSize, isValidFrameSide } from '@/features/tabletop/model/frame'
+import { isValidHeroChipPatch } from '@/features/tabletop/model/heroChips'
 import { getPlayerSlot, getPlayerSlotById, isPlayerTokenPositionValid } from '@/features/tabletop/model/playerSlots'
 import { isValidTabletopTimer, TIMER_MAX_COUNT } from '@/features/tabletop/model/timers'
 import { t } from '@/i18n'
@@ -195,6 +196,50 @@ export function validateTabletopCommand(
       return isHost
         ? null
         : t('tabletop.this_action_is_available_only_to_the_gm')
+
+    case 'ping_spot': {
+      if (typeof cmd.id !== 'string' || !cmd.id || cmd.id.length > 100)
+        return t('tabletop.invalid_command')
+      if (typeof cmd.x !== 'number' || typeof cmd.y !== 'number'
+        || !Number.isFinite(cmd.x) || !Number.isFinite(cmd.y)
+        || cmd.x < 0 || cmd.y < 0
+        || cmd.x > session.worldSize.x || cmd.y > session.worldSize.y) {
+        return t('tabletop.invalid_command')
+      }
+      return null
+    }
+
+    case 'update_hero_chip': {
+      if (!isHost)
+        return t('tabletop.this_action_is_available_only_to_the_gm')
+      if (!session.chips.some(chip => chip.instanceId === cmd.id))
+        return t('tabletop.chip_not_found')
+      if (!isValidHeroChipPatch(cmd.patch))
+        return t('tabletop.invalid_hero_chip_settings')
+      return null
+    }
+
+    case 'set_hero_chip_player': {
+      const chip = session.chips.find(item => item.instanceId === cmd.id)
+      if (!chip)
+        return t('tabletop.chip_not_found')
+      if (!chip.isHeroChip)
+        return t('tabletop.not_a_hero_chip')
+      if (cmd.slotId !== null && typeof cmd.slotId !== 'string')
+        return t('tabletop.invalid_command')
+      if (cmd.slotId !== null && !getPlayerSlotById(session, cmd.slotId))
+        return t('tabletop.player_not_found_at_table')
+      if (!isHost) {
+        const ownSlotId = getPlayerSlot(session, actorPeerId)?.slotId
+        if (!ownSlotId)
+          return t('tabletop.player_not_found_at_table')
+        if (cmd.slotId !== null && cmd.slotId !== ownSlotId)
+          return t('tabletop.you_can_only_assign_yourself_to_a_hero_chip')
+        if (cmd.slotId === null && chip.heroPlayerSlotId !== ownSlotId)
+          return t('tabletop.you_can_only_remove_yourself_from_a_hero_chip')
+      }
+      return null
+    }
 
     case 'timer_create': {
       if ((session.timers?.length ?? 0) >= TIMER_MAX_COUNT)

@@ -1,5 +1,6 @@
 import type { HandItem, PlacedChip, TabletopSession } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
+import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
 
 export function getCarriedChipIds(
   session: TabletopSession,
@@ -46,5 +47,6 @@ export function createPlacedChipFromHand(
     zIndex: maxZ + 1,
     teamId: item.teamId,
     label: item.label,
+    ...pickHeroChipFields(item),
   }
 }

@@ -1,5 +1,6 @@
 import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { ChipStackItem, HandItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
 import { t } from '@/i18n'
 
 export interface DrawStackPlan {
@@ -42,6 +43,7 @@ function chipToStackItem(chip: PlacedChip): ChipStackItem {
     gmOnly: chip.gmOnly,
     teamId: chip.teamId,
     label: chip.label,
+    ...pickHeroChipFields(chip),
   }
 }
 
@@ -271,6 +273,7 @@ export function planDrawFromStack(
             zIndex: stack.zIndex,
             teamId: lastItem.teamId,
             label: lastItem.label,
+            ...pickHeroChipFields(lastItem),
           },
         ]
       : []
@@ -332,6 +335,7 @@ export function planDrawTopToHand(
     gmOnly: top.gmOnly,
     teamId: top.teamId,
     label: top.label,
+    ...pickHeroChipFields(top),
   }
 
   return {
@@ -373,6 +377,7 @@ export function createDrawnChips(
       zIndex: maxZ,
       teamId: item.teamId,
       label: item.label,
+      ...pickHeroChipFields(item),
     }
   })
 }

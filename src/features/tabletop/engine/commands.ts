@@ -1,3 +1,4 @@
+import type { TabletopHeroChipPatch } from '@/features/tabletop/model/heroChips'
 import type { TabletopTimerAction } from '@/features/tabletop/model/timers'
 import type { DiceGroup, DiceRollPreset, DiceRollRecord } from '@/features/tabletop/types/dice'
 import type {
@@ -21,8 +22,10 @@ import type {
 import type { Vec2 } from '@/types/basic'
 import { getOperationLayerId } from '@/features/drawing/model/drawing'
 import { snapRotationDeg } from '@/features/tabletop/model/cardMotion'
+import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
 import { normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 import { normalizePlayerTokenLayout } from '@/features/tabletop/model/playerSlots'
+import { pruneTabletopPings, TABLETOP_PING_MAX } from '@/features/tabletop/model/tabletopPings'
 import {
   applyTabletopTimerAction,
   cloneTabletopTimer,
@@ -217,6 +220,25 @@ export type TabletopCommand
     type: 'timer_tick'
     /** Время хоста (epoch ms), для которого считается тик. */
     at: number
+  }
+  | {
+    type: 'ping_spot'
+    id: string
+    x: number
+    y: number
+    /** Хост проставляет при broadcast. */
+    at?: number
+    peerId?: string | null
+  }
+  | {
+    type: 'update_hero_chip'
+    id: string
+    patch: TabletopHeroChipPatch
+  }
+  | {
+    type: 'set_hero_chip_player'
+    id: string
+    slotId: string | null
   }
   | {
     type: 'update_environment'
@@ -801,6 +823,7 @@ export function applyCommandToSession(
               gmOnly: c.gmOnly,
               teamId: c.teamId,
               label: c.label,
+              ...pickHeroChipFields(c),
             })
           }
         }
@@ -1093,6 +1116,32 @@ export function applyCommandToSession(
       }
       session.chips.push(...cmd.restoredChips)
       session.stacks.push(...cmd.restoredStacks)
+      break
+    }
+    case 'update_hero_chip': {
+      const chip = session.chips.find(item => item.instanceId === cmd.id)
+      if (chip)
+        Object.assign(chip, cmd.patch)
+      break
+    }
+    case 'set_hero_chip_player': {
+      const chip = session.chips.find(item => item.instanceId === cmd.id)
+      if (chip)
+        chip.heroPlayerSlotId = cmd.slotId
+      break
+    }
+    case 'ping_spot': {
+      const at = cmd.at ?? Date.now()
+      session.pings = [
+        ...pruneTabletopPings(session.pings, at),
+        {
+          id: cmd.id,
+          x: cmd.x,
+          y: cmd.y,
+          at,
+          peerId: cmd.peerId ?? null,
+        },
+      ].slice(-TABLETOP_PING_MAX)
       break
     }
     case 'timer_create': {

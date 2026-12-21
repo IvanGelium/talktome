@@ -25,6 +25,7 @@ import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
 import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
+import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
 import { hasAnimatedLighting, LIGHT_FLICKER_REFRESH_MS, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 import { getPlayerSlot, getPlayerSlotById, normalizePlayerTokenLayout, PLAYER_TOKEN_HALF_SIZE } from '@/features/tabletop/model/playerSlots'
 import {
@@ -40,6 +41,7 @@ import {
   planSplitStack,
 } from '@/features/tabletop/model/stackActions'
 import { normalizeStagingConfig } from '@/features/tabletop/model/staging'
+import { normalizeTabletopPings } from '@/features/tabletop/model/tabletopPings'
 import { normalizeTabletopTimers } from '@/features/tabletop/model/timers'
 import { t } from '@/i18n'
 import { assetVersions, mediaDbService } from '@/services/db/mediaDb'
@@ -106,6 +108,7 @@ class TabletopApplication {
     session: null,
     isHoveringHandZone: false,
     editingChipId: null,
+    editingHeroChipId: null,
     editingFrameId: null,
     editingFrameContent: null,
     localPeerId: 'local-host',
@@ -284,6 +287,20 @@ class TabletopApplication {
     for (const key of Object.keys(this.keybindings))
       delete this.keybindings[key]
     Object.assign(this.keybindings, next)
+  }
+
+  pingAt(world: Vec2) {
+    const session = this.state.session
+    if (!session || !Number.isFinite(world.x) || !Number.isFinite(world.y))
+      return
+    if (world.x < 0 || world.y < 0 || world.x > session.worldSize.x || world.y > session.worldSize.y)
+      return
+    void this.dispatch({
+      type: 'ping_spot',
+      id: crypto.randomUUID(),
+      x: world.x,
+      y: world.y,
+    })
   }
 
   setTabletopMode(mode: TabletopAppState['tabletopMode']) {
@@ -1085,6 +1102,13 @@ class TabletopApplication {
         at: Date.now(),
       }
     }
+    if (action.type === 'ping_spot') {
+      action = {
+        ...action,
+        at: Date.now(),
+        peerId: this.state.localPeerId,
+      }
+    }
 
     const actionInverse = options?.skipUndo
       ? null
@@ -1148,6 +1172,13 @@ class TabletopApplication {
         at: Date.now(),
       }
     }
+    if (action.type === 'ping_spot') {
+      action = {
+        ...action,
+        at: Date.now(),
+        peerId: actorPeerId,
+      }
+    }
 
     this.triggerTabletopEffects(action, session)
     applyCommandToSession(session, action)
@@ -1180,6 +1211,7 @@ class TabletopApplication {
       snapshot.frames = []
     snapshot.frames = snapshot.frames.map(normalizeFrame)
     snapshot.timers = normalizeTabletopTimers(snapshot.timers)
+    snapshot.pings = normalizeTabletopPings(snapshot.pings)
     this.undoStack = []
     this.redoStack = []
     this.state.selectedIds = []
@@ -1190,6 +1222,7 @@ class TabletopApplication {
     this.state.ghostMove.active = false
     this.state.ghostMove.line = null
     this.state.ghostMove.animationOriginWorld = null
+    this.state.editingHeroChipId = null
     this.animations.clear()
     this.clearPeekView()
     this.state.session = snapshot
@@ -1226,6 +1259,7 @@ class TabletopApplication {
     this.state.ghostMove.active = false
     this.state.ghostMove.line = null
     this.state.ghostMove.animationOriginWorld = null
+    this.state.editingHeroChipId = null
     this.animations.clear()
     this.clearPeekState()
     this.state.session = null
@@ -2865,6 +2899,7 @@ class TabletopApplication {
         recommendedHandSize: item.recommendedHandSize,
         teamId: item.teamId,
         label: item.label,
+        ...pickHeroChipFields(item),
       })
     }
     void this.dispatch({ type: 'ungroup_stack', stackId: stack.instanceId, chips })
