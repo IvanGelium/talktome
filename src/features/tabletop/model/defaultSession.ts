@@ -72,5 +72,6 @@ export function createDefaultSession(
     diceHistory: [],
     gmDiceHistory: [],
     dicePresets: [],
+    timers: [],
   }
 }

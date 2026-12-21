@@ -6,12 +6,23 @@ import { t } from '@/i18n'
 
 function selectShape(shape: RulerShape) {
   TtApp.state.ruler.shape = shape
+  if (TtApp.state.activeTool !== 'ruler')
+    TtApp.setActiveTool('ruler')
   TtApp.state.contextMenu.visible = false
 }
 </script>
 
 <template>
   <div class="ruler-toolbar" role="toolbar" :aria-label="t('tabletop.template_shape')" @pointerdown.stop>
+    <button
+      type="button"
+      class="ruler-toolbar__toggle"
+      :class="{ 'is-active': TtApp.state.activeTool === 'ruler' }"
+      :aria-pressed="TtApp.state.activeTool === 'ruler'"
+      @click="TtApp.toggleRulerTool()"
+    >
+      {{ t('tabletop.ruler') }}
+    </button>
     <span class="ruler-toolbar__title">{{ t('tabletop.template_shape') }}</span>
     <div class="ruler-toolbar__group">
       <button
@@ -53,7 +64,7 @@ function selectShape(shape: RulerShape) {
 <style scoped>
 .ruler-toolbar {
   position: absolute;
-  top: 12px;
+  top: 48px;
   left: 14px;
   z-index: 28;
   display: flex;
@@ -69,6 +80,30 @@ function selectShape(shape: RulerShape) {
   border-radius: var(--tt-radius-md);
   box-shadow: var(--tt-shadow-sm);
   backdrop-filter: blur(8px);
+}
+
+.ruler-toolbar__toggle {
+  min-height: 27px;
+  padding: 4px 10px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  cursor: pointer;
+}
+
+.ruler-toolbar__toggle:hover {
+  background: var(--tt-surface-hover);
+}
+
+.ruler-toolbar__toggle.is-active {
+  color: var(--tt-on-accent);
+  background: var(--tt-accent);
+  border-color: var(--tt-accent);
 }
 
 .ruler-toolbar__title {

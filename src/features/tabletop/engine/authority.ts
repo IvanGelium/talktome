@@ -4,6 +4,7 @@ import { canRedoDrawingOperation, canUndoDrawingOperation, DRAWING_BASE_LAYER_ID
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
 import { isFrameSize, isValidFrameSide } from '@/features/tabletop/model/frame'
 import { getPlayerSlot, getPlayerSlotById, isPlayerTokenPositionValid } from '@/features/tabletop/model/playerSlots'
+import { isValidTabletopTimer, TIMER_MAX_COUNT } from '@/features/tabletop/model/timers'
 import { t } from '@/i18n'
 
 function canInteractWithStack(session: TabletopSession, peerId: string, stackId: string): boolean {
@@ -194,6 +195,39 @@ export function validateTabletopCommand(
       return isHost
         ? null
         : t('tabletop.this_action_is_available_only_to_the_gm')
+
+    case 'timer_create': {
+      if ((session.timers?.length ?? 0) >= TIMER_MAX_COUNT)
+        return t('tabletop.too_many_timers')
+      if (!isValidTabletopTimer(cmd.timer))
+        return t('tabletop.invalid_timer')
+      if (session.timers?.some(timer => timer.id === cmd.timer.id))
+        return t('tabletop.timer_already_exists')
+      return null
+    }
+
+    case 'timer_action': {
+      const timer = session.timers?.find(item => item.id === cmd.id)
+      if (!timer)
+        return t('tabletop.timer_not_found')
+      if (cmd.action === 'flip' && timer.kind !== 'flip')
+        return t('tabletop.invalid_timer_action')
+      if (cmd.action === 'switch' && timer.kind !== 'chess')
+        return t('tabletop.invalid_timer_action')
+      if (cmd.action !== 'toggle' && cmd.action !== 'reset' && cmd.action !== 'flip' && cmd.action !== 'switch')
+        return t('tabletop.invalid_timer_action')
+      return null
+    }
+
+    case 'timer_delete':
+      return null
+
+    case 'timer_tick':
+      if (!isHost)
+        return t('tabletop.this_action_is_available_only_to_the_gm')
+      if (typeof cmd.at !== 'number' || !Number.isFinite(cmd.at))
+        return t('tabletop.invalid_command')
+      return null
 
     case 'flip_hand_item': {
       const slot = getPlayerSlot(session, actorPeerId)

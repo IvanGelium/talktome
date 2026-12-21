@@ -14,6 +14,7 @@ function makeState(): TabletopAppState {
     session: createDefaultSession('host'),
     localPeerId: 'host',
     activeTool: 'hand',
+    tabletopMode: 'party',
     drawingTool: 'pencil',
     drawingBrush: {
       color: '#1f2937',

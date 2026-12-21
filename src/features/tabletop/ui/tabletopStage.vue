@@ -26,6 +26,7 @@ import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
 import TabletopHelpPanel from '@/features/tabletop/ui/TabletopHelpPanel.vue'
 import TabletopPlayerStrip from '@/features/tabletop/ui/TabletopPlayerStrip.vue'
 import TabletopRulerToolbar from '@/features/tabletop/ui/TabletopRulerToolbar.vue'
+import TabletopTimerDock from '@/features/tabletop/ui/TabletopTimerDock.vue'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import { useUserStore } from '@/store/useUserStore'
@@ -44,7 +45,7 @@ const pendingSessionLoad = ref<TabletopSession | null>(null)
 const callStore = useCallStore()
 const userStore = useUserStore()
 const toast = useToast()
-const gameInterfaceVisible = computed(() => TtApp.state.activeTool === 'hand')
+const gameInterfaceVisible = computed(() => TtApp.state.activeTool !== 'paint')
 const artInterfaceVisible = computed(() => TtApp.state.activeTool === 'paint')
 const artLayers = computed(() => [
   ...(TtApp.state.session?.drawing.layers ?? []),
@@ -603,6 +604,26 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       >
         {{ t('call.gm') }}
       </button>
+      <div class="tabletop-mode-switch" role="group" :aria-label="t('tabletop.table_mode')">
+        <button
+          type="button"
+          class="tabletop-mode-tab"
+          :class="{ 'is-active': TtApp.state.tabletopMode === 'party' }"
+          :aria-pressed="TtApp.state.tabletopMode === 'party'"
+          @click="TtApp.setTabletopMode('party')"
+        >
+          {{ t('tabletop.mode_party') }}
+        </button>
+        <button
+          type="button"
+          class="tabletop-mode-tab"
+          :class="{ 'is-active': TtApp.state.tabletopMode === 'rpg' }"
+          :aria-pressed="TtApp.state.tabletopMode === 'rpg'"
+          @click="TtApp.setTabletopMode('rpg')"
+        >
+          {{ t('tabletop.mode_rpg') }}
+        </button>
+      </div>
       <button
         type="button"
         class="fullscreen-icon-button"
@@ -614,7 +635,8 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       </button>
     </div>
 
-    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.activeTool === 'ruler'" />
+    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.activeTool !== 'paint'" />
+    <TabletopTimerDock v-if="TtApp.state.session" v-show="gameInterfaceVisible" />
 
     <div
       v-if="TtApp.state.session && artInterfaceVisible"
@@ -2040,6 +2062,39 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+}
+
+.tabletop-mode-switch {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  padding: 2px;
+  background: color-mix(in srgb, var(--tt-surface) 76%, transparent);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  backdrop-filter: blur(8px);
+}
+
+.tabletop-mode-tab {
+  padding: 4px 8px;
+  color: var(--tt-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--tt-radius-sm) - 1px);
+  cursor: pointer;
+}
+
+.tabletop-mode-tab:hover {
+  color: var(--tt-text);
+}
+
+.tabletop-mode-tab.is-active {
+  color: var(--tt-on-accent);
+  background: var(--tt-accent);
 }
 
 .master-label-button {

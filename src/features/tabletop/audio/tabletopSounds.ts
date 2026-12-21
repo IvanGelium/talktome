@@ -270,6 +270,28 @@ function attentionSound(ctx: AudioContext) {
   scheduleNoise(ctx, start + 0.075, 0.035, 4200, 0.9, 0.016, 'highpass')
 }
 
+function timerShortSound(ctx: AudioContext) {
+  const start = ctx.currentTime + 0.01
+  scheduleTone(ctx, start, 880, 0.12, 0.065, {
+    endFrequency: 990,
+    type: 'triangle',
+  })
+  scheduleTone(ctx, start + 0.14, 1175, 0.2, 0.065, {
+    type: 'triangle',
+  })
+}
+
+function timerLongSound(ctx: AudioContext) {
+  const start = ctx.currentTime + 0.01
+  for (let i = 0; i < 4; i++) {
+    scheduleTone(ctx, start + i * 0.38, i % 2 === 0
+      ? 784
+      : 1046, 0.29, 0.07, {
+      type: 'triangle',
+    })
+  }
+}
+
 function diceRoll(ctx: AudioContext, count: number) {
   const sounds = Math.max(1, Math.min(count, 20))
   const interval = Math.min(0.06, 0.46 / sounds)
@@ -484,4 +506,10 @@ export function playTabletopCommandSound(cmd: TabletopCommand, sessionBefore: Ta
 
 export function playTabletopAttentionSound(): void {
   withAudio(attentionSound)
+}
+
+export function playTabletopTimerSound(short: boolean): void {
+  withAudio(ctx => short
+    ? timerShortSound(ctx)
+    : timerLongSound(ctx))
 }

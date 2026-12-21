@@ -17,9 +17,9 @@ const groups: HelpGroup[] = [
   {
     title: 'tabletop.help_group_tools',
     rows: [
-      { keys: '1', label: 'tabletop.help_tool_hand' },
+      { keys: '1', label: 'tabletop.help_mode_party' },
       { keys: '2', label: 'tabletop.help_tool_paint' },
-      { keys: '3', label: 'tabletop.help_tool_ruler' },
+      { keys: '3', label: 'tabletop.help_mode_rpg' },
       { keys: 'Ctrl / ⌘ + Z', label: 'tabletop.help_undo' },
       { keys: 'Ctrl / ⌘ + Shift + Z', label: 'tabletop.help_redo' },
       { keys: 'F11', label: 'tabletop.help_fullscreen' },
@@ -29,7 +29,7 @@ const groups: HelpGroup[] = [
   {
     title: 'tabletop.help_group_ruler',
     rows: [
-      { keys: '3', label: 'tabletop.help_tool_ruler' },
+      { keys: 'Button', label: 'tabletop.help_ruler_toggle' },
       { keys: 'Top-left', label: 'tabletop.help_ruler_shapes' },
       { keys: 'LMB + drag', label: 'tabletop.help_ruler_drag' },
     ],

@@ -73,6 +73,8 @@ export interface TabletopAppState {
   localPeerId: string
   localNickname?: string
   activeTool: 'hand' | 'paint' | 'ruler'
+  /** Высокоуровневый режим стола: 1 — пати-гейм, 3 — НРИ. */
+  tabletopMode: 'party' | 'rpg'
   drawingTool: 'pencil' | 'eraser' | 'smudge' | 'lasso' | 'fill' | 'eyedropper'
   drawingBrush: TabletopDrawingBrushSettings
   activeDrawingLayerId: string

@@ -317,6 +317,29 @@ export interface TabletopStagingConfig {
   label: string
 }
 
+export type TabletopTimerKind = 'normal' | 'hidden' | 'flip' | 'chess' | 'cyclic'
+
+export interface TabletopTimerInterval {
+  name: string
+  durationMs: number
+  remainingMs: number
+}
+
+export interface TabletopTimer {
+  id: string
+  kind: TabletopTimerKind
+  /** Один интервал у normal/hidden/flip, два у chess, N у cyclic. */
+  intervals: TabletopTimerInterval[]
+  activeIntervalIndex: number
+  running: boolean
+  /** Epoch ms начала текущего running-отрезка (для тика хоста). */
+  startedAt: number | null
+  /** Конечный таймер уже сработал и больше не идёт. */
+  finished: boolean
+  /** Растёт на каждом срабатывании: UI по нему запускает звук и вспышку. */
+  alarmSerial: number
+}
+
 export interface TabletopSession {
   id: string
   name: string
@@ -328,6 +351,8 @@ export interface TabletopSession {
   diceHistory: DiceRollRecord []
   /** Личная история скрытых бросков мастера; не попадает в снимки игроков. */
   gmDiceHistory?: DiceRollRecord[]
+  /** Общие таймеры стола (синхронизируются через команды сессии). */
+  timers?: TabletopTimer[]
 
   // Среда и мир
   worldSize: Vec2

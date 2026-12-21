@@ -40,6 +40,7 @@ import {
   planSplitStack,
 } from '@/features/tabletop/model/stackActions'
 import { normalizeStagingConfig } from '@/features/tabletop/model/staging'
+import { normalizeTabletopTimers } from '@/features/tabletop/model/timers'
 import { t } from '@/i18n'
 import { assetVersions, mediaDbService } from '@/services/db/mediaDb'
 import { getEffectiveRenderDpr, RENDER_DPR_CAP } from './renderBudget'
@@ -110,6 +111,7 @@ class TabletopApplication {
     localPeerId: 'local-host',
     localNickname: '',
     activeTool: 'hand',
+    tabletopMode: 'party',
     drawingTool: 'pencil',
     drawingBrush: { ...DEFAULT_DRAWING_BRUSH },
     activeDrawingLayerId: DRAWING_BASE_LAYER_ID,
@@ -207,9 +209,9 @@ class TabletopApplication {
   keybindings = reactive<KeybindingMap>({ ...DEFAULT_KEYBINDINGS })
   private viewportEl: HTMLElement | null = null
   private actionHandlers: Record<TabletopActionId, (modifiers?: InputModifiers) => void> = {
-    tool_hand: () => this.setActiveTool('hand'),
+    tool_hand: () => this.setTabletopMode('party'),
     tool_paint: () => this.setActiveTool('paint'),
-    tool_ruler: () => this.setActiveTool('ruler'),
+    tool_ruler: () => this.setTabletopMode('rpg'),
     flip_selected: () => this.flipSelected(),
     move_selected: () => this.startGhostMove(),
     rotate_cw: modifiers => this.rotateSelected(modifiers?.shift ? 15 : 45),
@@ -282,6 +284,21 @@ class TabletopApplication {
     for (const key of Object.keys(this.keybindings))
       delete this.keybindings[key]
     Object.assign(this.keybindings, next)
+  }
+
+  setTabletopMode(mode: TabletopAppState['tabletopMode']) {
+    this.state.tabletopMode = mode
+    this.setActiveTool('hand')
+    this.state.ruler.active = false
+    this.state.ruler.path = null
+  }
+
+  toggleRulerTool() {
+    if (this.state.activeTool === 'paint')
+      return
+    this.setActiveTool(this.state.activeTool === 'ruler'
+      ? 'hand'
+      : 'ruler')
   }
 
   setActiveTool(tool: TabletopAppState['activeTool']) {
@@ -1062,6 +1079,12 @@ class TabletopApplication {
         operation: { ...action.operation, authorPeerId: this.state.localPeerId },
       }
     }
+    if (action.type === 'timer_action') {
+      action = {
+        ...action,
+        at: Date.now(),
+      }
+    }
 
     const actionInverse = options?.skipUndo
       ? null
@@ -1119,6 +1142,12 @@ class TabletopApplication {
         operation: { ...action.operation, authorPeerId: actorPeerId },
       }
     }
+    if (action.type === 'timer_action') {
+      action = {
+        ...action,
+        at: Date.now(),
+      }
+    }
 
     this.triggerTabletopEffects(action, session)
     applyCommandToSession(session, action)
@@ -1150,6 +1179,7 @@ class TabletopApplication {
     if (!Array.isArray(snapshot.frames))
       snapshot.frames = []
     snapshot.frames = snapshot.frames.map(normalizeFrame)
+    snapshot.timers = normalizeTabletopTimers(snapshot.timers)
     this.undoStack = []
     this.redoStack = []
     this.state.selectedIds = []

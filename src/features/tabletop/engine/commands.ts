@@ -1,3 +1,4 @@
+import type { TabletopTimerAction } from '@/features/tabletop/model/timers'
 import type { DiceGroup, DiceRollPreset, DiceRollRecord } from '@/features/tabletop/types/dice'
 import type {
   ChipStackItem,
@@ -15,12 +16,19 @@ import type {
   TabletopSession,
   TabletopStagingConfig,
   TabletopTeam,
+  TabletopTimer,
 } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { getOperationLayerId } from '@/features/drawing/model/drawing'
 import { snapRotationDeg } from '@/features/tabletop/model/cardMotion'
 import { normalizeLightingConfig } from '@/features/tabletop/model/lighting'
 import { normalizePlayerTokenLayout } from '@/features/tabletop/model/playerSlots'
+import {
+  applyTabletopTimerAction,
+  cloneTabletopTimer,
+  tickTabletopTimers,
+  TIMER_MAX_COUNT,
+} from '@/features/tabletop/model/timers'
 
 export type TabletopCommand
   = | {
@@ -189,6 +197,26 @@ export type TabletopCommand
   | {
     type: 'dice_roll'
     record: DiceRollRecord
+  }
+  | {
+    type: 'timer_create'
+    timer: TabletopTimer
+  }
+  | {
+    type: 'timer_action'
+    id: string
+    action: TabletopTimerAction
+    /** Хост проставляет своё время перед broadcast. */
+    at?: number
+  }
+  | {
+    type: 'timer_delete'
+    id: string
+  }
+  | {
+    type: 'timer_tick'
+    /** Время хоста (epoch ms), для которого считается тик. */
+    at: number
   }
   | {
     type: 'update_environment'
@@ -1065,6 +1093,33 @@ export function applyCommandToSession(
       }
       session.chips.push(...cmd.restoredChips)
       session.stacks.push(...cmd.restoredStacks)
+      break
+    }
+    case 'timer_create': {
+      const timers = session.timers ?? []
+      if (timers.length < TIMER_MAX_COUNT && !timers.some(timer => timer.id === cmd.timer.id)) {
+        session.timers = [
+          ...timers,
+          cloneTabletopTimer(cmd.timer),
+        ]
+      }
+      break
+    }
+    case 'timer_action': {
+      const at = cmd.at ?? Date.now()
+      session.timers = (session.timers ?? []).map(timer => timer.id === cmd.id
+        ? applyTabletopTimerAction(timer, cmd.action, at)
+        : timer)
+      break
+    }
+    case 'timer_delete': {
+      session.timers = (session.timers ?? []).filter(timer => timer.id !== cmd.id)
+      break
+    }
+    case 'timer_tick': {
+      const next = tickTabletopTimers(session.timers ?? [], cmd.at)
+      if (next)
+        session.timers = next
       break
     }
   }

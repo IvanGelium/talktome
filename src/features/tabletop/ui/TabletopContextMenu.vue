@@ -375,15 +375,15 @@ function toggleInspectedFieldLock(val: boolean) {
       <!-- Режим 3: Выбор и настройка инструмента -->
       <template v-else>
         <div class="menu-header">
-          {{ t('tabletop.tool') }}
+          {{ t('tabletop.table_mode') }}
         </div>
         <UiButton
           theme="tabletop"
           class="menu-btn"
-          :class="{ active: TtApp.state.activeTool === 'hand' }"
-          @click="TtApp.setActiveTool('hand')"
+          :class="{ active: TtApp.state.activeTool !== 'paint' && TtApp.state.tabletopMode === 'party' }"
+          @click="TtApp.setTabletopMode('party')"
         >
-          {{ t('tabletop.hand_game_1') }}
+          {{ t('tabletop.mode_party') }}
         </UiButton>
         <UiButton
           theme="tabletop"
@@ -396,10 +396,10 @@ function toggleInspectedFieldLock(val: boolean) {
         <UiButton
           theme="tabletop"
           class="menu-btn"
-          :class="{ active: TtApp.state.activeTool === 'ruler' }"
-          @click="TtApp.setActiveTool('ruler')"
+          :class="{ active: TtApp.state.activeTool !== 'paint' && TtApp.state.tabletopMode === 'rpg' }"
+          @click="TtApp.setTabletopMode('rpg')"
         >
-          {{ t('tabletop.ruler_radii_3') }}
+          {{ t('tabletop.mode_rpg') }}
         </UiButton>
 
         <template v-if="TtApp.state.activeTool === 'paint'">
