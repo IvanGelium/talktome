@@ -26,8 +26,6 @@ function makeState(): TabletopAppState {
     selectedIds: [],
     hoveredId: null,
     hoveredHandItemId: null,
-    pointerWorld: { x: 0, y: 0 },
-    pointerScreen: { x: 0, y: 0 },
     contextMenu: {
       visible: false,
       screenX: 0,
@@ -124,6 +122,8 @@ function createCanvas() {
 function makeHost(overrides: Partial<TabletopInputHost> = {}): TabletopInputHost {
   return {
     state: makeState(),
+    pointerWorld: { x: 0, y: 0 },
+    pointerScreen: { x: 0, y: 0 },
     camera: new Camera2D(),
     keybindings: {} as KeybindingMap,
     dispatch: vi.fn(),

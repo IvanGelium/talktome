@@ -228,6 +228,13 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
 - Ghost-удержание: `ghostRotate` исключён из старой ветки отмены long-press при
   движении >6px. Иначе `startGhostMove` вызывался повторно и сбрасывал точку старта
   (карта «возвращалась»). Во время 250 мс pointermove просто ведёт призрак.
+- Ветка `perf/tabletop-reactive-hot-path`: `pointerScreen`/`pointerWorld` вынесены
+  из reactive `TabletopAppState` в обычные поля `TtApp`/`TabletopInputHost`.
+  Deep-watch всего state заменён на лёгкий tuple-watch (session/revision,
+  selectedIds.join, hovered, ghostMove refs, ruler refs) + отдельный watcher
+  selectedIds; live-вращение вызывает invalidateRender напрямую. `render_update`
+  читает `toRaw(session)`/`toRaw(selectedIds)`. `getStackHeight` кэшируется в
+  renderer по identity `stack.items` (WeakMap + проверка length).
 - Фокус и хоткеи: `isTypingTarget` блокирует только текстовые поля/textarea/contenteditable
   (range, checkbox, radio, color, file, select — не блокируют). После `change` не-текстовых
   контролов в `tabletopStage` снимается фокус; pointerdown по canvas сбрасывает фокус

@@ -7,7 +7,7 @@ import type { DiceGroup } from '@/features/tabletop/types/dice'
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import type { PlacedChip, PlacedField, PlacedStack, TabletopDrawingFill, TabletopDrawingLayer, TabletopDrawingMove, TabletopDrawingPoint, TabletopDrawingStroke, TabletopFrame, TabletopFrameSide, TabletopFrameSideKey, TabletopFrameTextStyle, TabletopSession, TabletopTeam } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
-import { reactive, watch } from 'vue'
+import { reactive, toRaw, watch } from 'vue'
 import { TabletopDrawingEngine } from '@/features/drawing/engine/drawingEngine'
 import { applyPressureSensitivity, createDrawingDocument, createDrawingLayer, createDrawingStrokeSeed, DEFAULT_DRAWING_BRUSH, DRAWING_BASE_LAYER_ID, DRAWING_MAX_LAYERS_LIMIT, DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH, getDrawingRedoCandidate, getDrawingUndoCandidate, MAX_DRAWING_BRUSH_SIZE, MAX_DRAWING_LASSO_POINTS, MIN_DRAWING_BRUSH_SIZE, normalizeDrawingDocument } from '@/features/drawing/model/drawing'
 import { getLassoCenter, getLassoFramePoints, getTransformedLassoPoints, IDENTITY_LASSO_TRANSFORM, isIdentityLassoTransform, LASSO_ASPECT, normalizeLassoRotation, pointInPolygon, transformLassoPoint } from '@/features/drawing/model/lasso'
@@ -117,8 +117,6 @@ class TabletopApplication {
     selectedIds: [],
     hoveredId: null,
     hoveredHandItemId: null,
-    pointerWorld: { x: 0, y: 0 },
-    pointerScreen: { x: 0, y: 0 },
     contextMenu: {
       visible: false,
       screenX: 0,
@@ -182,6 +180,9 @@ class TabletopApplication {
   private resizeObserver: ResizeObserver | null = null
   private viewportWidth = 0
   private viewportHeight = 0
+  /** Транзиентные pointer-координаты: их не нужно делать reactive (частые обновления). */
+  pointerWorld: Vec2 = { x: 0, y: 0 }
+  pointerScreen: Vec2 = { x: 0, y: 0 }
 
   private network: TabletopNetworkAdapter | null = null
   animations = new TabletopAnimationDirector()
@@ -1599,9 +1600,44 @@ class TabletopApplication {
     this.renderDirty = true
 
     this.stateWatchStop?.()
-    this.stateWatchStop = watch(() => this.state, () => {
-      this.renderDirty = true
-    }, { deep: true })
+    // Не deep-watch всего state: при тысячах элементов в стопках обход reactive-графа
+    // на каждый pointermove съедает кадр. Следим только за дешёвыми «ключами»
+    // render-состояния; остальные изменения приходят через revision или invalidateRender.
+    const stopSceneWatch = watch(
+      () => [
+        this.state.session,
+        this.state.session?.revision,
+        this.state.localPeerId,
+        this.state.hoveredId,
+        this.state.hoveredHandItemId,
+        this.state.activeTool,
+        this.state.drawingTool,
+        this.state.activeDrawingLayerId,
+        this.state.isHoveringHandZone,
+        this.state.ghostMove,
+        this.state.ghostMove.active,
+        this.state.ghostMove.currentWorld,
+        this.state.ghostMove.screenX,
+        this.state.ghostMove.screenY,
+        this.state.ghostMove.path,
+        this.state.ghostMove.line,
+        this.state.ruler.active,
+        this.state.ruler.startWorld,
+        this.state.ruler.endWorld,
+        this.state.ruler.screenX,
+        this.state.ruler.screenY,
+        this.state.ruler.path,
+      ],
+      () => { this.renderDirty = true },
+    )
+    const stopSelectionWatch = watch(
+      () => this.state.selectedIds.join('\u0000'),
+      () => { this.renderDirty = true },
+    )
+    this.stateWatchStop = () => {
+      stopSceneWatch()
+      stopSelectionWatch()
+    }
     this.assetWatchStop?.()
     this.assetWatchStop = watch(
       () => Object.values(assetVersions).reduce((sum, version) => sum + version, 0),
@@ -1682,14 +1718,18 @@ class TabletopApplication {
   }
 
   render_update() {
-    if (!this.gfx || !this.canvas || !this.state.session)
+    const rawSession = this.state.session
+    if (!this.gfx || !this.canvas || !rawSession)
       return
+
+    const session = toRaw(rawSession)
+    const selectedIds = toRaw(this.state.selectedIds)
 
     const rect = this.canvas.getBoundingClientRect()
     this.viewportWidth = rect.width
     this.viewportHeight = rect.height
     const devicePixelRatio = window.devicePixelRatio || 1
-    const hasDrawing = this.state.session.drawing.operations.some(operation => !operation.undone)
+    const hasDrawing = session.drawing.operations.some(operation => !operation.undone)
       || this.state.activeTool === 'paint'
     this.gfx.resize(
       rect.width,
@@ -1700,23 +1740,23 @@ class TabletopApplication {
     )
     const animationFrame = this.animations.getFrame()
     if (this.state.ghostMove.active) {
-      for (const id of this.state.selectedIds)
+      for (const id of selectedIds)
         animationFrame.hiddenIds.add(id)
     }
     this.gfx.renderScene(
-      this.state.session,
+      session,
       this.camera,
       rect.width,
       rect.height,
       animationFrame,
-      this.state.session.hostPeerId !== this.state.localPeerId,
+      session.hostPeerId !== this.state.localPeerId,
       this.getLocalSlotId(),
     )
-    this.gfx.renderSelectionOverlay(this.state.session, this.camera, rect.width, rect.height, {
+    this.gfx.renderSelectionOverlay(session, this.camera, rect.width, rect.height, {
       // Во время переноса исходники скрыты, а призрак рисуется отдельно в renderGhostMoveOverlay.
       selectedIds: new Set(this.state.ghostMove.active
         ? []
-        : this.state.selectedIds),
+        : selectedIds),
       selectionBox: this.input.selectionBox,
       hoveredId: this.state.ghostMove.active ? null : this.state.hoveredId,
     })
@@ -1733,7 +1773,7 @@ class TabletopApplication {
         ? this.getLassoHandles()
         : null
       this.gfx.renderDrawingLassoOverlay(
-        this.state.session,
+        session,
         this.camera,
         rect.width,
         rect.height,
@@ -1750,7 +1790,7 @@ class TabletopApplication {
 
     if (this.state.ruler.active && this.state.ruler.path) {
       this.gfx.renderRulerOverlay(
-        this.state.session,
+        session,
         this.camera,
         rect.width,
         rect.height,
@@ -1760,12 +1800,12 @@ class TabletopApplication {
     if (this.state.ghostMove.active) {
       const gm = this.state.ghostMove
       this.gfx.renderGhostMoveOverlay(
-        this.state.session,
+        session,
         this.camera,
         rect.width,
         rect.height,
         {
-          activeIds: new Set(this.state.selectedIds),
+          activeIds: new Set(selectedIds),
           delta: {
             x: gm.currentWorld.x - gm.dragStartWorld.x,
             y: gm.currentWorld.y - gm.dragStartWorld.y,
@@ -1778,12 +1818,12 @@ class TabletopApplication {
         },
       )
     }
-    if (this.state.session.hostPeerId !== this.state.localPeerId) {
-      this.gfx.renderStagingBox(this.state.session, this.camera, rect.width, rect.height)
+    if (session.hostPeerId !== this.state.localPeerId) {
+      this.gfx.renderStagingBox(session, this.camera, rect.width, rect.height)
     }
     else {
       // Рамка — только для мастера: ему она показывает границу staging-зоны.
-      this.gfx.renderStagingBorder(this.state.session, this.camera, rect.width, rect.height)
+      this.gfx.renderStagingBorder(session, this.camera, rect.width, rect.height)
     }
   }
 
@@ -2542,14 +2582,14 @@ class TabletopApplication {
       return
     const anchor = { x: sumX / count, y: sumY / count }
 
-    const startScreenX = screenX ?? this.state.pointerScreen.x
-    const startScreenY = screenY ?? this.state.pointerScreen.y
+    const startScreenX = screenX ?? this.pointerScreen.x
+    const startScreenY = screenY ?? this.pointerScreen.y
     const startWorld = screenX !== undefined && screenY !== undefined && this.canvas
       ? (() => {
           const rect = this.canvas!.getBoundingClientRect()
           return this.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
         })()
-      : this.state.pointerWorld
+      : this.pointerWorld
 
     this.state.contextMenu.visible = false
     this.state.hoveredId = null

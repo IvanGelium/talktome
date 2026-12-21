@@ -83,6 +83,8 @@ function getDrawingPressure(event: PointerEvent): number {
 
 export interface TabletopInputHost {
   state: TabletopAppState
+  pointerWorld: Vec2
+  pointerScreen: Vec2
   camera: Camera2D
   keybindings: KeybindingMap
   dispatch: (command: TabletopCommand) => void
@@ -587,8 +589,8 @@ export class TabletopInputController {
     const screenX = e.clientX - rect.left
     const screenY = e.clientY - rect.top
     const world = this.host.camera.screenToWorld(screenX, screenY, rect.width, rect.height)
-    this.host.state.pointerScreen = { x: screenX, y: screenY }
-    this.host.state.pointerWorld = world
+    this.host.pointerScreen = { x: screenX, y: screenY }
+    this.host.pointerWorld = world
 
     if (this.tryStackModifierAction(e, world))
       return
@@ -881,8 +883,8 @@ export class TabletopInputController {
     const rect = this.canvas.getBoundingClientRect()
     const pointerScreenX = e.clientX - rect.left
     const pointerScreenY = e.clientY - rect.top
-    this.host.state.pointerScreen = { x: pointerScreenX, y: pointerScreenY }
-    this.host.state.pointerWorld = this.host.camera.screenToWorld(
+    this.host.pointerScreen = { x: pointerScreenX, y: pointerScreenY }
+    this.host.pointerWorld = this.host.camera.screenToWorld(
       pointerScreenX,
       pointerScreenY,
       rect.width,
@@ -922,8 +924,8 @@ export class TabletopInputController {
       }
       gesture.moved = true
       const candidate = constrainPlayerTokenPosition(this.host.state.session.worldSize, {
-        x: gesture.startSlotWorld.x + this.host.state.pointerWorld.x - gesture.startWorld.x,
-        y: gesture.startSlotWorld.y + this.host.state.pointerWorld.y - gesture.startWorld.y,
+        x: gesture.startSlotWorld.x + this.host.pointerWorld.x - gesture.startWorld.x,
+        y: gesture.startSlotWorld.y + this.host.pointerWorld.y - gesture.startWorld.y,
       })
       if (candidate) {
         const slot = this.host.state.session.playerSlots.find(item => item.slotId === gesture.slotId)
@@ -1127,6 +1129,8 @@ export class TabletopInputController {
       if (player)
         player.rotation = snappedDeg
     }
+    // live-вращение меняет session.rotation напрямую, без dispatch/revision
+    this.host.invalidateRender()
   }
 
   /** HandTray лежит поверх canvas и перехватывает pointermove — не даём призраку там замирать. */

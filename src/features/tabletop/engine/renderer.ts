@@ -976,6 +976,7 @@ export class GraphicsContext {
   private loadingAvatars = new Set<string>()
   private drawingTextures = new Map<string, { texture: WebGLTexture, width: number, height: number }>()
   private drawingMipmapStale = new Set<string>()
+  private stackHeightCache = new WeakMap<object, { length: number, height: number }>()
 
   private bakedChips = new Map<string, CachedTexture>()
   private bakingKeys = new Set<string>()
@@ -1766,6 +1767,15 @@ export class GraphicsContext {
     return this.shadowMaskA!
   }
 
+  private getStackHeightCached(stack: PlacedStack): number {
+    const cached = this.stackHeightCache.get(stack.items)
+    if (cached && cached.length === stack.items.length)
+      return cached.height
+    const height = getStackHeight(stack.items)
+    this.stackHeightCache.set(stack.items, { length: stack.items.length, height })
+    return height
+  }
+
   private collectShadowCasters(
     session: TabletopSession,
     animation?: TabletopAnimationFrame,
@@ -1818,7 +1828,7 @@ export class GraphicsContext {
         stack.aspectW * stack.scale * scale * (transform?.scaleX ?? 1),
         stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1),
         transform?.rotation ?? stack.rotation,
-        getStackHeight(stack.items) + (transform?.z ?? 0),
+        this.getStackHeightCached(stack) + (transform?.z ?? 0),
         texture,
       )
     }
@@ -1948,7 +1958,7 @@ export class GraphicsContext {
           stack.aspectW * stack.scale * scale * (transform.scaleX ?? 1),
           stack.aspectH * stack.scale * scale * (transform.scaleY ?? 1),
           transform.rotation ?? stack.rotation,
-          getStackHeight(stack.items) + (transform.z ?? 0),
+          this.getStackHeightCached(stack) + (transform.z ?? 0),
           texture,
         )
       }

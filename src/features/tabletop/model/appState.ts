@@ -81,8 +81,6 @@ export interface TabletopAppState {
   hoveredId: string | null
   /** ID предмета под курсором в своей руке (для F — переворота). */
   hoveredHandItemId: string | null
-  pointerWorld: Vec2
-  pointerScreen: Vec2
   contextMenu: ContextMenuState
   ghostMove: GhostMoveState
   stackPopup: StackPopupState
