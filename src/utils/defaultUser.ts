@@ -89,6 +89,12 @@ export function generateDefaultProfile(cryptoUserId: string): UserProfile {
       voiceChangerEnabled: false,
       voicePitchSemitones: 0,
       voiceFormantSemitones: 0,
+      voiceReverbEnabled: false,
+      voiceReverbStrength: 60,
+      voiceMuffleEnabled: false,
+      voiceMuffleStrength: 60,
+      voiceRadioEnabled: false,
+      voiceRadioStrength: 60,
     },
   }
 }

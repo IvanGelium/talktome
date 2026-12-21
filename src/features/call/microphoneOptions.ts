@@ -1,4 +1,4 @@
-import type { MicrophoneOptions, VoiceChangerOptions } from '@/services/audio'
+import type { MicrophoneOptions, VoiceChangerOptions, VoiceEffectsOptions } from '@/services/audio'
 import type { UserProfile } from '@/types/user'
 
 export function voiceChangerOptionsFromProfile(
@@ -9,6 +9,20 @@ export function voiceChangerOptionsFromProfile(
     enabled: audio?.voiceChangerEnabled ?? false,
     pitchSemitones: audio?.voicePitchSemitones ?? 0,
     formantSemitones: audio?.voiceFormantSemitones ?? 0,
+  }
+}
+
+export function voiceEffectsOptionsFromProfile(
+  profile: UserProfile | null | undefined,
+): VoiceEffectsOptions {
+  const audio = profile?.audio
+  return {
+    reverbEnabled: audio?.voiceReverbEnabled === true,
+    reverbStrength: audio?.voiceReverbStrength ?? 60,
+    muffleEnabled: audio?.voiceMuffleEnabled === true,
+    muffleStrength: audio?.voiceMuffleStrength ?? 60,
+    radioEnabled: audio?.voiceRadioEnabled === true,
+    radioStrength: audio?.voiceRadioStrength ?? 60,
   }
 }
 
@@ -24,5 +38,11 @@ export function microphoneOptionsFromProfile(
     voiceChangerEnabled: audio?.voiceChangerEnabled ?? false,
     voicePitchSemitones: audio?.voicePitchSemitones ?? 0,
     voiceFormantSemitones: audio?.voiceFormantSemitones ?? 0,
+    voiceReverbEnabled: audio?.voiceReverbEnabled ?? false,
+    voiceReverbStrength: audio?.voiceReverbStrength ?? 60,
+    voiceMuffleEnabled: audio?.voiceMuffleEnabled ?? false,
+    voiceMuffleStrength: audio?.voiceMuffleStrength ?? 60,
+    voiceRadioEnabled: audio?.voiceRadioEnabled ?? false,
+    voiceRadioStrength: audio?.voiceRadioStrength ?? 60,
   }
 }

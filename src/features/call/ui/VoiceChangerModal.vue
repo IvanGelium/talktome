@@ -13,6 +13,13 @@ const { syncAudioSettings } = useCallStore()
 const enabled = ref(false)
 const pitch = ref(0)
 const formant = ref(0)
+const reverbEnabled = ref(false)
+const reverbStrength = ref(60)
+const muffleEnabled = ref(false)
+const muffleStrength = ref(60)
+const radioEnabled = ref(false)
+const radioStrength = ref(60)
+type EffectName = 'reverb' | 'muffle' | 'radio'
 
 let applyTimer: ReturnType<typeof setTimeout> | null = null
 let applyChain: Promise<void> = Promise.resolve()
@@ -22,6 +29,12 @@ function readFromProfile() {
   enabled.value = audio?.voiceChangerEnabled ?? false
   pitch.value = audio?.voicePitchSemitones ?? 0
   formant.value = audio?.voiceFormantSemitones ?? 0
+  reverbEnabled.value = audio?.voiceReverbEnabled ?? false
+  reverbStrength.value = audio?.voiceReverbStrength ?? 60
+  muffleEnabled.value = audio?.voiceMuffleEnabled ?? false
+  muffleStrength.value = audio?.voiceMuffleStrength ?? 60
+  radioEnabled.value = audio?.voiceRadioEnabled ?? false
+  radioStrength.value = audio?.voiceRadioStrength ?? 60
 }
 
 watch(
@@ -29,6 +42,12 @@ watch(
     profile.value?.audio.voiceChangerEnabled,
     profile.value?.audio.voicePitchSemitones,
     profile.value?.audio.voiceFormantSemitones,
+    profile.value?.audio.voiceReverbEnabled,
+    profile.value?.audio.voiceReverbStrength,
+    profile.value?.audio.voiceMuffleEnabled,
+    profile.value?.audio.voiceMuffleStrength,
+    profile.value?.audio.voiceRadioEnabled,
+    profile.value?.audio.voiceRadioStrength,
   ] as const,
   readFromProfile,
   { immediate: true },
@@ -41,6 +60,12 @@ async function persistVoiceSettings(): Promise<void> {
     voiceChangerEnabled: enabled.value,
     voicePitchSemitones: pitch.value,
     voiceFormantSemitones: formant.value,
+    voiceReverbEnabled: reverbEnabled.value,
+    voiceReverbStrength: reverbStrength.value,
+    voiceMuffleEnabled: muffleEnabled.value,
+    voiceMuffleStrength: muffleStrength.value,
+    voiceRadioEnabled: radioEnabled.value,
+    voiceRadioStrength: radioStrength.value,
   })
   await syncAudioSettings()
 }
@@ -76,6 +101,32 @@ function setPitch(value: number) {
 function setFormant(value: number) {
   formant.value = value
   enabled.value = true
+  enqueueApply(120)
+}
+
+function toggleEffect(effect: EffectName) {
+  if (effect === 'reverb')
+    reverbEnabled.value = !reverbEnabled.value
+  else if (effect === 'muffle')
+    muffleEnabled.value = !muffleEnabled.value
+  else
+    radioEnabled.value = !radioEnabled.value
+  enqueueApply(0)
+}
+
+function setEffectStrength(effect: EffectName, value: number) {
+  if (effect === 'reverb') {
+    reverbStrength.value = value
+    reverbEnabled.value = true
+  }
+  else if (effect === 'muffle') {
+    muffleStrength.value = value
+    muffleEnabled.value = true
+  }
+  else {
+    radioStrength.value = value
+    radioEnabled.value = true
+  }
   enqueueApply(120)
 }
 
@@ -153,6 +204,78 @@ onUnmounted(flushApply)
         />
       </div>
 
+      <section class="voice__effects">
+        <h3 class="voice__section-title">
+          {{ t('call.voice_effects') }}
+        </h3>
+        <p class="voice__effects-hint">
+          {{ t('call.voice_effects_hint') }}
+        </p>
+
+        <div class="voice__effect">
+          <button
+            type="button"
+            class="voice__mode"
+            :class="{ 'is-active': reverbEnabled }"
+            :aria-pressed="reverbEnabled"
+            @click="toggleEffect('reverb')"
+          >
+            {{ t('call.voice_effect_reverb') }}
+          </button>
+          <UiSlider
+            :model-value="reverbStrength"
+            :label="t('call.voice_effect_strength')"
+            :min="0"
+            :max="100"
+            :step="1"
+            unit="%"
+            @update:model-value="setEffectStrength('reverb', $event)"
+          />
+        </div>
+
+        <div class="voice__effect">
+          <button
+            type="button"
+            class="voice__mode"
+            :class="{ 'is-active': muffleEnabled }"
+            :aria-pressed="muffleEnabled"
+            @click="toggleEffect('muffle')"
+          >
+            {{ t('call.voice_effect_muffle') }}
+          </button>
+          <UiSlider
+            :model-value="muffleStrength"
+            :label="t('call.voice_effect_strength')"
+            :min="0"
+            :max="100"
+            :step="1"
+            unit="%"
+            @update:model-value="setEffectStrength('muffle', $event)"
+          />
+        </div>
+
+        <div class="voice__effect">
+          <button
+            type="button"
+            class="voice__mode"
+            :class="{ 'is-active': radioEnabled }"
+            :aria-pressed="radioEnabled"
+            @click="toggleEffect('radio')"
+          >
+            {{ t('call.voice_effect_radio') }}
+          </button>
+          <UiSlider
+            :model-value="radioStrength"
+            :label="t('call.voice_effect_strength')"
+            :min="0"
+            :max="100"
+            :step="1"
+            unit="%"
+            @update:model-value="setEffectStrength('radio', $event)"
+          />
+        </div>
+      </section>
+
       <p class="voice__note">
         {{ t('call.voice_changer_note') }}
       </p>
@@ -211,5 +334,33 @@ onUnmounted(flushApply)
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
+}
+
+.voice__effects {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--border-color);
+}
+
+.voice__section-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.voice__effects-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.voice__effect {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  align-items: flex-start;
 }
 </style>

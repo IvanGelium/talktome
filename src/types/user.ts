@@ -10,6 +10,12 @@ export interface AudioSettings {
   voiceChangerEnabled: boolean
   voicePitchSemitones: number // -12..12
   voiceFormantSemitones: number // -8..8
+  voiceReverbEnabled: boolean
+  voiceReverbStrength: number // 0..100 (%)
+  voiceMuffleEnabled: boolean
+  voiceMuffleStrength: number // 0..100 (%)
+  voiceRadioEnabled: boolean
+  voiceRadioStrength: number // 0..100 (%)
   soundpadVolume: number // 0..100 (%)
   sfxVolume: number // 0..100 (%), громкость звуков интерфейса/игр
 }

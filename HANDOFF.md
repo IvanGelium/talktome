@@ -619,8 +619,18 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   `normalizeUserProfile` подхватывает их для старых профилей. UI:
   `src/features/call/ui/VoiceChangerModal.vue` (кнопка «Войс-ченджер» в футере `CallView`);
   два режима «Обычный голос» / «Изменённый голос» + слайдеры тона/форманта.
-- Тракт: mic source → RNNoise → highpass → **Signalsmith Stretch** → gain → compressor →
-  analyser + MediaStreamDestination; soundpad по-прежнему подмешивается в destination.
+  Доп. эффекты: `voiceReverbEnabled/Strength`, `voiceMuffleEnabled/Strength`,
+  `voiceRadioEnabled/Strength` (0..100, дефолт 60); UI-секция «Эффекты» с тремя флагами и
+  ползунками силы.
+- Тракт: mic source → RNNoise → highpass → [Signalsmith Stretch | bypassGain] → gain →
+  **voiceEffectsGraph** → compressor → analyser + MediaStreamDestination; soundpad
+  по-прежнему подмешивается в destination. Эффект-цепочка (все узлы создаются на графе):
+  reverb (Convolver с 1.8 с синтетическим импульсом, dry + wet≤55%), muffle/бочка
+  (lowpass 700 Гц + peaking 320 Гц +6 дБ), radio (HP 320, LP 3200, peaking 1800 +4 дБ,
+  WaveShaper tanh, oversample 2x). Каждая стадия имеет dry/wet gain; сила — это смесь
+  0..100%, reverb только добавляется к dry (dry не уменьшается). `setVoiceEffects()` плавно обновляет
+  gain-параметры; вызывается из `syncAudioSettings`; `buildMicrophoneGraph` читает те же
+  поля из `MicrophoneOptions`. При выключенных флагах dry=1/wet=0.
   Stretch создаётся строго mono: `numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1],
   channelCount:1, channelCountMode:'explicit'`; сразу `configure({blockMs:40, intervalMs:10,
   splitComputation:true})`. `schedule()` получает `output: audioContext.currentTime + latency()`,
@@ -636,7 +646,9 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   учитывает текущие voice-настройки.
 - Тесты: `tests/call/audioSession.test.ts` (ленивая загрузка, mono-опции, configure 40/10/split,
   bypassGain 1/0 без разрыва bypass-провода, освобождение/пересоздание ноды, schedule
-  output=currentTime+latency, отсутствие rebuild микрофона при смене тона). Production-проверка:
+  output=currentTime+latency, отсутствие rebuild микрофона при смене тона, а также
+  начальные/живые dry-wet параметры reverb/muffle/radio и освобождение эффект-узлов).
+  Production-проверка:
   `vite build` выносит `SignalsmithStretch-*.js` отдельным ~99 КБ
   lazy-чанком; в обычном Chrome через `vite preview` (headless Chrome не запускает AudioWorklet)
   worklet загрузился, latency 0.05 с, audio context running.

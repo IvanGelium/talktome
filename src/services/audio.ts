@@ -22,6 +22,19 @@ let voiceBypassEnabled = false
 let voiceChangerModulePromise: Promise<typeof import('signalsmith-stretch')> | null = null
 let voiceChangerApplyQueue: Promise<void> = Promise.resolve()
 
+interface VoiceEffectsGraph {
+  nodes: AudioNode[]
+  output: AudioNode
+  reverbSend: GainNode
+  reverbWet: GainNode
+  muffleDry: GainNode
+  muffleWet: GainNode
+  radioDry: GainNode
+  radioWet: GainNode
+}
+
+let voiceEffectsGraph: VoiceEffectsGraph | null = null
+
 export interface MicrophoneOptions {
   micId?: string
   micGain?: number // 0..2.0 (где 1.0 = 100%)
@@ -30,12 +43,27 @@ export interface MicrophoneOptions {
   voiceChangerEnabled?: boolean
   voicePitchSemitones?: number
   voiceFormantSemitones?: number
+  voiceReverbEnabled?: boolean
+  voiceReverbStrength?: number
+  voiceMuffleEnabled?: boolean
+  voiceMuffleStrength?: number
+  voiceRadioEnabled?: boolean
+  voiceRadioStrength?: number
 }
 
 export interface VoiceChangerOptions {
   enabled: boolean
   pitchSemitones: number
   formantSemitones: number
+}
+
+export interface VoiceEffectsOptions {
+  reverbEnabled: boolean
+  reverbStrength: number
+  muffleEnabled: boolean
+  muffleStrength: number
+  radioEnabled: boolean
+  radioStrength: number
 }
 
 export interface MicrophoneLease {
@@ -69,6 +97,23 @@ function voiceChangerOptionsFromMicrophoneOptions(options: MicrophoneOptions): V
   }
 }
 
+function normalizeEffectStrength(value: number | undefined): number {
+  return Number.isFinite(value)
+    ? Math.max(0, Math.min(100, value!))
+    : 60
+}
+
+function voiceEffectsOptionsFromMicrophoneOptions(options: MicrophoneOptions): VoiceEffectsOptions {
+  return {
+    reverbEnabled: options.voiceReverbEnabled === true,
+    reverbStrength: normalizeEffectStrength(options.voiceReverbStrength),
+    muffleEnabled: options.voiceMuffleEnabled === true,
+    muffleStrength: normalizeEffectStrength(options.voiceMuffleStrength),
+    radioEnabled: options.voiceRadioEnabled === true,
+    radioStrength: normalizeEffectStrength(options.voiceRadioStrength),
+  }
+}
+
 function normalizeVoiceChangerOptions(options: VoiceChangerOptions): VoiceChangerOptions {
   const pitch = Number.isFinite(options.pitchSemitones)
     ? options.pitchSemitones
@@ -81,6 +126,164 @@ function normalizeVoiceChangerOptions(options: VoiceChangerOptions): VoiceChange
     pitchSemitones: Math.max(-24, Math.min(24, pitch)),
     formantSemitones: Math.max(-12, Math.min(12, formant)),
   }
+}
+
+function createReverbImpulse(ctx: AudioContext): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * 1.8)
+  const impulse = ctx.createBuffer(1, length, ctx.sampleRate)
+  const data = impulse.getChannelData(0)
+  for (let i = 0; i < length; i++) {
+    const t = i / length
+    const attack = Math.min(1, i / (ctx.sampleRate * 0.008))
+    data[i] = (Math.random() * 2 - 1) * attack * (1 - t) ** 2.4
+  }
+  return impulse
+}
+
+function createRadioCurve() {
+  const curve = new Float32Array(1024)
+  for (let i = 0; i < curve.length; i++) {
+    const x = (i * 2) / (curve.length - 1) - 1
+    curve[i] = Math.tanh(3 * x)
+  }
+  return curve
+}
+
+function createVoiceEffectsGraph(ctx: AudioContext, input: AudioNode): VoiceEffectsGraph {
+  const nodes: AudioNode[] = []
+  const track = <T extends AudioNode>(node: T): T => {
+    nodes.push(node)
+    return node
+  }
+
+  const reverbSend = track(ctx.createGain())
+  const reverbWet = track(ctx.createGain())
+  const reverbOut = track(ctx.createGain())
+  reverbSend.gain.value = 0
+  reverbWet.gain.value = 0
+  const convolver = track(ctx.createConvolver())
+  convolver.buffer = createReverbImpulse(ctx)
+
+  input.connect(reverbOut)
+  input.connect(reverbSend)
+  reverbSend.connect(convolver)
+  convolver.connect(reverbWet)
+  reverbWet.connect(reverbOut)
+
+  const muffleDry = track(ctx.createGain())
+  const muffleWet = track(ctx.createGain())
+  const muffleOut = track(ctx.createGain())
+  muffleDry.gain.value = 1
+  muffleWet.gain.value = 0
+  const muffleLowpass = track(ctx.createBiquadFilter())
+  muffleLowpass.type = 'lowpass'
+  muffleLowpass.frequency.value = 700
+  muffleLowpass.Q.value = 0.7
+  const muffleResonance = track(ctx.createBiquadFilter())
+  muffleResonance.type = 'peaking'
+  muffleResonance.frequency.value = 320
+  muffleResonance.Q.value = 1.2
+  muffleResonance.gain.value = 6
+
+  reverbOut.connect(muffleDry)
+  muffleDry.connect(muffleOut)
+  reverbOut.connect(muffleLowpass)
+  muffleLowpass.connect(muffleResonance)
+  muffleResonance.connect(muffleWet)
+  muffleWet.connect(muffleOut)
+
+  const radioDry = track(ctx.createGain())
+  const radioWet = track(ctx.createGain())
+  const radioOut = track(ctx.createGain())
+  radioDry.gain.value = 1
+  radioWet.gain.value = 0
+  const radioHighpass = track(ctx.createBiquadFilter())
+  radioHighpass.type = 'highpass'
+  radioHighpass.frequency.value = 320
+  radioHighpass.Q.value = 0.7
+  const radioLowpass = track(ctx.createBiquadFilter())
+  radioLowpass.type = 'lowpass'
+  radioLowpass.frequency.value = 3200
+  radioLowpass.Q.value = 0.7
+  const radioPresence = track(ctx.createBiquadFilter())
+  radioPresence.type = 'peaking'
+  radioPresence.frequency.value = 1800
+  radioPresence.Q.value = 1.2
+  radioPresence.gain.value = 4
+  const radioDrive = track(ctx.createGain())
+  radioDrive.gain.value = 1.6
+  const radioShaper = track(ctx.createWaveShaper())
+  radioShaper.curve = createRadioCurve()
+  radioShaper.oversample = '2x'
+
+  muffleOut.connect(radioDry)
+  radioDry.connect(radioOut)
+  muffleOut.connect(radioHighpass)
+  radioHighpass.connect(radioLowpass)
+  radioLowpass.connect(radioPresence)
+  radioPresence.connect(radioDrive)
+  radioDrive.connect(radioShaper)
+  radioShaper.connect(radioWet)
+  radioWet.connect(radioOut)
+
+  return {
+    nodes,
+    output: radioOut,
+    reverbSend,
+    reverbWet,
+    muffleDry,
+    muffleWet,
+    radioDry,
+    radioWet,
+  }
+}
+
+function disposeVoiceEffectsGraph(): void {
+  if (!voiceEffectsGraph)
+    return
+  for (const node of voiceEffectsGraph.nodes) {
+    try {
+      node.disconnect()
+    }
+    catch {}
+  }
+  voiceEffectsGraph = null
+}
+
+function setGainSmooth(param: AudioParam, value: number): void {
+  if (audioCtx && typeof param.setTargetAtTime === 'function'
+    && typeof param.cancelScheduledValues === 'function') {
+    const now = audioCtx.currentTime
+    param.cancelScheduledValues(now)
+    param.setTargetAtTime(value, now, 0.015)
+  }
+  else {
+    param.value = value
+  }
+}
+
+function effectMixAmount(strength: number, enabled: boolean): number {
+  if (!enabled)
+    return 0
+  return Math.max(0, Math.min(1, strength / 100))
+}
+
+export function setVoiceEffects(options: VoiceEffectsOptions): void {
+  const graph = voiceEffectsGraph
+  if (!graph)
+    return
+  const reverb = Math.max(0, Math.min(1, options.reverbStrength / 100))
+  const muffle = effectMixAmount(options.muffleStrength, options.muffleEnabled)
+  const radio = effectMixAmount(options.radioStrength, options.radioEnabled)
+
+  setGainSmooth(graph.reverbSend.gain, options.reverbEnabled ? 1 : 0)
+  setGainSmooth(graph.reverbWet.gain, options.reverbEnabled
+    ? reverb * 0.55
+    : 0)
+  setGainSmooth(graph.muffleDry.gain, 1 - muffle)
+  setGainSmooth(graph.muffleWet.gain, muffle)
+  setGainSmooth(graph.radioDry.gain, 1 - radio)
+  setGainSmooth(graph.radioWet.gain, radio)
 }
 
 /**
@@ -228,6 +431,7 @@ function disposeMicrophoneGraph(): void {
   analyser = null
   compressor?.disconnect()
   compressor = null
+  disposeVoiceEffectsGraph()
   releaseVoiceChangerNode()
   voiceChangerInputNode = null
   voiceChangerOutputNode = null
@@ -332,6 +536,10 @@ async function buildMicrophoneGraph(params: MicrophoneOptions): Promise<void> {
   voiceBypassGainNode.connect(gainNode)
   lastNode = gainNode
 
+  const effectsGraph = createVoiceEffectsGraph(audioCtx, lastNode)
+  voiceEffectsGraph = effectsGraph
+  lastNode = effectsGraph.output
+
   if (useCompressor) {
     compressor = audioCtx.createDynamicsCompressor()
     compressor.threshold.value = -18
@@ -350,6 +558,7 @@ async function buildMicrophoneGraph(params: MicrophoneOptions): Promise<void> {
   processedStream = destinationNode.stream
 
   setVoiceBypass(true)
+  setVoiceEffects(voiceEffectsOptionsFromMicrophoneOptions(params))
   await setVoiceChangerSettings(voiceChangerOptionsFromMicrophoneOptions(params))
 
   if (micLevelListeners.size > 0) {

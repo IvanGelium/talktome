@@ -10,7 +10,7 @@ import { useCallTimer } from '@/composables/useCallTimer'
 import { PacketCodec } from '@/core/codec'
 import { isSameCallRoom } from '@/features/call/callIdentity'
 import { connectCallRoom } from '@/features/call/connectCall'
-import { microphoneOptionsFromProfile, voiceChangerOptionsFromProfile } from '@/features/call/microphoneOptions'
+import { microphoneOptionsFromProfile, voiceChangerOptionsFromProfile, voiceEffectsOptionsFromProfile } from '@/features/call/microphoneOptions'
 import { packChatMessage, unpackChatMessage } from '@/features/chat/messagePackets'
 import { callUnreadKey, clearChatUnread } from '@/features/chat/unread'
 import { useGroupSession } from '@/features/groups/session'
@@ -23,6 +23,7 @@ import {
   setMicGain,
   setMuted,
   setVoiceChangerSettings,
+  setVoiceEffects,
 } from '@/services/audio'
 import { callDbService, MESSAGE_PAGE_SIZE } from '@/services/db/callDb'
 import { mediaDbService } from '@/services/db/mediaDb'
@@ -421,6 +422,7 @@ export function useCallStore() {
     if (!audioCfg)
       return
     setMicGain(audioCfg.micVolume / 100)
+    setVoiceEffects(voiceEffectsOptionsFromProfile(profile.value))
     await setOutputDevice(audioCfg.outputDeviceId)
     const hasActiveMic = Boolean(getProcessedStream())
     const isDeviceChanged

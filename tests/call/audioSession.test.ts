@@ -4,6 +4,7 @@ import {
   acquireMicrophone,
   reconfigureMicrophone,
   setVoiceChangerSettings,
+  setVoiceEffects,
 } from '@/services/audio'
 
 const stretchMock = vi.hoisted(() => {
@@ -68,6 +69,9 @@ function fakeNode() {
 let createdStreams: FakeStream[] = []
 let createdBiquads: any[] = []
 let createdGains: any[] = []
+let createdConvolvers: any[] = []
+let createdWaveShapers: any[] = []
+let createdBuffers: any[] = []
 const getUserMedia = vi.fn(async () => {
   const stream = new FakeStream()
   createdStreams.push(stream)
@@ -77,6 +81,7 @@ const getUserMedia = vi.fn(async () => {
 class FakeAudioContext {
   state = 'running'
   currentTime = 0
+  sampleRate = 48000
   audioWorklet = {
     addModule: vi.fn(async () => {}),
   }
@@ -114,9 +119,42 @@ class FakeAudioContext {
       ...fakeNode(),
       type: '',
       frequency: { value: 0 },
+      Q: { value: 0 },
+      gain: { value: 0 },
     }
     createdBiquads.push(biquad)
     return biquad
+  })
+
+  createBuffer = vi.fn((channels: number, length: number, sampleRate: number) => {
+    const data = Array.from({ length: channels }, () => new Float32Array(length))
+    const buffer = {
+      numberOfChannels: channels,
+      length,
+      sampleRate,
+      getChannelData: (channel: number) => data[channel],
+    }
+    createdBuffers.push(buffer)
+    return buffer
+  })
+
+  createConvolver = vi.fn(() => {
+    const convolver = {
+      ...fakeNode(),
+      buffer: null,
+    }
+    createdConvolvers.push(convolver)
+    return convolver
+  })
+
+  createWaveShaper = vi.fn(() => {
+    const shaper = {
+      ...fakeNode(),
+      curve: null,
+      oversample: 'none',
+    }
+    createdWaveShapers.push(shaper)
+    return shaper
   })
 
   createDynamicsCompressor = vi.fn(() => ({
@@ -133,6 +171,9 @@ beforeEach(() => {
   createdStreams = []
   createdBiquads = []
   createdGains = []
+  createdConvolvers = []
+  createdWaveShapers = []
+  createdBuffers = []
   stretchMock.factory.mockClear()
   stretchMock.nodes.length = 0
   getUserMedia.mockClear()
@@ -270,6 +311,86 @@ describe('voice changer', () => {
       semitones: 3,
       formantSemitones: 2,
     }))
+    lease.release()
+  })
+})
+
+describe('voice effects', () => {
+  it('wires reverb, muffle and radio with independent flags and strengths', async () => {
+    const lease = await acquireMicrophone({
+      useRnnoise: false,
+      voiceReverbEnabled: true,
+      voiceReverbStrength: 50,
+      voiceMuffleEnabled: true,
+      voiceMuffleStrength: 60,
+      voiceRadioEnabled: true,
+      voiceRadioStrength: 25,
+    })
+
+    // 0 = main gain, 1 = voice bypass; then the effect graph.
+    const reverbSend = createdGains[2]!
+    const reverbWet = createdGains[3]!
+    const muffleDry = createdGains[5]!
+    const muffleWet = createdGains[6]!
+    const radioDry = createdGains[8]!
+    const radioWet = createdGains[9]!
+    expect(reverbSend.gain.value).toBe(1)
+    expect(reverbWet.gain.value).toBeCloseTo(0.275)
+    expect(muffleDry.gain.value).toBeCloseTo(0.4)
+    expect(muffleWet.gain.value).toBeCloseTo(0.6)
+    expect(radioDry.gain.value).toBeCloseTo(0.75)
+    expect(radioWet.gain.value).toBeCloseTo(0.25)
+
+    expect(createdBuffers[0]!.sampleRate).toBe(48000)
+    expect(createdBuffers[0]!.length).toBeGreaterThan(48000)
+    expect(createdConvolvers[0]!.buffer).toBe(createdBuffers[0])
+    expect(createdWaveShapers[0]!.curve).toBeInstanceOf(Float32Array)
+    expect(createdBiquads[1]).toMatchObject({ type: 'lowpass' })
+    expect(createdBiquads[3]).toMatchObject({ type: 'highpass' })
+    expect(createdBiquads[4]).toMatchObject({ type: 'lowpass' })
+
+    lease.release()
+    expect(createdConvolvers[0]!.disconnect).toHaveBeenCalled()
+    expect(createdWaveShapers[0]!.disconnect).toHaveBeenCalled()
+  })
+
+  it('updates effect strength live without rebuilding the microphone', async () => {
+    const lease = await acquireMicrophone({ useRnnoise: false })
+    expect(createdGains[2]!.gain.value).toBe(0)
+    expect(createdGains[5]!.gain.value).toBe(1)
+    expect(createdGains[8]!.gain.value).toBe(1)
+
+    setVoiceEffects({
+      reverbEnabled: true,
+      reverbStrength: 100,
+      muffleEnabled: true,
+      muffleStrength: 80,
+      radioEnabled: false,
+      radioStrength: 70,
+    })
+
+    expect(createdGains[2]!.gain.value).toBe(1)
+    expect(createdGains[3]!.gain.value).toBeCloseTo(0.55)
+    expect(createdGains[5]!.gain.value).toBeCloseTo(0.2)
+    expect(createdGains[6]!.gain.value).toBeCloseTo(0.8)
+    expect(createdGains[8]!.gain.value).toBe(1)
+    expect(createdGains[9]!.gain.value).toBe(0)
+    expect(getUserMedia).toHaveBeenCalledOnce()
+
+    setVoiceEffects({
+      reverbEnabled: false,
+      reverbStrength: 100,
+      muffleEnabled: false,
+      muffleStrength: 80,
+      radioEnabled: true,
+      radioStrength: 30,
+    })
+    expect(createdGains[2]!.gain.value).toBe(0)
+    expect(createdGains[3]!.gain.value).toBe(0)
+    expect(createdGains[5]!.gain.value).toBe(1)
+    expect(createdGains[6]!.gain.value).toBe(0)
+    expect(createdGains[8]!.gain.value).toBeCloseTo(0.7)
+    expect(createdGains[9]!.gain.value).toBeCloseTo(0.3)
     lease.release()
   })
 })
