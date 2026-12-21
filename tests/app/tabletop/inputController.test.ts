@@ -1043,4 +1043,41 @@ describe('tabletop input controller', () => {
     expect(openFrameContentEditor).toHaveBeenCalledWith('frame-1')
     controller.unbind()
   })
+
+  it('chains line ruler segments on Shift+click and keeps the line active after release', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    host.camera.zoom = 1
+    host.state.activeTool = 'ruler'
+    host.state.ruler.shape = 'line'
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 60, 50))
+    canvas.dispatch('pointermove', createPointerEvent(0, 70, 50))
+    expect(host.state.ruler.path?.stepCells).toBe(10)
+    canvas.dispatch('pointerup', createPointerEvent(0, 70, 50))
+    expect(host.state.ruler.active).toBe(true)
+
+    canvas.dispatch('pointerdown', {
+      ...createPointerEvent(0, 80, 50),
+      shiftKey: true,
+    })
+    expect(host.state.ruler.lineSegments).toHaveLength(1)
+    expect(host.state.ruler.lineSegments![0]!.path.stepCells).toBe(20)
+    expect(host.state.ruler.startWorld.x).toBe(30)
+    expect(host.state.ruler.path?.stepCells).toBe(0)
+    canvas.dispatch('pointermove', createPointerEvent(0, 90, 50))
+    expect(host.state.ruler.path?.stepCells).toBe(10)
+    canvas.dispatch('pointerup', createPointerEvent(0, 90, 50))
+    expect(host.state.ruler.active).toBe(true)
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 60, 50))
+    expect(host.state.ruler.lineSegments).toEqual([])
+    expect(host.state.ruler.path?.stepCells).toBe(0)
+    controller.unbind()
+  })
 })

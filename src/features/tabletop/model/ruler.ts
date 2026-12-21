@@ -11,9 +11,15 @@ import {
   worldToGridLocal,
 } from '@/features/tabletop/engine/ghostMove'
 
-export const RULER_CONE_ANGLES = [15, 30, 45, 60, 90, 120] as const
+export const RULER_CONE_ANGLES = [30, 45, 60, 90, 120] as const
 export type RulerConeAngle = (typeof RULER_CONE_ANGLES)[number]
 export type RulerShape = 'line' | 'circle' | `cone${RulerConeAngle}`
+
+export interface RulerLineSegment {
+  startWorld: Vec2
+  endWorld: Vec2
+  path: GhostPathPreview
+}
 
 export interface RulerState {
   active: boolean
@@ -23,6 +29,26 @@ export interface RulerState {
   screenX: number
   screenY: number
   path: GhostPathPreview | null
+  /** Зафиксированные Shift+click сегменты линии (для общего расстояния). */
+  lineSegments?: RulerLineSegment[]
+}
+
+export interface RulerLineTotals {
+  directCells: number
+  stepCells: number
+}
+
+/** Текущий сегмент + зафиксированные сегменты, в клетках. */
+export function getRulerLineTotals(ruler: Pick<RulerState, 'path' | 'lineSegments'>): RulerLineTotals {
+  const paths = (ruler.lineSegments ?? []).map(segment => segment.path)
+  if (ruler.path)
+    paths.push(ruler.path)
+  const directCells = paths.reduce((sum, path) => sum + path.directCells, 0)
+  const stepCells = paths.reduce((sum, path) => sum + path.stepCells, 0)
+  return {
+    directCells: Math.round(directCells * 10) / 10,
+    stepCells: Math.round(stepCells),
+  }
 }
 
 export function getRulerConeAngle(shape: RulerShape): number | null {

@@ -166,6 +166,7 @@ class TabletopApplication {
       screenX: 0,
       screenY: 0,
       path: null,
+      lineSegments: [],
     },
     peek: {
       targetSlotId: null,
@@ -307,22 +308,44 @@ class TabletopApplication {
     })
   }
 
+  resetRulerState() {
+    this.state.ruler.active = false
+    this.state.ruler.path = null
+    this.state.ruler.lineSegments = []
+  }
+
   setTabletopMode(mode: TabletopAppState['tabletopMode']) {
     this.state.tabletopMode = mode
     this.setActiveTool('hand')
-    this.state.ruler.active = false
-    this.state.ruler.path = null
+    this.resetRulerState()
   }
 
   toggleRulerTool() {
     if (this.state.activeTool === 'paint' || this.state.tabletopMode !== 'rpg')
       return
-    this.setActiveTool(this.state.activeTool === 'ruler'
-      ? 'hand'
-      : 'ruler')
+    if (this.state.activeTool === 'ruler') {
+      this.setActiveTool('hand')
+      return
+    }
+    this.resetRulerState()
+    this.setActiveTool('ruler')
+  }
+
+  setRulerShape(shape: TabletopAppState['ruler']['shape']) {
+    if (this.state.tabletopMode !== 'rpg' || this.state.activeTool === 'paint')
+      return
+    if (this.state.activeTool === 'ruler' && this.state.ruler.shape === shape) {
+      this.setActiveTool('hand')
+      return
+    }
+    this.state.ruler.shape = shape
+    this.resetRulerState()
+    this.setActiveTool('ruler')
   }
 
   setActiveTool(tool: TabletopAppState['activeTool']) {
+    if (this.state.activeTool === 'ruler' && tool !== 'ruler')
+      this.resetRulerState()
     this.state.activeTool = tool
     this.state.contextMenu.visible = false
     if (tool !== 'paint')
@@ -376,8 +399,7 @@ class TabletopApplication {
       return
     }
     if (this.state.ruler.active) {
-      this.state.ruler.active = false
-      this.state.ruler.path = null
+      this.resetRulerState()
       return
     }
     if (this.state.selectedIds.length > 0) {
@@ -1703,6 +1725,7 @@ class TabletopApplication {
         this.state.ruler.screenX,
         this.state.ruler.screenY,
         this.state.ruler.path,
+        this.state.ruler.lineSegments,
       ],
       () => { this.renderDirty = true },
     )
@@ -1870,14 +1893,25 @@ class TabletopApplication {
       )
     }
 
-    if (this.state.ruler.active && this.state.ruler.path) {
-      this.gfx.renderRulerOverlay(
-        session,
-        this.camera,
-        rect.width,
-        rect.height,
-        this.state.ruler.path,
-      )
+    if (this.state.ruler.active) {
+      for (const segment of this.state.ruler.lineSegments ?? []) {
+        this.gfx.renderRulerOverlay(
+          session,
+          this.camera,
+          rect.width,
+          rect.height,
+          segment.path,
+        )
+      }
+      if (this.state.ruler.path) {
+        this.gfx.renderRulerOverlay(
+          session,
+          this.camera,
+          rect.width,
+          rect.height,
+          this.state.ruler.path,
+        )
+      }
     }
     if (this.state.ghostMove.active) {
       const gm = this.state.ghostMove

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { computeGhostPath, gridLocalToWorld } from '@/features/tabletop/engine/ghostMove'
-import { computeRulerArea } from '@/features/tabletop/model/ruler'
+import { computeRulerArea, getRulerLineTotals, RULER_CONE_ANGLES } from '@/features/tabletop/model/ruler'
 import { makeSession } from './fixtures'
 
 describe('computeRulerArea', () => {
@@ -68,5 +68,35 @@ describe('computeRulerArea', () => {
     const area = computeRulerArea('circle', { x: 1, y: 1 }, { x: 1, y: 1 }, grid)
 
     expect(area.cells).toEqual([])
+  })
+
+  it('offers cone angles from 30 degrees without the removed 15-degree mode', () => {
+    expect(RULER_CONE_ANGLES).toEqual([30, 45, 60, 90, 120])
+  })
+
+  it('sums fixed line segments together with the current segment', () => {
+    const path = (directCells: number, stepCells: number) => ({
+      gridType: 'quad' as const,
+      rotation: 0,
+      cells: [],
+      directCells,
+      stepCells,
+    })
+    const totals = getRulerLineTotals({
+      path: path(2.5, 3),
+      lineSegments: [
+        {
+          startWorld: { x: 0, y: 0 },
+          endWorld: { x: 4, y: 0 },
+          path: path(4, 4),
+        },
+        {
+          startWorld: { x: 4, y: 0 },
+          endWorld: { x: 4, y: 5 },
+          path: path(5, 5),
+        },
+      ],
+    })
+    expect(totals).toEqual({ directCells: 11.5, stepCells: 12 })
   })
 })

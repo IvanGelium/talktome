@@ -604,6 +604,24 @@ export class TabletopInputController {
     return true
   }
 
+  private commitRulerLineSegment(world: Vec2): void {
+    const ruler = this.host.state.ruler
+    const session = this.host.state.session
+    if (!session || ruler.shape !== 'line')
+      return
+    const path = computeRulerArea('line', ruler.startWorld, world, session.grid)
+    if (path.directCells <= 0 && path.stepCells <= 0)
+      return
+    ruler.lineSegments = [
+      ...(ruler.lineSegments ?? []),
+      {
+        startWorld: { ...ruler.startWorld },
+        endWorld: { ...world },
+        path,
+      },
+    ]
+  }
+
   private onPointerDown = (e: PointerEvent) => {
     if (!this.canvas || !this.host.state.session)
       return
@@ -631,13 +649,21 @@ export class TabletopInputController {
 
     // 0. Линейка
     if (e.button === 0 && this.host.state.activeTool === 'ruler') {
-      this.host.state.ruler.active = true
-      this.host.state.ruler.startWorld = { ...world }
-      this.host.state.ruler.endWorld = { ...world }
-      this.host.state.ruler.screenX = screenX
-      this.host.state.ruler.screenY = screenY
-      this.host.state.ruler.path = computeRulerArea(
-        this.host.state.ruler.shape,
+      const ruler = this.host.state.ruler
+      const continueLine = ruler.shape === 'line' && ruler.active && e.shiftKey === true
+      if (continueLine) {
+        this.commitRulerLineSegment(world)
+      }
+      else {
+        ruler.lineSegments = []
+      }
+      ruler.active = true
+      ruler.startWorld = { ...world }
+      ruler.endWorld = { ...world }
+      ruler.screenX = screenX
+      ruler.screenY = screenY
+      ruler.path = computeRulerArea(
+        ruler.shape,
         world,
         world,
         this.host.state.session.grid,
@@ -1297,9 +1323,11 @@ export class TabletopInputController {
       return
     }
 
-    if (this.host.state.ruler.active) {
-      this.host.state.ruler.active = false
-      this.host.state.ruler.path = null
+    if (this.host.state.ruler.active && !this.isPanning) {
+      if (this.host.state.ruler.shape !== 'line') {
+        this.host.state.ruler.active = false
+        this.host.state.ruler.path = null
+      }
       this.canvas?.releasePointerCapture(e.pointerId)
       return
     }

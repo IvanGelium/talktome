@@ -7,6 +7,7 @@ import { TtApp } from '@/features/tabletop/engine/app'
 import { canInteractWithChip } from '@/features/tabletop/engine/sessionActions'
 import { heroChipDefaultPatch } from '@/features/tabletop/model/heroChips'
 import { getPlayerSlot, getPlayerSlotById } from '@/features/tabletop/model/playerSlots'
+import { getRulerLineTotals } from '@/features/tabletop/model/ruler'
 import { t } from '@/i18n'
 
 const menu = computed(() => TtApp.state.contextMenu)
@@ -124,6 +125,7 @@ const activeDistanceBadge = computed(() => {
       screenX: ghost.value.screenX,
       screenY: ghost.value.screenY,
       path: ghost.value.path,
+      lineTotals: null,
     }
   }
   if (ruler.value.active && ruler.value.path) {
@@ -131,6 +133,9 @@ const activeDistanceBadge = computed(() => {
       screenX: ruler.value.screenX,
       screenY: ruler.value.screenY,
       path: ruler.value.path,
+      lineTotals: ruler.value.shape === 'line'
+        ? getRulerLineTotals(ruler.value)
+        : null,
     }
   }
   return null
@@ -246,8 +251,12 @@ function toggleInspectedFieldLock(val: boolean) {
     class="ghost-badge"
     :style="{ left: `${activeDistanceBadge.screenX + 16}px`, top: `${activeDistanceBadge.screenY + 16}px` }"
   >
-    <span>{{ t('tabletop.straight') }} <b>{{ activeDistanceBadge.path.directCells }}</b> {{ t('tabletop.distance_cells') }}</span>
-    <span>{{ t('tabletop.by_grid') }} <b>{{ activeDistanceBadge.path.stepCells }}</b> {{ t('tabletop.distance_cells') }}</span>
+    <span>
+      {{ t('tabletop.straight') }} <b>{{ activeDistanceBadge.path.directCells }}</b> {{ t('tabletop.distance_cells') }}<template v-if="activeDistanceBadge.lineTotals"> (<b>{{ activeDistanceBadge.lineTotals.directCells }}</b>)</template>
+    </span>
+    <span>
+      {{ t('tabletop.by_grid') }} <b>{{ activeDistanceBadge.path.stepCells }}</b> {{ t('tabletop.distance_cells') }}<template v-if="activeDistanceBadge.lineTotals"> (<b>{{ activeDistanceBadge.lineTotals.stepCells }}</b>)</template>
+    </span>
   </div>
 
   <template v-if="menusVisible">

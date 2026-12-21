@@ -633,9 +633,9 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
       </button>
     </div>
 
-    <TabletopBattleTop v-if="TtApp.state.session && gameInterfaceVisible" />
-    <TabletopBattleHud v-if="TtApp.state.session && gameInterfaceVisible" />
-    <TabletopBattleDrawer v-if="TtApp.state.session && gameInterfaceVisible" />
+    <TabletopBattleTop v-if="TtApp.state.session && gameInterfaceVisible && TtApp.state.tabletopMode === 'rpg'" />
+    <TabletopBattleHud v-if="TtApp.state.session && gameInterfaceVisible && TtApp.state.tabletopMode === 'rpg'" />
+    <TabletopBattleDrawer v-if="TtApp.state.session && gameInterfaceVisible && TtApp.state.tabletopMode === 'rpg'" />
 
     <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.tabletopMode === 'rpg' && TtApp.state.activeTool !== 'paint'" />
 

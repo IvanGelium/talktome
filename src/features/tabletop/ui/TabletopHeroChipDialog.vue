@@ -179,10 +179,12 @@ async function save() {
           <span>{{ t('tabletop.hero_name') }}</span>
           <input v-model="draft.name" type="text" class="hero-form__input" maxlength="60" :placeholder="targetChip.name">
         </label>
+        <!-- Скорость пока скрыта в UI: поле heroSpeed остаётся в модели и сохраняется.
         <label class="hero-form__field">
           <span>{{ t('tabletop.hero_speed') }}</span>
           <input v-model.number="draft.speed" type="number" min="0" max="999" step="0.5" class="hero-form__input">
         </label>
+        -->
         <label class="hero-form__field">
           <span>{{ t('tabletop.hero_vision_bright') }}</span>
           <input v-model.number="draft.visionBright" type="number" min="0" max="999" step="0.5" class="hero-form__input">

@@ -1,61 +1,58 @@
 <script setup vapor lang="ts">
 import type { RulerShape } from '@/features/tabletop/model/ruler'
+import { computed } from 'vue'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { RULER_CONE_ANGLES } from '@/features/tabletop/model/ruler'
 import { t } from '@/i18n'
 
-function selectShape(shape: RulerShape) {
-  TtApp.state.ruler.shape = shape
-  if (TtApp.state.activeTool !== 'ruler')
-    TtApp.setActiveTool('ruler')
-  TtApp.state.contextMenu.visible = false
+const shapeOptions = computed<Array<{ shape: RulerShape, label: string, isAngle: boolean }>>(() => [
+  {
+    shape: 'line',
+    label: t('tabletop.line_beam'),
+    isAngle: false,
+  },
+  {
+    shape: 'circle',
+    label: t('tabletop.circle_radius'),
+    isAngle: false,
+  },
+  ...RULER_CONE_ANGLES.map(angle => ({
+    shape: `cone${angle}` as RulerShape,
+    label: `${angle}°`,
+    isAngle: true,
+  })),
+])
+
+function isShapeActive(shape: RulerShape): boolean {
+  return TtApp.state.activeTool === 'ruler' && TtApp.state.ruler.shape === shape
+}
+
+function toggleShape(shape: RulerShape) {
+  TtApp.setRulerShape(shape)
 }
 </script>
 
 <template>
-  <div class="ruler-toolbar" role="toolbar" :aria-label="t('tabletop.template_shape')" :class="{ 'has-battle': Boolean(TtApp.state.session?.battle) }" @pointerdown.stop>
-    <button
-      type="button"
-      class="ruler-toolbar__toggle"
-      :class="{ 'is-active': TtApp.state.activeTool === 'ruler' }"
-      :aria-pressed="TtApp.state.activeTool === 'ruler'"
-      @click="TtApp.toggleRulerTool()"
-    >
-      {{ t('tabletop.ruler') }}
-    </button>
-    <span class="ruler-toolbar__title">{{ t('tabletop.template_shape') }}</span>
-    <div class="ruler-toolbar__group">
+  <div
+    class="ruler-toolbar"
+    role="toolbar"
+    :aria-label="t('tabletop.ruler')"
+    :class="{ 'has-battle': Boolean(TtApp.state.session?.battle) }"
+    @pointerdown.stop
+  >
+    <span class="ruler-toolbar__title">{{ t('tabletop.ruler') }}</span>
+    <div class="ruler-toolbar__group" role="radiogroup" :aria-label="t('tabletop.ruler')">
       <button
+        v-for="option in shapeOptions"
+        :key="option.shape"
         type="button"
+        role="radio"
         class="ruler-toolbar__button"
-        :class="{ 'is-active': TtApp.state.ruler.shape === 'line' }"
-        :aria-pressed="TtApp.state.ruler.shape === 'line'"
-        @click="selectShape('line')"
+        :class="{ 'is-active': isShapeActive(option.shape), 'ruler-toolbar__angle': option.isAngle }"
+        :aria-checked="isShapeActive(option.shape)"
+        @click="toggleShape(option.shape)"
       >
-        {{ t('tabletop.line_beam') }}
-      </button>
-      <button
-        type="button"
-        class="ruler-toolbar__button"
-        :class="{ 'is-active': TtApp.state.ruler.shape === 'circle' }"
-        :aria-pressed="TtApp.state.ruler.shape === 'circle'"
-        @click="selectShape('circle')"
-      >
-        {{ t('tabletop.circle_radius') }}
-      </button>
-    </div>
-    <div class="ruler-toolbar__group ruler-toolbar__group--cones">
-      <span class="ruler-toolbar__label">{{ t('tabletop.cone_angle') }}</span>
-      <button
-        v-for="angle in RULER_CONE_ANGLES"
-        :key="angle"
-        type="button"
-        class="ruler-toolbar__button ruler-toolbar__angle"
-        :class="{ 'is-active': TtApp.state.ruler.shape === `cone${angle}` }"
-        :aria-pressed="TtApp.state.ruler.shape === `cone${angle}`"
-        @click="selectShape(`cone${angle}`)"
-      >
-        {{ angle }}°
+        {{ option.label }}
       </button>
     </div>
   </div>
@@ -96,30 +93,6 @@ function selectShape(shape: RulerShape) {
   opacity: 0.95;
 }
 
-.ruler-toolbar__toggle {
-  min-height: 27px;
-  padding: 4px 10px;
-  color: var(--tt-text);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-  background: transparent;
-  border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-sm);
-  cursor: pointer;
-}
-
-.ruler-toolbar__toggle:hover {
-  background: var(--tt-surface-hover);
-}
-
-.ruler-toolbar__toggle.is-active {
-  color: var(--tt-on-accent);
-  background: var(--tt-accent);
-  border-color: var(--tt-accent);
-}
-
 .ruler-toolbar__title {
   color: var(--tt-text);
   font-weight: 700;
@@ -131,16 +104,6 @@ function selectShape(shape: RulerShape) {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-}
-
-.ruler-toolbar__group--cones {
-  flex-wrap: wrap;
-}
-
-.ruler-toolbar__label {
-  margin-right: 2px;
-  color: var(--tt-text-secondary);
-  white-space: nowrap;
 }
 
 .ruler-toolbar__button {

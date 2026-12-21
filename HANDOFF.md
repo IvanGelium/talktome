@@ -247,6 +247,8 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   (instanceId фишки-владельца у фамильяра); копируются через
   `model/heroChips.ts:pickHeroChipFields` во все chip↔stack item↔hand переносы.
   `heroName` (отображаемое имя героя в бою; fallback — `name` фишки).
+  Поле скорости `heroSpeed` остаётся в модели, но его ввод временно закомментирован
+  в UI (`TabletopHeroChipDialog.vue`).
   Права: `canInteractWithChip` для героя проверяет владельца по
   `heroPlayerSlotId`, для фамильяра — владельца его hero-мастера через
   `masterId` (рекурсивно); не-владельцу и без `masterId` доступен только
@@ -272,7 +274,14 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   перезажигаются). Проекция мира в экран — `Camera2D.worldToScreen` (Y вниз).
 - Режимы стола: `tabletopMode` (1 — `party` «Пати-гейм», 3 — `rpg` «НРИ»), 2 — рисование.
   `TabletopModeSwitch.vue` — общий сегментный radiogroup всех трёх режимов в
-  постоянно видимом топбаре; `TabletopRulerToolbar` только в НРИ (не в пати),
+  постоянно видимом топбаре; `TabletopRulerToolbar` только в НРИ (не в пати):
+  лейбл «Линейка» + ряд форм-радио «Линия», «Круг», «30°…120°» (15° убран);
+  клик по активной форме выключает линейку, по другой — переключает.
+  Длина line-линейки в `RulerState.lineSegments` (зафиксированные Shift+click
+  сегменты) + текущий `path`; `getRulerLineTotals` считает сумму. Shift+click в
+  line-режиме фиксирует сегмент до клика и стартует новый от него, после pointerup
+  line-линейка остаётся активной; бейдж показывает текущее и `(всего)` для
+  прямого и сеточного расстояния; предыдущие сегменты рисуются вместе с текущим.
   с кнопкой-тогглом и формами; `gameInterfaceVisible = activeTool !== 'paint'`.
   В НРИ доступен батл-трекер (см. ниже); рисование подземелий и войсченджер —
   будущие расширения. HandTray перенесён вниз по центру (handle сверху, при
@@ -290,7 +299,7 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   (1..3600), `battle_end`. При переходе через последнего участника
   `completedRounds++` и `elapsedSeconds += roundSeconds`; номер хода —
   `completedRounds * len + currentIndex + 1`.
-  UI: `TabletopBattleTop.vue` — кнопка «Начать бой» по центру сверху (мастер) и
+  UI (только режим НРИ; в пати-гейм боевые компоненты скрыты): `TabletopBattleTop.vue` — кнопка «Начать бой» по центру сверху (мастер) и
   карусель 9 слотов с рамкой текущего хода и стрелками окна при >9; hover с
   портрета → `battleHoveredChipId`, hover с фишки → `battleHoveredStageChipId`
   (для любого, без permission-gate). `TabletopBattleHud.vue` — внизу справа:
