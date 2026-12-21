@@ -23,6 +23,15 @@ export function voiceEffectsOptionsFromProfile(
     muffleStrength: audio?.voiceMuffleStrength ?? 60,
     radioEnabled: audio?.voiceRadioEnabled === true,
     radioStrength: audio?.voiceRadioStrength ?? 60,
+    chorusEnabled: audio?.voiceChorusEnabled === true,
+    chorusStrength: audio?.voiceChorusStrength ?? 60,
+    ringModEnabled: audio?.voiceRingModEnabled === true,
+    ringModStrength: audio?.voiceRingModStrength ?? 60,
+    ringModFrequency: audio?.voiceRingModFrequency ?? 80,
+    telephoneEnabled: audio?.voiceTelephoneEnabled === true,
+    telephoneStrength: audio?.voiceTelephoneStrength ?? 60,
+    psychoEchoEnabled: audio?.voicePsychoEchoEnabled === true,
+    psychoEchoStrength: audio?.voicePsychoEchoStrength ?? 60,
   }
 }
 
@@ -44,5 +53,14 @@ export function microphoneOptionsFromProfile(
     voiceMuffleStrength: audio?.voiceMuffleStrength ?? 60,
     voiceRadioEnabled: audio?.voiceRadioEnabled ?? false,
     voiceRadioStrength: audio?.voiceRadioStrength ?? 60,
+    voiceChorusEnabled: audio?.voiceChorusEnabled ?? false,
+    voiceChorusStrength: audio?.voiceChorusStrength ?? 60,
+    voiceRingModEnabled: audio?.voiceRingModEnabled ?? false,
+    voiceRingModStrength: audio?.voiceRingModStrength ?? 60,
+    voiceRingModFrequency: audio?.voiceRingModFrequency ?? 80,
+    voiceTelephoneEnabled: audio?.voiceTelephoneEnabled ?? false,
+    voiceTelephoneStrength: audio?.voiceTelephoneStrength ?? 60,
+    voicePsychoEchoEnabled: audio?.voicePsychoEchoEnabled ?? false,
+    voicePsychoEchoStrength: audio?.voicePsychoEchoStrength ?? 60,
   }
 }

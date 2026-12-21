@@ -19,7 +19,36 @@ const muffleEnabled = ref(false)
 const muffleStrength = ref(60)
 const radioEnabled = ref(false)
 const radioStrength = ref(60)
-type EffectName = 'reverb' | 'muffle' | 'radio'
+const chorusEnabled = ref(false)
+const chorusStrength = ref(60)
+const ringModEnabled = ref(false)
+const ringModStrength = ref(60)
+const ringModFrequency = ref(80)
+const telephoneEnabled = ref(false)
+const telephoneStrength = ref(60)
+const psychoEchoEnabled = ref(false)
+const psychoEchoStrength = ref(60)
+type EffectName = 'reverb' | 'muffle' | 'radio' | 'chorus' | 'ringMod' | 'telephone' | 'psychoEcho'
+
+const effectEnabled = {
+  reverb: reverbEnabled,
+  muffle: muffleEnabled,
+  radio: radioEnabled,
+  chorus: chorusEnabled,
+  ringMod: ringModEnabled,
+  telephone: telephoneEnabled,
+  psychoEcho: psychoEchoEnabled,
+}
+
+const effectStrength = {
+  reverb: reverbStrength,
+  muffle: muffleStrength,
+  radio: radioStrength,
+  chorus: chorusStrength,
+  ringMod: ringModStrength,
+  telephone: telephoneStrength,
+  psychoEcho: psychoEchoStrength,
+}
 
 let applyTimer: ReturnType<typeof setTimeout> | null = null
 let applyChain: Promise<void> = Promise.resolve()
@@ -35,6 +64,15 @@ function readFromProfile() {
   muffleStrength.value = audio?.voiceMuffleStrength ?? 60
   radioEnabled.value = audio?.voiceRadioEnabled ?? false
   radioStrength.value = audio?.voiceRadioStrength ?? 60
+  chorusEnabled.value = audio?.voiceChorusEnabled ?? false
+  chorusStrength.value = audio?.voiceChorusStrength ?? 60
+  ringModEnabled.value = audio?.voiceRingModEnabled ?? false
+  ringModStrength.value = audio?.voiceRingModStrength ?? 60
+  ringModFrequency.value = audio?.voiceRingModFrequency ?? 80
+  telephoneEnabled.value = audio?.voiceTelephoneEnabled ?? false
+  telephoneStrength.value = audio?.voiceTelephoneStrength ?? 60
+  psychoEchoEnabled.value = audio?.voicePsychoEchoEnabled ?? false
+  psychoEchoStrength.value = audio?.voicePsychoEchoStrength ?? 60
 }
 
 watch(
@@ -48,6 +86,15 @@ watch(
     profile.value?.audio.voiceMuffleStrength,
     profile.value?.audio.voiceRadioEnabled,
     profile.value?.audio.voiceRadioStrength,
+    profile.value?.audio.voiceChorusEnabled,
+    profile.value?.audio.voiceChorusStrength,
+    profile.value?.audio.voiceRingModEnabled,
+    profile.value?.audio.voiceRingModStrength,
+    profile.value?.audio.voiceRingModFrequency,
+    profile.value?.audio.voiceTelephoneEnabled,
+    profile.value?.audio.voiceTelephoneStrength,
+    profile.value?.audio.voicePsychoEchoEnabled,
+    profile.value?.audio.voicePsychoEchoStrength,
   ] as const,
   readFromProfile,
   { immediate: true },
@@ -66,6 +113,15 @@ async function persistVoiceSettings(): Promise<void> {
     voiceMuffleStrength: muffleStrength.value,
     voiceRadioEnabled: radioEnabled.value,
     voiceRadioStrength: radioStrength.value,
+    voiceChorusEnabled: chorusEnabled.value,
+    voiceChorusStrength: chorusStrength.value,
+    voiceRingModEnabled: ringModEnabled.value,
+    voiceRingModStrength: ringModStrength.value,
+    voiceRingModFrequency: ringModFrequency.value,
+    voiceTelephoneEnabled: telephoneEnabled.value,
+    voiceTelephoneStrength: telephoneStrength.value,
+    voicePsychoEchoEnabled: psychoEchoEnabled.value,
+    voicePsychoEchoStrength: psychoEchoStrength.value,
   })
   await syncAudioSettings()
 }
@@ -105,28 +161,19 @@ function setFormant(value: number) {
 }
 
 function toggleEffect(effect: EffectName) {
-  if (effect === 'reverb')
-    reverbEnabled.value = !reverbEnabled.value
-  else if (effect === 'muffle')
-    muffleEnabled.value = !muffleEnabled.value
-  else
-    radioEnabled.value = !radioEnabled.value
+  effectEnabled[effect].value = !effectEnabled[effect].value
   enqueueApply(0)
 }
 
 function setEffectStrength(effect: EffectName, value: number) {
-  if (effect === 'reverb') {
-    reverbStrength.value = value
-    reverbEnabled.value = true
-  }
-  else if (effect === 'muffle') {
-    muffleStrength.value = value
-    muffleEnabled.value = true
-  }
-  else {
-    radioStrength.value = value
-    radioEnabled.value = true
-  }
+  effectStrength[effect].value = value
+  effectEnabled[effect].value = true
+  enqueueApply(120)
+}
+
+function setRingModFrequency(value: number) {
+  ringModFrequency.value = value
+  ringModEnabled.value = true
   enqueueApply(120)
 }
 
@@ -274,6 +321,99 @@ onUnmounted(flushApply)
             @update:model-value="setEffectStrength('radio', $event)"
           />
         </div>
+
+        <div class="voice__effect">
+          <button
+            type="button"
+            class="voice__mode"
+            :class="{ 'is-active': chorusEnabled }"
+            :aria-pressed="chorusEnabled"
+            @click="toggleEffect('chorus')"
+          >
+            {{ t('call.voice_effect_chorus') }}
+          </button>
+          <UiSlider
+            :model-value="chorusStrength"
+            :label="t('call.voice_effect_strength')"
+            :min="0"
+            :max="100"
+            :step="1"
+            unit="%"
+            @update:model-value="setEffectStrength('chorus', $event)"
+          />
+        </div>
+
+        <div class="voice__effect">
+          <button
+            type="button"
+            class="voice__mode"
+            :class="{ 'is-active': ringModEnabled }"
+            :aria-pressed="ringModEnabled"
+            @click="toggleEffect('ringMod')"
+          >
+            {{ t('call.voice_effect_ring_mod') }}
+          </button>
+          <UiSlider
+            :model-value="ringModStrength"
+            :label="t('call.voice_effect_strength')"
+            :min="0"
+            :max="100"
+            :step="1"
+            unit="%"
+            @update:model-value="setEffectStrength('ringMod', $event)"
+          />
+          <UiSlider
+            :model-value="ringModFrequency"
+            :label="t('call.voice_effect_ring_frequency')"
+            :min="30"
+            :max="300"
+            :step="1"
+            unit="Гц"
+            @update:model-value="setRingModFrequency"
+          />
+        </div>
+
+        <div class="voice__effect">
+          <button
+            type="button"
+            class="voice__mode"
+            :class="{ 'is-active': telephoneEnabled }"
+            :aria-pressed="telephoneEnabled"
+            @click="toggleEffect('telephone')"
+          >
+            {{ t('call.voice_effect_telephone') }}
+          </button>
+          <UiSlider
+            :model-value="telephoneStrength"
+            :label="t('call.voice_effect_strength')"
+            :min="0"
+            :max="100"
+            :step="1"
+            unit="%"
+            @update:model-value="setEffectStrength('telephone', $event)"
+          />
+        </div>
+
+        <div class="voice__effect">
+          <button
+            type="button"
+            class="voice__mode"
+            :class="{ 'is-active': psychoEchoEnabled }"
+            :aria-pressed="psychoEchoEnabled"
+            @click="toggleEffect('psychoEcho')"
+          >
+            {{ t('call.voice_effect_psycho_echo') }}
+          </button>
+          <UiSlider
+            :model-value="psychoEchoStrength"
+            :label="t('call.voice_effect_strength')"
+            :min="0"
+            :max="100"
+            :step="1"
+            unit="%"
+            @update:model-value="setEffectStrength('psychoEcho', $event)"
+          />
+        </div>
       </section>
 
       <p class="voice__note">
@@ -288,6 +428,9 @@ onUnmounted(flushApply)
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
+  max-height: 70dvh;
+  overflow-y: auto;
+  padding-right: var(--space-xs);
   color: var(--text-primary);
 }
 

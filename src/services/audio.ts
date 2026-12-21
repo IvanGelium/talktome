@@ -31,6 +31,15 @@ interface VoiceEffectsGraph {
   muffleWet: GainNode
   radioDry: GainNode
   radioWet: GainNode
+  chorusWet: GainNode
+  ringDry: GainNode
+  ringWet: GainNode
+  ringOscillator: OscillatorNode
+  telephoneDry: GainNode
+  telephoneWet: GainNode
+  psychoWet: GainNode
+  oscillators: OscillatorNode[]
+  sources: AudioBufferSourceNode[]
 }
 
 let voiceEffectsGraph: VoiceEffectsGraph | null = null
@@ -49,6 +58,15 @@ export interface MicrophoneOptions {
   voiceMuffleStrength?: number
   voiceRadioEnabled?: boolean
   voiceRadioStrength?: number
+  voiceChorusEnabled?: boolean
+  voiceChorusStrength?: number
+  voiceRingModEnabled?: boolean
+  voiceRingModStrength?: number
+  voiceRingModFrequency?: number
+  voiceTelephoneEnabled?: boolean
+  voiceTelephoneStrength?: number
+  voicePsychoEchoEnabled?: boolean
+  voicePsychoEchoStrength?: number
 }
 
 export interface VoiceChangerOptions {
@@ -64,6 +82,15 @@ export interface VoiceEffectsOptions {
   muffleStrength: number
   radioEnabled: boolean
   radioStrength: number
+  chorusEnabled: boolean
+  chorusStrength: number
+  ringModEnabled: boolean
+  ringModStrength: number
+  ringModFrequency: number
+  telephoneEnabled: boolean
+  telephoneStrength: number
+  psychoEchoEnabled: boolean
+  psychoEchoStrength: number
 }
 
 export interface MicrophoneLease {
@@ -103,6 +130,12 @@ function normalizeEffectStrength(value: number | undefined): number {
     : 60
 }
 
+function normalizeRingModFrequency(value: number | undefined): number {
+  return Number.isFinite(value)
+    ? Math.max(30, Math.min(300, value!))
+    : 80
+}
+
 function voiceEffectsOptionsFromMicrophoneOptions(options: MicrophoneOptions): VoiceEffectsOptions {
   return {
     reverbEnabled: options.voiceReverbEnabled === true,
@@ -111,6 +144,15 @@ function voiceEffectsOptionsFromMicrophoneOptions(options: MicrophoneOptions): V
     muffleStrength: normalizeEffectStrength(options.voiceMuffleStrength),
     radioEnabled: options.voiceRadioEnabled === true,
     radioStrength: normalizeEffectStrength(options.voiceRadioStrength),
+    chorusEnabled: options.voiceChorusEnabled === true,
+    chorusStrength: normalizeEffectStrength(options.voiceChorusStrength),
+    ringModEnabled: options.voiceRingModEnabled === true,
+    ringModStrength: normalizeEffectStrength(options.voiceRingModStrength),
+    ringModFrequency: normalizeRingModFrequency(options.voiceRingModFrequency),
+    telephoneEnabled: options.voiceTelephoneEnabled === true,
+    telephoneStrength: normalizeEffectStrength(options.voiceTelephoneStrength),
+    psychoEchoEnabled: options.voicePsychoEchoEnabled === true,
+    psychoEchoStrength: normalizeEffectStrength(options.voicePsychoEchoStrength),
   }
 }
 
@@ -128,14 +170,14 @@ function normalizeVoiceChangerOptions(options: VoiceChangerOptions): VoiceChange
   }
 }
 
-function createReverbImpulse(ctx: AudioContext): AudioBuffer {
-  const length = Math.floor(ctx.sampleRate * 1.8)
+function createReverbImpulse(ctx: AudioContext, seconds = 1.8, decay = 2.4): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * seconds)
   const impulse = ctx.createBuffer(1, length, ctx.sampleRate)
   const data = impulse.getChannelData(0)
   for (let i = 0; i < length; i++) {
     const t = i / length
     const attack = Math.min(1, i / (ctx.sampleRate * 0.008))
-    data[i] = (Math.random() * 2 - 1) * attack * (1 - t) ** 2.4
+    data[i] = (Math.random() * 2 - 1) * attack * (1 - t) ** decay
   }
   return impulse
 }
@@ -149,8 +191,39 @@ function createRadioCurve() {
   return curve
 }
 
+function createTelephoneCurve() {
+  const curve = new Float32Array(1024)
+  for (let i = 0; i < curve.length; i++) {
+    const x = (i * 2) / (curve.length - 1) - 1
+    curve[i] = Math.tanh(3 * x) / Math.tanh(3)
+  }
+  return curve
+}
+
+function createCrackleNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * 2)
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate)
+  const data = buffer.getChannelData(0)
+  let b0 = 0
+  let b1 = 0
+  let b2 = 0
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1
+    b0 = 0.99765 * b0 + white * 0.0990460
+    b1 = 0.96300 * b1 + white * 0.2965164
+    b2 = 0.57000 * b2 + white * 1.0526913
+    let sample = (b0 + b1 + b2 + white * 0.1848) * 0.18
+    if (Math.random() < 0.00012)
+      sample += (Math.random() * 2 - 1) * 0.5
+    data[i] = sample
+  }
+  return buffer
+}
+
 function createVoiceEffectsGraph(ctx: AudioContext, input: AudioNode): VoiceEffectsGraph {
   const nodes: AudioNode[] = []
+  const oscillators: OscillatorNode[] = []
+  const sources: AudioBufferSourceNode[] = []
   const track = <T extends AudioNode>(node: T): T => {
     nodes.push(node)
     return node
@@ -226,21 +299,158 @@ function createVoiceEffectsGraph(ctx: AudioContext, input: AudioNode): VoiceEffe
   radioShaper.connect(radioWet)
   radioWet.connect(radioOut)
 
+  // Хорус / удвоение: три параллельных delay с медленными LFO (±3 мс).
+  const chorusOut = track(ctx.createGain())
+  const chorusWet = track(ctx.createGain())
+  chorusWet.gain.value = 0
+  radioOut.connect(chorusOut)
+  radioOut.connect(chorusWet)
+  const chorusVoices = [
+    { delay: 0.015, rate: 0.55 },
+    { delay: 0.025, rate: 0.8 },
+    { delay: 0.035, rate: 1.15 },
+  ]
+  for (const voice of chorusVoices) {
+    const delay = track(ctx.createDelay(0.08))
+    delay.delayTime.value = voice.delay
+    const voiceGain = track(ctx.createGain())
+    voiceGain.gain.value = 0.34
+    chorusWet.connect(delay)
+    delay.connect(voiceGain)
+    voiceGain.connect(chorusOut)
+    const lfo = track(ctx.createOscillator())
+    lfo.type = 'sine'
+    lfo.frequency.value = voice.rate
+    const depth = track(ctx.createGain())
+    depth.gain.value = 0.003
+    lfo.connect(depth)
+    depth.connect(delay.delayTime)
+    lfo.start()
+    oscillators.push(lfo)
+  }
+
+  // Ринг-модулятор: синус 30–300 Гц в AudioParam.gain.
+  const ringOut = track(ctx.createGain())
+  const ringDry = track(ctx.createGain())
+  const ringWet = track(ctx.createGain())
+  ringDry.gain.value = 1
+  ringWet.gain.value = 0
+  const ringModulator = track(ctx.createGain())
+  ringModulator.gain.value = 0
+  const ringOscillator = track(ctx.createOscillator())
+  ringOscillator.type = 'sine'
+  ringOscillator.frequency.value = 80
+  chorusOut.connect(ringDry)
+  ringDry.connect(ringOut)
+  chorusOut.connect(ringModulator)
+  ringModulator.connect(ringWet)
+  ringWet.connect(ringOut)
+  ringOscillator.connect(ringModulator.gain)
+  ringOscillator.start()
+  oscillators.push(ringOscillator)
+
+  // Телефон / граммофон: bandpass 1200 Q2.5, мягкая сатурация и лёгкий шум.
+  const telephoneOut = track(ctx.createGain())
+  const telephoneDry = track(ctx.createGain())
+  const telephoneWet = track(ctx.createGain())
+  telephoneDry.gain.value = 1
+  telephoneWet.gain.value = 0
+  const telephoneBandpass = track(ctx.createBiquadFilter())
+  telephoneBandpass.type = 'bandpass'
+  telephoneBandpass.frequency.value = 1200
+  telephoneBandpass.Q.value = 2.5
+  const telephoneShaper = track(ctx.createWaveShaper())
+  telephoneShaper.curve = createTelephoneCurve()
+  telephoneShaper.oversample = '2x'
+  const telephoneMakeup = track(ctx.createGain())
+  telephoneMakeup.gain.value = 0.35
+  ringOut.connect(telephoneDry)
+  telephoneDry.connect(telephoneOut)
+  ringOut.connect(telephoneBandpass)
+  telephoneBandpass.connect(telephoneShaper)
+  telephoneShaper.connect(telephoneMakeup)
+  telephoneMakeup.connect(telephoneWet)
+  telephoneWet.connect(telephoneOut)
+  const telephoneNoiseSource = track(ctx.createBufferSource())
+  telephoneNoiseSource.buffer = createCrackleNoiseBuffer(ctx)
+  telephoneNoiseSource.loop = true
+  const telephoneNoiseGain = track(ctx.createGain())
+  telephoneNoiseGain.gain.value = 0.006
+  telephoneNoiseSource.connect(telephoneNoiseGain)
+  telephoneNoiseGain.connect(telephoneWet)
+  telephoneNoiseSource.start()
+  sources.push(telephoneNoiseSource)
+
+  // Психо-эхо: обрезанная полоса → качающийся паннер → delay 150 мс → длинный реверб.
+  const psychoOut = track(ctx.createGain())
+  const psychoWet = track(ctx.createGain())
+  psychoWet.gain.value = 0
+  const psychoHighpass = track(ctx.createBiquadFilter())
+  psychoHighpass.type = 'highpass'
+  psychoHighpass.frequency.value = 300
+  const psychoLowpass = track(ctx.createBiquadFilter())
+  psychoLowpass.type = 'lowpass'
+  psychoLowpass.frequency.value = 3000
+  const psychoPanner = track(ctx.createStereoPanner())
+  psychoPanner.pan.value = 0
+  const psychoDelay = track(ctx.createDelay(1))
+  psychoDelay.delayTime.value = 0.15
+  const psychoConvolver = track(ctx.createConvolver())
+  psychoConvolver.buffer = createReverbImpulse(ctx, 3.2, 1.7)
+  const psychoPanLfo = track(ctx.createOscillator())
+  psychoPanLfo.type = 'sine'
+  psychoPanLfo.frequency.value = 0.25
+  const psychoPanDepth = track(ctx.createGain())
+  psychoPanDepth.gain.value = 0.8
+  telephoneOut.connect(psychoOut)
+  telephoneOut.connect(psychoWet)
+  psychoWet.connect(psychoHighpass)
+  psychoHighpass.connect(psychoLowpass)
+  psychoLowpass.connect(psychoPanner)
+  psychoPanner.connect(psychoDelay)
+  psychoDelay.connect(psychoConvolver)
+  psychoConvolver.connect(psychoOut)
+  psychoPanLfo.connect(psychoPanDepth)
+  psychoPanDepth.connect(psychoPanner.pan)
+  psychoPanLfo.start()
+  oscillators.push(psychoPanLfo)
+
   return {
     nodes,
-    output: radioOut,
+    output: psychoOut,
     reverbSend,
     reverbWet,
     muffleDry,
     muffleWet,
     radioDry,
     radioWet,
+    chorusWet,
+    ringDry,
+    ringWet,
+    ringOscillator,
+    telephoneDry,
+    telephoneWet,
+    psychoWet,
+    oscillators,
+    sources,
   }
 }
 
 function disposeVoiceEffectsGraph(): void {
   if (!voiceEffectsGraph)
     return
+  for (const source of voiceEffectsGraph.sources) {
+    try {
+      source.stop()
+    }
+    catch {}
+  }
+  for (const oscillator of voiceEffectsGraph.oscillators) {
+    try {
+      oscillator.stop()
+    }
+    catch {}
+  }
   for (const node of voiceEffectsGraph.nodes) {
     try {
       node.disconnect()
@@ -284,6 +494,21 @@ export function setVoiceEffects(options: VoiceEffectsOptions): void {
   setGainSmooth(graph.muffleWet.gain, muffle)
   setGainSmooth(graph.radioDry.gain, 1 - radio)
   setGainSmooth(graph.radioWet.gain, radio)
+
+  const chorus = effectMixAmount(options.chorusStrength, options.chorusEnabled)
+  setGainSmooth(graph.chorusWet.gain, chorus * 0.55)
+
+  const ring = effectMixAmount(options.ringModStrength, options.ringModEnabled)
+  setGainSmooth(graph.ringDry.gain, 1 - ring)
+  setGainSmooth(graph.ringWet.gain, ring)
+  setGainSmooth(graph.ringOscillator.frequency, Math.max(30, Math.min(300, options.ringModFrequency)))
+
+  const telephone = effectMixAmount(options.telephoneStrength, options.telephoneEnabled)
+  setGainSmooth(graph.telephoneDry.gain, 1 - telephone)
+  setGainSmooth(graph.telephoneWet.gain, telephone)
+
+  const psycho = effectMixAmount(options.psychoEchoStrength, options.psychoEchoEnabled)
+  setGainSmooth(graph.psychoWet.gain, psycho * 0.4)
 }
 
 /**

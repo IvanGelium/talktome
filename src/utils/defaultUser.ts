@@ -95,6 +95,15 @@ export function generateDefaultProfile(cryptoUserId: string): UserProfile {
       voiceMuffleStrength: 60,
       voiceRadioEnabled: false,
       voiceRadioStrength: 60,
+      voiceChorusEnabled: false,
+      voiceChorusStrength: 60,
+      voiceRingModEnabled: false,
+      voiceRingModStrength: 60,
+      voiceRingModFrequency: 80,
+      voiceTelephoneEnabled: false,
+      voiceTelephoneStrength: 60,
+      voicePsychoEchoEnabled: false,
+      voicePsychoEchoStrength: 60,
     },
   }
 }

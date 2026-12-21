@@ -1147,6 +1147,11 @@
     "watchparty.error_loading_youtube_api_script": "Error loading YouTube API script",
     "watchparty.youtube_api_loading_timeout": "YouTube API loading timeout",
     "watchparty.youtube_video_id": "YouTube video ({id})",
-    "call.voice_changed": "Changed voice"
+    "call.voice_changed": "Changed voice",
+    "call.voice_effect_chorus": "Chorus · doubling",
+    "call.voice_effect_ring_mod": "Ring modulator",
+    "call.voice_effect_ring_frequency": "Frequency",
+    "call.voice_effect_telephone": "Telephone · gramophone",
+    "call.voice_effect_psycho_echo": "Psycho echo · telepathy"
   }
 }

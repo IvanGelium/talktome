@@ -72,6 +72,10 @@ let createdGains: any[] = []
 let createdConvolvers: any[] = []
 let createdWaveShapers: any[] = []
 let createdBuffers: any[] = []
+let createdDelays: any[] = []
+let createdOscillators: any[] = []
+let createdPanners: any[] = []
+let createdBufferSources: any[] = []
 const getUserMedia = vi.fn(async () => {
   const stream = new FakeStream()
   createdStreams.push(stream)
@@ -157,6 +161,48 @@ class FakeAudioContext {
     return shaper
   })
 
+  createDelay = vi.fn((_maxDelayTime?: number) => {
+    const delay = {
+      ...fakeNode(),
+      delayTime: { value: 0 },
+    }
+    createdDelays.push(delay)
+    return delay
+  })
+
+  createOscillator = vi.fn(() => {
+    const oscillator = {
+      ...fakeNode(),
+      type: 'sine',
+      frequency: { value: 0 },
+      start: vi.fn(),
+      stop: vi.fn(),
+    }
+    createdOscillators.push(oscillator)
+    return oscillator
+  })
+
+  createStereoPanner = vi.fn(() => {
+    const panner = {
+      ...fakeNode(),
+      pan: { value: 0 },
+    }
+    createdPanners.push(panner)
+    return panner
+  })
+
+  createBufferSource = vi.fn(() => {
+    const source = {
+      ...fakeNode(),
+      buffer: null,
+      loop: false,
+      start: vi.fn(),
+      stop: vi.fn(),
+    }
+    createdBufferSources.push(source)
+    return source
+  })
+
   createDynamicsCompressor = vi.fn(() => ({
     ...fakeNode(),
     threshold: { value: 0 },
@@ -174,6 +220,10 @@ beforeEach(() => {
   createdConvolvers = []
   createdWaveShapers = []
   createdBuffers = []
+  createdDelays = []
+  createdOscillators = []
+  createdPanners = []
+  createdBufferSources = []
   stretchMock.factory.mockClear()
   stretchMock.nodes.length = 0
   getUserMedia.mockClear()
@@ -367,6 +417,15 @@ describe('voice effects', () => {
       muffleStrength: 80,
       radioEnabled: false,
       radioStrength: 70,
+      chorusEnabled: false,
+      chorusStrength: 60,
+      ringModEnabled: false,
+      ringModStrength: 60,
+      ringModFrequency: 80,
+      telephoneEnabled: false,
+      telephoneStrength: 60,
+      psychoEchoEnabled: false,
+      psychoEchoStrength: 60,
     })
 
     expect(createdGains[2]!.gain.value).toBe(1)
@@ -384,6 +443,15 @@ describe('voice effects', () => {
       muffleStrength: 80,
       radioEnabled: true,
       radioStrength: 30,
+      chorusEnabled: false,
+      chorusStrength: 60,
+      ringModEnabled: false,
+      ringModStrength: 60,
+      ringModFrequency: 80,
+      telephoneEnabled: false,
+      telephoneStrength: 60,
+      psychoEchoEnabled: false,
+      psychoEchoStrength: 60,
     })
     expect(createdGains[2]!.gain.value).toBe(0)
     expect(createdGains[3]!.gain.value).toBe(0)
@@ -391,6 +459,80 @@ describe('voice effects', () => {
     expect(createdGains[6]!.gain.value).toBe(0)
     expect(createdGains[8]!.gain.value).toBeCloseTo(0.7)
     expect(createdGains[9]!.gain.value).toBeCloseTo(0.3)
+    lease.release()
+  })
+})
+
+describe('extra voice effects', () => {
+  it('wires chorus, ring modulator, telephone and psycho echo', async () => {
+    const lease = await acquireMicrophone({
+      useRnnoise: false,
+      voiceChorusEnabled: true,
+      voiceChorusStrength: 80,
+      voiceRingModEnabled: true,
+      voiceRingModStrength: 50,
+      voiceRingModFrequency: 120,
+      voiceTelephoneEnabled: true,
+      voiceTelephoneStrength: 40,
+      voicePsychoEchoEnabled: true,
+      voicePsychoEchoStrength: 60,
+    })
+
+    expect(createdGains[13]!.gain.value).toBeCloseTo(0.44)
+    expect(createdGains[21]!.gain.value).toBeCloseTo(0.5)
+    expect(createdGains[22]!.gain.value).toBeCloseTo(0.5)
+    expect(createdGains[25]!.gain.value).toBeCloseTo(0.6)
+    expect(createdGains[26]!.gain.value).toBeCloseTo(0.4)
+    expect(createdGains[30]!.gain.value).toBeCloseTo(0.24)
+    expect(createdOscillators[3]!.frequency.value).toBe(120)
+    expect(createdOscillators).toHaveLength(5)
+    expect(createdOscillators.every(oscillator => oscillator.start.mock.calls.length === 1)).toBe(true)
+
+    expect(createdDelays.map(delay => delay.delayTime.value)).toEqual([0.015, 0.025, 0.035, 0.15])
+    expect(createdPanners[0]!.pan.value).toBe(0)
+    expect(createdPanners[0]!.pan).toBeDefined()
+    const bandpass = createdBiquads.find(biquad => biquad.type === 'bandpass')
+    expect(bandpass).toMatchObject({
+      frequency: { value: 1200 },
+      Q: { value: 2.5 },
+    })
+    expect(createdBufferSources[0]!.loop).toBe(true)
+    expect(createdBufferSources[0]!.buffer).toBe(createdBuffers[1])
+    expect(createdBufferSources[0]!.start).toHaveBeenCalled()
+
+    lease.release()
+    expect(createdOscillators.every(oscillator => oscillator.stop.mock.calls.length === 1)).toBe(true)
+    expect(createdBufferSources[0]!.stop).toHaveBeenCalled()
+  })
+
+  it('updates ring frequency and new effect strengths without rebuilding the microphone', async () => {
+    const lease = await acquireMicrophone({ useRnnoise: false })
+    setVoiceEffects({
+      reverbEnabled: false,
+      reverbStrength: 60,
+      muffleEnabled: false,
+      muffleStrength: 60,
+      radioEnabled: false,
+      radioStrength: 60,
+      chorusEnabled: true,
+      chorusStrength: 100,
+      ringModEnabled: true,
+      ringModStrength: 100,
+      ringModFrequency: 300,
+      telephoneEnabled: true,
+      telephoneStrength: 100,
+      psychoEchoEnabled: true,
+      psychoEchoStrength: 100,
+    })
+
+    expect(createdGains[13]!.gain.value).toBeCloseTo(0.55)
+    expect(createdGains[21]!.gain.value).toBe(0)
+    expect(createdGains[22]!.gain.value).toBe(1)
+    expect(createdGains[25]!.gain.value).toBe(0)
+    expect(createdGains[26]!.gain.value).toBe(1)
+    expect(createdGains[30]!.gain.value).toBeCloseTo(0.4)
+    expect(createdOscillators[3]!.frequency.value).toBe(300)
+    expect(getUserMedia).toHaveBeenCalledOnce()
     lease.release()
   })
 })

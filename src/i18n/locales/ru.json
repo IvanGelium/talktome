@@ -1151,6 +1151,11 @@
     "watchparty.error_loading_youtube_api_script": "Ошибка загрузки скрипта YouTube API",
     "watchparty.youtube_api_loading_timeout": "Таймаут загрузки YouTube API",
     "watchparty.youtube_video_id": "YouTube видео ({id})",
-    "call.voice_changed": "Изменённый голос"
+    "call.voice_changed": "Изменённый голос",
+    "call.voice_effect_chorus": "Хорус · удвоение",
+    "call.voice_effect_ring_mod": "Ринг-модулятор",
+    "call.voice_effect_ring_frequency": "Частота",
+    "call.voice_effect_telephone": "Телефон · граммофон",
+    "call.voice_effect_psycho_echo": "Психо-эхо · телепатия"
   }
 }

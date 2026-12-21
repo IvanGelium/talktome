@@ -619,18 +619,24 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   `normalizeUserProfile` подхватывает их для старых профилей. UI:
   `src/features/call/ui/VoiceChangerModal.vue` (кнопка «Войс-ченджер» в футере `CallView`);
   два режима «Обычный голос» / «Изменённый голос» + слайдеры тона/форманта.
-  Доп. эффекты: `voiceReverbEnabled/Strength`, `voiceMuffleEnabled/Strength`,
-  `voiceRadioEnabled/Strength` (0..100, дефолт 60); UI-секция «Эффекты» с тремя флагами и
-  ползунками силы.
+  Доп. эффекты: reverb, muffle, radio, chorus, ring-mod, telephone, psycho echo — у каждого
+  поля `voice…Enabled` / `voice…Strength` (0..100, дефолт 60), у `voiceRingModFrequency`
+  диапазон 30..300 Гц (дефолт 80); UI-секция «Эффекты» с флагами и ползунками силы.
 - Тракт: mic source → RNNoise → highpass → [Signalsmith Stretch | bypassGain] → gain →
   **voiceEffectsGraph** → compressor → analyser + MediaStreamDestination; soundpad
   по-прежнему подмешивается в destination. Эффект-цепочка (все узлы создаются на графе):
   reverb (Convolver с 1.8 с синтетическим импульсом, dry + wet≤55%), muffle/бочка
   (lowpass 700 Гц + peaking 320 Гц +6 дБ), radio (HP 320, LP 3200, peaking 1800 +4 дБ,
-  WaveShaper tanh, oversample 2x). Каждая стадия имеет dry/wet gain; сила — это смесь
-  0..100%, reverb только добавляется к dry (dry не уменьшается). `setVoiceEffects()` плавно обновляет
-  gain-параметры; вызывается из `syncAudioSettings`; `buildMicrophoneGraph` читает те же
-  поля из `MicrophoneOptions`. При выключенных флагах dry=1/wet=0.
+  WaveShaper tanh, oversample 2x). Далее: chorus/удвоение — 3 delay 15/25/35 мс с LFO
+  0.55/0.8/1.15 Гц и глубиной ±3 мс (wet ≤55% добавляется к dry); ring-mod — sine 30..300 Гц
+  в AudioParam.gain (dry/wet 0..100%); telephone/граммофон — bandpass 1200 Гц Q2.5,
+  tanh-сатурация, лёгкий розовый шум-потрескивание (noise gain 0.006), dry/wet; psycho echo —
+  HP300/LP3000 → StereoPanner (LFO 0.25 Гц ±0.8) → delay 150 мс → convolver 3.2 с (dry + wet
+  ≤40%). Каждая стадия имеет dry/wet gain; сила — это смесь 0..100%; reverb/chorus/psycho
+  добавляются к dry. `setVoiceEffects()` плавно обновляет gain-параметры; вызывается из
+  `syncAudioSettings`; `buildMicrophoneGraph` читает те же поля из `MicrophoneOptions`.
+  При выключенных флагах dry=1/wet=0. Осцилляторы и buffer sources стартуют при сборке графа
+  и останавливаются в dispose.
   Stretch создаётся строго mono: `numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1],
   channelCount:1, channelCountMode:'explicit'`; сразу `configure({blockMs:40, intervalMs:10,
   splitComputation:true})`. `schedule()` получает `output: audioContext.currentTime + latency()`,
@@ -647,7 +653,8 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
 - Тесты: `tests/call/audioSession.test.ts` (ленивая загрузка, mono-опции, configure 40/10/split,
   bypassGain 1/0 без разрыва bypass-провода, освобождение/пересоздание ноды, schedule
   output=currentTime+latency, отсутствие rebuild микрофона при смене тона, а также
-  начальные/живые dry-wet параметры reverb/muffle/radio и освобождение эффект-узлов).
+  начальные/живые dry-wet параметры reverb/muffle/radio и освобождение эффект-узлов;
+  отдельные тесты на chorus/ring/telephone/psycho, частоту ринга и остановку LFO/шума).
   Production-проверка:
   `vite build` выносит `SignalsmithStretch-*.js` отдельным ~99 КБ
   lazy-чанком; в обычном Chrome через `vite preview` (headless Chrome не запускает AudioWorklet)

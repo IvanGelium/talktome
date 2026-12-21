@@ -16,6 +16,15 @@ export interface AudioSettings {
   voiceMuffleStrength: number // 0..100 (%)
   voiceRadioEnabled: boolean
   voiceRadioStrength: number // 0..100 (%)
+  voiceChorusEnabled: boolean
+  voiceChorusStrength: number // 0..100 (%)
+  voiceRingModEnabled: boolean
+  voiceRingModStrength: number // 0..100 (%)
+  voiceRingModFrequency: number // 30..300 (Hz)
+  voiceTelephoneEnabled: boolean
+  voiceTelephoneStrength: number // 0..100 (%)
+  voicePsychoEchoEnabled: boolean
+  voicePsychoEchoStrength: number // 0..100 (%)
   soundpadVolume: number // 0..100 (%)
   sfxVolume: number // 0..100 (%), громкость звуков интерфейса/игр
 }
