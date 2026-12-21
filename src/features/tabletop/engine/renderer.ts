@@ -31,6 +31,7 @@ const MATERIAL_GLOSSY_PAPER = 2
 const MATERIAL_PLASTIC = 3
 const MATERIAL_FIELD = 4
 const MATERIAL_TABLE = 5
+const SURFACE_CORNER_RADIUS = 0.28
 const TABLE_BEVEL_WIDTH = 0.4
 const TABLE_BEVEL_STRENGTH = 2.0
 const TABLE_BEVEL_DARKEN = 0.28
@@ -210,6 +211,8 @@ precision highp float;
 in vec2 v_uv;
 uniform vec4 u_color;
 uniform int u_shape; // 0 = прямоугольник, 1 = правильный гексагон (pointy-top)
+uniform vec2 u_rectSize;
+uniform float u_cornerRadius;
 out vec4 outColor;
 
 void main() {
@@ -219,7 +222,17 @@ void main() {
     float dist = max(dot(p, normalize(vec2(1.0, 1.7320508))), p.x);
     if (dist > 0.5) discard;
   }
-  outColor = u_color;
+  float alpha = u_color.a;
+  if (u_shape == 0 && u_cornerRadius > 0.0) {
+    vec2 halfSize = u_rectSize * 0.5;
+    float radius = min(u_cornerRadius, min(halfSize.x, halfSize.y));
+    vec2 q = abs((v_uv - 0.5) * u_rectSize) - (halfSize - vec2(radius));
+    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float aa = max(fwidth(dist), 0.0001);
+    alpha *= 1.0 - smoothstep(-aa, aa, dist);
+    if (alpha <= 0.001) discard;
+  }
+  outColor = vec4(u_color.rgb, alpha);
 }
 `
 
@@ -304,6 +317,7 @@ uniform float u_lightHeights[3];
 uniform float u_lightPowers[3];
 uniform float u_ambient;
 uniform vec3 u_ambientColor;
+uniform float u_cornerRadius;
 uniform float u_exposure;
 uniform vec2 u_worldSize;
 
@@ -326,6 +340,22 @@ void surfaceMaterial(int material, out float roughness, out float specular, out 
 
 float tableBevelHardness(int material, float value) {
   return material == MATERIAL_TABLE ? pow(value, 2.2) : value;
+}
+
+// Signed distance до скруглённого прямоугольника и его внешняя нормаль в локальных осях.
+float roundedRectSdf(vec2 p, vec2 halfSize, float radius) {
+  radius = min(max(radius, 0.0), min(halfSize.x, halfSize.y));
+  vec2 q = abs(p) - (halfSize - vec2(radius));
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+vec2 roundedRectOutwardNormal(vec2 p, vec2 halfSize, float radius) {
+  radius = min(max(radius, 0.0), min(halfSize.x, halfSize.y));
+  vec2 q = abs(p) - (halfSize - vec2(radius));
+  vec2 s = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+  if (q.x > 0.0 || q.y > 0.0)
+    return normalize(max(q, vec2(0.0)) * s);
+  return q.x > q.y ? vec2(s.x, 0.0) : vec2(0.0, s.y);
 }
 
 // Лёгкое приближение PBR: GGX-распределение + Schlick-GGX геометрия + Fresnel.
@@ -429,6 +459,7 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask, float
 
 const BACKGROUND_GLSL = `
 uniform vec2 u_worldSize;
+uniform float u_tableCornerRadius;
 uniform vec3 u_outColor;
 uniform float u_ambient;
 uniform vec3 u_ambientColor;
@@ -450,11 +481,20 @@ const float BACKGROUND_SHADOW_SOFTNESS = 1.8;
 const float BACKGROUND_TABLE_HEIGHT = 4.0;
 const float BACKGROUND_FLOOR_GAIN = 4.0;
 
+float backgroundRoundedRectSdf(vec2 p, vec2 halfSize, float radius) {
+  radius = min(max(radius, 0.0), min(halfSize.x, halfSize.y));
+  vec2 q = abs(p) - (halfSize - vec2(radius));
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
 // Пол комнаты: ambient с контактным AO + прямой свет ламп. Стол — приподнятая
 // плоскость, поэтому каждая лампа отбрасывает от него мягкую растянутую тень.
 vec3 backgroundWorldColor(vec2 worldPos) {
-  vec2 outside = max(max(-worldPos, worldPos - u_worldSize), vec2(0.0));
-  float outsideDist = length(outside);
+  float tableRadius = min(max(u_tableCornerRadius, 0.0), min(u_worldSize.x, u_worldSize.y) * 0.5);
+  float outsideDist = max(
+    backgroundRoundedRectSdf(worldPos - u_worldSize * 0.5, u_worldSize * 0.5, tableRadius),
+    0.0
+  );
   float ao = smoothstep(0.0, BACKGROUND_AO_WIDTH, outsideDist);
   float ambientLevel = 0.8 + 0.2 * clamp(u_ambient, 0.0, 1.0);
   vec3 base = u_outColor * u_ambientColor * mix(BACKGROUND_DARK, 1.0, ao) * ambientLevel;
@@ -569,6 +609,17 @@ void main() {
   }
   if (alpha <= 0.001) discard;
 
+  if (u_bevelMode == 2 && u_cornerRadius > 0.0) {
+    float cornerDist = roundedRectSdf(
+      (v_uv - 0.5) * u_rectSize,
+      u_rectSize * 0.5,
+      u_cornerRadius
+    );
+    float aa = max(fwidth(cornerDist), 0.0001);
+    alpha *= 1.0 - smoothstep(-aa, aa, cornerDist);
+    if (alpha <= 0.001) discard;
+  }
+
   vec3 n = vec3(0.0, 0.0, 1.0);
   float edgeShade = 0.0;
   if (u_bevelMode == 1) {
@@ -582,15 +633,18 @@ void main() {
     edgeShade = clamp(length(slope), 0.0, 1.0);
     n = normalize(vec3(slope * u_bevelStrength, 1.0));
   } else if (u_bevelMode == 2) {
-    vec2 edge = min(v_uv, 1.0 - v_uv) * u_rectSize;
-    float bx = tableBevelHardness(u_material, 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x));
-    float by = tableBevelHardness(u_material, 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y));
-    vec2 tilt = vec2(
-      (v_uv.x < 0.5 ? -1.0 : 1.0) * bx,
-      (v_uv.y < 0.5 ? -1.0 : 1.0) * by
-    );
-    edgeShade = max(bx, by);
-    n = normalize(vec3(tilt * u_bevelStrength, 1.0));
+    vec2 halfSize = u_rectSize * 0.5;
+    vec2 localPos = (v_uv - 0.5) * u_rectSize;
+    float depth = -roundedRectSdf(localPos, halfSize, u_cornerRadius);
+    if (depth > 0.0) {
+      float bevel = tableBevelHardness(
+        u_material,
+        1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), depth)
+      );
+      vec2 outward = roundedRectOutwardNormal(localPos, halfSize, u_cornerRadius);
+      edgeShade = bevel;
+      n = normalize(vec3(-outward * bevel * u_bevelStrength, 1.0));
+    }
   }
 
   float stampMask = 0.0;
@@ -623,21 +677,36 @@ ${SURFACE_LIGHT_GLSL}
 out vec4 outColor;
 
 void main() {
+  float alpha = u_color.a;
+  if (u_bevelMode == 2 && u_cornerRadius > 0.0) {
+    float cornerDist = roundedRectSdf(
+      (v_uv - 0.5) * u_rectSize,
+      u_rectSize * 0.5,
+      u_cornerRadius
+    );
+    float aa = max(fwidth(cornerDist), 0.0001);
+    alpha *= 1.0 - smoothstep(-aa, aa, cornerDist);
+    if (alpha <= 0.001) discard;
+  }
+
   vec3 n = vec3(0.0, 0.0, 1.0);
   float edgeShade = 0.0;
   if (u_bevelMode == 2) {
-    vec2 edge = min(v_uv, 1.0 - v_uv) * u_rectSize;
-    float bx = tableBevelHardness(u_material, 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x));
-    float by = tableBevelHardness(u_material, 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y));
-    vec2 tilt = vec2(
-      (v_uv.x < 0.5 ? -1.0 : 1.0) * bx,
-      (v_uv.y < 0.5 ? -1.0 : 1.0) * by
-    );
-    edgeShade = max(bx, by);
-    n = normalize(vec3(tilt * u_bevelStrength, 1.0));
+    vec2 halfSize = u_rectSize * 0.5;
+    vec2 localPos = (v_uv - 0.5) * u_rectSize;
+    float depth = -roundedRectSdf(localPos, halfSize, u_cornerRadius);
+    if (depth > 0.0) {
+      float bevel = tableBevelHardness(
+        u_material,
+        1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), depth)
+      );
+      vec2 outward = roundedRectOutwardNormal(localPos, halfSize, u_cornerRadius);
+      edgeShade = bevel;
+      n = normalize(vec3(-outward * bevel * u_bevelStrength, 1.0));
+    }
   }
   vec3 albedo = u_color.rgb * (1.0 - edgeShade * u_bevelDarken);
-  outColor = vec4(shadeSurface(albedo, n, u_material, 0.0, edgeShade * u_bevelSheen), u_color.a);
+  outColor = vec4(shadeSurface(albedo, n, u_material, 0.0, edgeShade * u_bevelSheen), alpha);
 }
 `
 
@@ -840,6 +909,7 @@ uniform int u_tintMode;   // 0 = обычная текстура, 1 = подсв
 uniform vec4 u_tintColor;
 uniform float u_tintLod;
 uniform float u_opacity;
+uniform float u_cornerRadius;
 
 out vec4 outColor;
 
@@ -848,12 +918,28 @@ void main() {
   vec4 texColor = u_tintMode == 1
     ? textureLod(u_tex, uv, u_tintLod)
     : texture(u_tex, uv);
+
+  vec3 rgb;
+  float alpha;
   if (u_tintMode == 1) {
     if (texColor.a < 0.03) discard;
-    outColor = vec4(u_tintColor.rgb, u_tintColor.a * texColor.a);
+    rgb = u_tintColor.rgb;
+    alpha = u_tintColor.a * texColor.a;
   } else {
-    outColor = vec4(texColor.rgb, texColor.a * u_opacity);
+    rgb = texColor.rgb;
+    alpha = texColor.a * u_opacity;
   }
+
+  if (u_cornerRadius > 0.0) {
+    vec2 halfSize = u_rectSize * 0.5;
+    float radius = min(u_cornerRadius, min(halfSize.x, halfSize.y));
+    vec2 q = abs((v_uv - 0.5) * u_rectSize) - (halfSize - vec2(radius));
+    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float aa = max(fwidth(dist), 0.0001);
+    alpha *= 1.0 - smoothstep(-aa, aa, dist);
+    if (alpha <= 0.001) discard;
+  }
+  outColor = vec4(rgb, alpha);
 }
 `
 
@@ -867,6 +953,7 @@ interface SolidUniforms {
   u_color: WebGLUniformLocation | null
   u_shape: WebGLUniformLocation | null
   u_rectRot: WebGLUniformLocation | null
+  u_cornerRadius: WebGLUniformLocation | null
 }
 
 interface FieldUniforms {
@@ -885,6 +972,7 @@ interface FieldUniforms {
   u_tintColor: WebGLUniformLocation | null
   u_tintLod: WebGLUniformLocation | null
   u_opacity: WebGLUniformLocation | null
+  u_cornerRadius: WebGLUniformLocation | null
 }
 
 interface SurfaceLightUniforms {
@@ -931,6 +1019,7 @@ interface BackgroundUniforms {
   u_camZoom: WebGLUniformLocation | null
   u_camRot: WebGLUniformLocation | null
   u_worldSize: WebGLUniformLocation | null
+  u_tableCornerRadius: WebGLUniformLocation | null
   u_outColor: WebGLUniformLocation | null
   u_ambient: WebGLUniformLocation | null
   u_ambientColor: WebGLUniformLocation | null
@@ -1174,7 +1263,7 @@ export class GraphicsContext {
       u_color: gl.getUniformLocation(this.solidProgram, 'u_color'),
       u_shape: gl.getUniformLocation(this.solidProgram, 'u_shape'),
       u_rectRot: gl.getUniformLocation(this.solidProgram, 'u_rectRot'),
-
+      u_cornerRadius: gl.getUniformLocation(this.solidProgram, 'u_cornerRadius'),
     }
 
     this.fieldUniforms = {
@@ -1193,6 +1282,7 @@ export class GraphicsContext {
       u_tintColor: gl.getUniformLocation(this.fieldProgram, 'u_tintColor'),
       u_tintLod: gl.getUniformLocation(this.fieldProgram, 'u_tintLod'),
       u_opacity: gl.getUniformLocation(this.fieldProgram, 'u_opacity'),
+      u_cornerRadius: gl.getUniformLocation(this.fieldProgram, 'u_cornerRadius'),
     }
     gl.useProgram(this.fieldProgram)
     gl.uniform1f(this.fieldUniforms.u_opacity, 1)
@@ -1249,6 +1339,7 @@ export class GraphicsContext {
       u_lightPowers: loc('u_lightPowers[0]'),
       u_ambient: loc('u_ambient'),
       u_ambientColor: loc('u_ambientColor'),
+      u_cornerRadius: loc('u_cornerRadius'),
       u_exposure: loc('u_exposure'),
       u_worldSize: loc('u_worldSize'),
       u_stampMask: loc('u_stampMask'),
@@ -1285,6 +1376,7 @@ export class GraphicsContext {
       u_lightPowers: loc('u_lightPowers[0]'),
       u_ambient: loc('u_ambient'),
       u_ambientColor: loc('u_ambientColor'),
+      u_cornerRadius: loc('u_cornerRadius'),
       u_exposure: loc('u_exposure'),
       u_worldSize: loc('u_worldSize'),
       u_material: loc('u_material'),
@@ -1331,6 +1423,7 @@ export class GraphicsContext {
       u_camZoom: loc('u_camZoom'),
       u_camRot: loc('u_camRot'),
       u_worldSize: loc('u_worldSize'),
+      u_tableCornerRadius: loc('u_tableCornerRadius'),
       u_outColor: loc('u_outColor'),
       u_ambient: loc('u_ambient'),
       u_ambientColor: loc('u_ambientColor'),
@@ -1458,6 +1551,7 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelDarken, TABLE_BEVEL_DARKEN)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelSheen, TABLE_BEVEL_SHEEN)
+      gl.uniform1f(this.surfaceSolidUniforms.u_cornerRadius, SURFACE_CORNER_RADIUS)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
     else {
@@ -1471,7 +1565,9 @@ export class GraphicsContext {
       gl.uniform1i(this.solidUniforms.u_shape, 0)
       gl.uniform1f(this.solidUniforms.u_rectRot, 0)
       gl.uniform4fv(this.solidUniforms.u_color, hexToRgba(session.baseColor))
+      gl.uniform1f(this.solidUniforms.u_cornerRadius, SURFACE_CORNER_RADIUS)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      gl.uniform1f(this.solidUniforms.u_cornerRadius, 0)
     }
 
     // После стола всё, что лежит на поле, должно получать маску без вклада
@@ -1546,6 +1642,7 @@ export class GraphicsContext {
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, TABLE_BEVEL_DARKEN)
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelSheen, TABLE_BEVEL_SHEEN)
+        gl.uniform1f(this.surfaceFieldUniforms.u_cornerRadius, SURFACE_CORNER_RADIUS)
         gl.activeTexture(gl.TEXTURE0)
         for (const layer of session.drawing.layers) {
           if (!layer.visible || layer.opacity <= 0)
@@ -1574,6 +1671,7 @@ export class GraphicsContext {
         gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
         gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
         gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+        gl.uniform1f(this.fieldUniforms.u_cornerRadius, SURFACE_CORNER_RADIUS)
         gl.activeTexture(gl.TEXTURE0)
         for (const layer of session.drawing.layers) {
           if (!layer.visible || layer.opacity <= 0)
@@ -1588,6 +1686,7 @@ export class GraphicsContext {
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
         }
         gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+        gl.uniform1f(this.fieldUniforms.u_cornerRadius, 0)
       }
     }
 
@@ -1677,6 +1776,7 @@ export class GraphicsContext {
       height: number,
       rotationDeg: number,
       radiusRatio = 0.12,
+      absoluteRadius?: number,
     ) => {
       const minSide = Math.min(width, height)
       if (!(width > 0) || !(height > 0) || minSide <= 0)
@@ -1692,7 +1792,7 @@ export class GraphicsContext {
         height,
         (rotationDeg * Math.PI) / 180,
         padding,
-        minSide * radiusRatio,
+        absoluteRadius ?? minSide * radiusRatio,
         CONTACT_SHADOW_OPACITY,
       )
     }
@@ -1706,7 +1806,15 @@ export class GraphicsContext {
       const height = field.size.y * scale * (transform?.scaleY ?? 1)
       const x = transform?.x ?? field.worldPos.x
       const y = transform?.y ?? field.worldPos.y
-      pushShadow(x + width * 0.5, y + height * 0.5, width, height, transform?.rotation ?? field.rotation, 0.06)
+      pushShadow(
+        x + width * 0.5,
+        y + height * 0.5,
+        width,
+        height,
+        transform?.rotation ?? field.rotation,
+        0,
+        SURFACE_CORNER_RADIUS * scale,
+      )
     }
 
     for (const frame of session.frames) {
@@ -1811,6 +1919,7 @@ export class GraphicsContext {
     gl.uniform1f(u.u_camZoom, camera.zoom)
     gl.uniform1f(u.u_camRot, camera.rotation)
     gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
+    gl.uniform1f(u.u_tableCornerRadius, SURFACE_CORNER_RADIUS)
     gl.uniform3f(u.u_outColor, r, g, b)
     const [ambientR, ambientG, ambientB] = hexToRgba(session.lighting.ambientColor ?? '#ffffff')
     gl.uniform1f(u.u_ambient, session.lighting.ambient / 100)
@@ -1991,6 +2100,7 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, STAGING_BOX_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, STAGING_BOX_BEVEL_DARKEN)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelSheen, STAGING_BOX_BEVEL_SHEEN)
+      gl.uniform1f(this.surfaceFieldUniforms.u_cornerRadius, 0)
     }
 
     gl.disable(gl.BLEND)
@@ -3271,8 +3381,15 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, FIELD_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, FIELD_BEVEL_DARKEN)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelSheen, FIELD_BEVEL_SHEEN)
+      gl.uniform1f(this.surfaceFieldUniforms.u_cornerRadius, SURFACE_CORNER_RADIUS * scale)
     }
 
+    if (!lit) {
+      gl.uniform1f(this.fieldUniforms.u_cornerRadius, SURFACE_CORNER_RADIUS * scale)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      gl.uniform1f(this.fieldUniforms.u_cornerRadius, 0)
+      return
+    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
 
@@ -3301,6 +3418,7 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, FRAME_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelDarken, FRAME_BEVEL_DARKEN)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelSheen, FRAME_BEVEL_SHEEN)
+      gl.uniform1f(this.surfaceSolidUniforms.u_cornerRadius, 0)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
     else {
@@ -3345,6 +3463,7 @@ export class GraphicsContext {
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelWidth, FRAME_BEVEL_WIDTH)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelDarken, FRAME_BEVEL_DARKEN)
       gl.uniform1f(this.surfaceFieldUniforms.u_bevelSheen, FRAME_BEVEL_SHEEN)
+      gl.uniform1f(this.surfaceFieldUniforms.u_cornerRadius, 0)
       if (side.contentType === 'text') {
         gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 1)
         gl.uniform4fv(this.surfaceFieldUniforms.u_tintColor, hexToRgba(side.textStyle.color))

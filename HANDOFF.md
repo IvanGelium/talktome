@@ -233,6 +233,10 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   (`bakingKeys`); при `destroy()` очередь очищается, in-flight проверяют
   `disposed`. Отсортированные lists сцены кэшируются в `sortedSceneCache`
   по `session + revision` с проверкой identity исходных массивов.
+- Доп. к визуалу: кромки стола и полей получили маленькое скругление
+  `SURFACE_CORNER_RADIUS = 0.28` (surface- и unlit-шейдеры, с учётом scale поля),
+  бевел считается по SDF скруглённого прямоугольника (нормаль по градиенту SDF);
+  контактная тень поля использует тот же радиус, фоновая тень стола — тоже.
 - Визуальная ветка `visual/tabletop-materials-contact-shadows`: стол получил
   `MATERIAL_TABLE` (roughness 0.68, умереннее wood grain / вариацию roughness,
   более жёсткий falloff бевела), `TabletopLightingConfig.ambientColor` (UI-пикер,
