@@ -61,10 +61,10 @@ const STAGING_BOX_BEVEL_SHEEN = 0.55
 const BACKGROUND_TABLE_HEIGHT = 4
 
 /** Параметры независимой от ламп контактной тени под объектами. */
-const CONTACT_SHADOW_OPACITY = 0.23
-const CONTACT_SHADOW_PADDING_RATIO = 0.11
-const CONTACT_SHADOW_PADDING_MIN = 0.09
-const CONTACT_SHADOW_PADDING_MAX = 0.5
+const CONTACT_SHADOW_OPACITY = 0.28
+const CONTACT_SHADOW_PADDING_RATIO = 0.18
+const CONTACT_SHADOW_PADDING_MIN = 0.15
+const CONTACT_SHADOW_PADDING_MAX = 0.82
 /**
  * Внутренний силуэт тени чуть меньше SVG-рамки: тень заходит под прозрачный
  *  зазор между квад-границей и фактическим телом карты/фишки.
@@ -1587,26 +1587,27 @@ export class GraphicsContext {
       gl.activeTexture(gl.TEXTURE0)
     }
 
-    // 3. Слой полей (сортируем по zIndex)
+    // 3. Слой полей (сортируем по zIndex). Контактную тень каждого поля
+    // рисуем прямо перед ним: так верхнее поле перекрывает тень нижнего.
     if (session.fields.length > 0) {
-      if (lightingEnabled) {
-        this.useSurfaceField(camera, cssWidth, cssHeight)
-        gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
-        gl.uniform1f(this.surfaceFieldUniforms.u_opacity, 1)
-      }
-      else {
-        gl.useProgram(this.fieldProgram)
-        gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
-        gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
-        gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
-        gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
-        gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
-        gl.uniform1f(this.fieldUniforms.u_opacity, 1)
-      }
-
       for (const field of sortedScene.fields) {
         if (animation?.hiddenIds.has(field.instanceId))
           continue
+        this.renderContactShadows(session, camera, cssWidth, cssHeight, animation, field)
+        if (lightingEnabled) {
+          this.useSurfaceField(camera, cssWidth, cssHeight)
+          gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
+          gl.uniform1f(this.surfaceFieldUniforms.u_opacity, 1)
+        }
+        else {
+          gl.useProgram(this.fieldProgram)
+          gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+          gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+          gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+          gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+          gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+          gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+        }
         this.drawField(field, transforms?.get(field.instanceId), lightingEnabled)
       }
     }
@@ -1765,7 +1766,8 @@ export class GraphicsContext {
 
   /**
    * Мягкая контактная тень под объектами: SDF-прямоугольник с внешним градиентом.
-   * Не зависит от ламп; все тени рисуются одним instanced-вызовом.
+   * Не зависит от ламп; каждый вызов рисует один instanced-batch. Тени полей
+   * вызываются прямо перед своим полем, чтобы соблюдать порядок z-index.
    */
   private renderContactShadows(
     session: TabletopSession,
@@ -1773,6 +1775,7 @@ export class GraphicsContext {
     cssWidth: number,
     cssHeight: number,
     animation?: TabletopAnimationFrame,
+    onlyField?: PlacedField,
   ): void {
     const transforms = animation?.transforms
     const hidden = animation?.hiddenIds
@@ -1812,9 +1815,9 @@ export class GraphicsContext {
       )
     }
 
-    for (const field of session.fields) {
+    const pushFieldShadow = (field: PlacedField) => {
       if (hidden?.has(field.instanceId))
-        continue
+        return
       const transform = transforms?.get(field.instanceId)
       const scale = transform?.scale ?? 1
       const width = field.size.x * scale
@@ -1834,68 +1837,73 @@ export class GraphicsContext {
       )
     }
 
-    for (const frame of session.frames) {
-      if (hidden?.has(frame.instanceId))
-        continue
-      const transform = transforms?.get(frame.instanceId)
-      const scale = transform?.scale ?? 1
-      const width = frame.size.x * scale * (transform?.scaleX ?? 1)
-      const height = frame.size.y * scale * (transform?.scaleY ?? 1)
-      const x = transform?.x ?? frame.worldPos.x
-      const y = transform?.y ?? frame.worldPos.y
-      pushShadow(x + width * 0.5, y + height * 0.5, width, height, transform?.rotation ?? frame.rotation)
+    if (onlyField) {
+      pushFieldShadow(onlyField)
     }
+    else {
+      for (const frame of session.frames) {
+        if (hidden?.has(frame.instanceId))
+          continue
+        const transform = transforms?.get(frame.instanceId)
+        const scale = transform?.scale ?? 1
+        const width = frame.size.x * scale * (transform?.scaleX ?? 1)
+        const height = frame.size.y * scale * (transform?.scaleY ?? 1)
+        const x = transform?.x ?? frame.worldPos.x
+        const y = transform?.y ?? frame.worldPos.y
+        pushShadow(x + width * 0.5, y + height * 0.5, width, height, transform?.rotation ?? frame.rotation)
+      }
 
-    for (const stack of session.stacks) {
-      if (hidden?.has(stack.instanceId) || stack.items.length === 0)
-        continue
-      const transform = transforms?.get(stack.instanceId)
-      const scale = transform?.scale ?? 1
-      const width = stack.aspectW * stack.scale * scale * (transform?.scaleX ?? 1)
-      const height = stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1)
-      const topItem = stack.items[stack.items.length - 1]!
-      pushShadow(
-        transform?.x ?? stack.worldPos.x,
-        transform?.y ?? stack.worldPos.y,
-        width,
-        height,
-        transform?.rotation ?? stack.rotation,
-        contactShadowRadiusRatio(topItem.config.front?.base?.shapeId),
-        undefined,
-        CONTACT_SHADOW_BODY_INSET,
-      )
-    }
+      for (const stack of session.stacks) {
+        if (hidden?.has(stack.instanceId) || stack.items.length === 0)
+          continue
+        const transform = transforms?.get(stack.instanceId)
+        const scale = transform?.scale ?? 1
+        const width = stack.aspectW * stack.scale * scale * (transform?.scaleX ?? 1)
+        const height = stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1)
+        const topItem = stack.items[stack.items.length - 1]!
+        pushShadow(
+          transform?.x ?? stack.worldPos.x,
+          transform?.y ?? stack.worldPos.y,
+          width,
+          height,
+          transform?.rotation ?? stack.rotation,
+          contactShadowRadiusRatio(topItem.config.front?.base?.shapeId),
+          undefined,
+          CONTACT_SHADOW_BODY_INSET,
+        )
+      }
 
-    for (const chip of session.chips) {
-      if (hidden?.has(chip.instanceId))
-        continue
-      const transform = transforms?.get(chip.instanceId)
-      const scale = transform?.scale ?? 1
-      const width = chip.config.aspectW * chip.config.scale * scale * (transform?.scaleX ?? 1)
-      const height = chip.config.aspectH * chip.config.scale * scale * (transform?.scaleY ?? 1)
-      pushShadow(
-        transform?.x ?? chip.worldPos.x,
-        transform?.y ?? chip.worldPos.y,
-        width,
-        height,
-        transform?.rotation ?? chip.rotation,
-        contactShadowRadiusRatio(chip.config.front?.base?.shapeId),
-        undefined,
-        CONTACT_SHADOW_BODY_INSET,
-      )
-    }
+      for (const chip of session.chips) {
+        if (hidden?.has(chip.instanceId))
+          continue
+        const transform = transforms?.get(chip.instanceId)
+        const scale = transform?.scale ?? 1
+        const width = chip.config.aspectW * chip.config.scale * scale * (transform?.scaleX ?? 1)
+        const height = chip.config.aspectH * chip.config.scale * scale * (transform?.scaleY ?? 1)
+        pushShadow(
+          transform?.x ?? chip.worldPos.x,
+          transform?.y ?? chip.worldPos.y,
+          width,
+          height,
+          transform?.rotation ?? chip.rotation,
+          contactShadowRadiusRatio(chip.config.front?.base?.shapeId),
+          undefined,
+          CONTACT_SHADOW_BODY_INSET,
+        )
+      }
 
-    for (const slot of session.playerSlots) {
-      if (!slot.peerId || !slot.worldPos)
-        continue
-      pushShadow(
-        slot.worldPos.x,
-        slot.worldPos.y,
-        PLAYER_TOKEN_SIZE,
-        PLAYER_TOKEN_SIZE,
-        slot.rotation ?? 0,
-        0.5,
-      )
+      for (const slot of session.playerSlots) {
+        if (!slot.peerId || !slot.worldPos)
+          continue
+        pushShadow(
+          slot.worldPos.x,
+          slot.worldPos.y,
+          PLAYER_TOKEN_SIZE,
+          PLAYER_TOKEN_SIZE,
+          slot.rotation ?? 0,
+          0.5,
+        )
+      }
     }
 
     if (instanceData.length === 0)
