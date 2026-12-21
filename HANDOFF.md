@@ -228,6 +228,11 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
 - Ghost-удержание: `ghostRotate` исключён из старой ветки отмены long-press при
   движении >6px. Иначе `startGhostMove` вызывался повторно и сбрасывал точку старта
   (карта «возвращалась»). Во время 250 мс pointermove просто ведёт призрак.
+- Там же: запекание SVG-текстур идёт через очередь `chipBakeQueue` с лимитом
+  4 параллельных задачи и бюджетом старта 6 мс на кадр (rAF), без дублей
+  (`bakingKeys`); при `destroy()` очередь очищается, in-flight проверяют
+  `disposed`. Отсортированные lists сцены кэшируются в `sortedSceneCache`
+  по `session + revision` с проверкой identity исходных массивов.
 - Ветка `perf/tabletop-reactive-hot-path`: `pointerScreen`/`pointerWorld` вынесены
   из reactive `TabletopAppState` в обычные поля `TtApp`/`TabletopInputHost`.
   Deep-watch всего state заменён на лёгкий tuple-watch (session/revision,

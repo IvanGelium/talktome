@@ -58,6 +58,10 @@ const STAGING_BOX_BEVEL_DARKEN = 0.28
 const STAGING_BOX_BEVEL_SHEEN = 0.55
 const BACKGROUND_TABLE_HEIGHT = 4
 
+/** Ограничение параллельного запекания SVG-текстур и бюджет запуска на кадр. */
+const CHIP_BAKE_CONCURRENCY = 4
+const CHIP_BAKE_FRAME_BUDGET_MS = 6
+
 const GRID_VS = `#version 300 es
 layout(location = 0) in vec2 a_pos; // 0..1
 
@@ -928,6 +932,19 @@ export interface GhostRenderState {
   stackSpreadId?: string | null
 }
 
+interface SortedSceneEntities {
+  session: TabletopSession
+  revision: number
+  sourceFields: TabletopSession['fields']
+  sourceFrames: TabletopSession['frames']
+  sourceStacks: TabletopSession['stacks']
+  sourceChips: TabletopSession['chips']
+  fields: TabletopSession['fields']
+  frames: TabletopSession['frames']
+  stacks: TabletopSession['stacks']
+  chips: TabletopSession['chips']
+}
+
 export interface SelectionRenderState {
   selectedIds: Set<string>
   selectionBox: { start: { x: number, y: number }, end: { x: number, y: number } } | null
@@ -977,9 +994,14 @@ export class GraphicsContext {
   private drawingTextures = new Map<string, { texture: WebGLTexture, width: number, height: number }>()
   private drawingMipmapStale = new Set<string>()
   private stackHeightCache = new WeakMap<object, { length: number, height: number }>()
+  private sortedSceneCache: SortedSceneEntities | null = null
 
   private bakedChips = new Map<string, CachedTexture>()
   private bakingKeys = new Set<string>()
+  private chipBakeQueue: Array<{ bakeKey: string, svg: string, maskSvg: string | null }> = []
+  private activeChipBakes = 0
+  private chipBakePumpScheduled = false
+  private disposed = false
   private failedBakeKeys = new Set<string>()
   private chipSvgCache = new WeakMap<ChipSideConfig, Map<string, { bakeKey: string, svg: string, maskSvg: string | null }>>()
   private shadowMaskA: ShadowTarget | null = null
@@ -1229,6 +1251,36 @@ export class GraphicsContext {
     }
   }
 
+  private getSortedSceneEntities(session: TabletopSession): SortedSceneEntities {
+    const cached = this.sortedSceneCache
+    if (
+      cached
+      && cached.session === session
+      && cached.revision === session.revision
+      && cached.sourceFields === session.fields
+      && cached.sourceFrames === session.frames
+      && cached.sourceStacks === session.stacks
+      && cached.sourceChips === session.chips
+    ) {
+      return cached
+    }
+    const byZ = <T extends { zIndex: number }>(items: T[]): T[] => [...items].sort((a, b) => a.zIndex - b.zIndex)
+    const next: SortedSceneEntities = {
+      session,
+      revision: session.revision,
+      sourceFields: session.fields,
+      sourceFrames: session.frames,
+      sourceStacks: session.stacks,
+      sourceChips: session.chips,
+      fields: byZ(session.fields),
+      frames: byZ(session.frames),
+      stacks: byZ(session.stacks),
+      chips: byZ(session.chips),
+    }
+    this.sortedSceneCache = next
+    return next
+  }
+
   renderScene(
     session: TabletopSession,
     camera: Camera2D,
@@ -1241,6 +1293,7 @@ export class GraphicsContext {
     const { gl } = this
     const transforms = animation?.transforms
     const lightingEnabled = Boolean(session.lighting?.enabled)
+    const sortedScene = this.getSortedSceneEntities(session)
 
     // 1. Внешний мир
     const [r, g, b, a] = hexToRgba(session.outColor)
@@ -1315,8 +1368,7 @@ export class GraphicsContext {
         gl.uniform1f(this.fieldUniforms.u_opacity, 1)
       }
 
-      const sortedFields = [...session.fields].sort((x, y) => x.zIndex - y.zIndex)
-      for (const field of sortedFields) {
+      for (const field of sortedScene.fields) {
         if (animation?.hiddenIds.has(field.instanceId))
           continue
         this.drawField(field, transforms?.get(field.instanceId), lightingEnabled)
@@ -1410,8 +1462,7 @@ export class GraphicsContext {
 
     // 5b. Фреймы: над полями, сеткой и рисованием, но под фишками и стопками.
     if (session.frames.length > 0) {
-      const sortedFrames = [...session.frames].sort((a, b) => a.zIndex - b.zIndex)
-      for (const frame of sortedFrames) {
+      for (const frame of sortedScene.frames) {
         if (animation?.hiddenIds.has(frame.instanceId))
           continue
         this.drawFrame(frame, transforms?.get(frame.instanceId), camera, cssWidth, cssHeight, lightingEnabled)
@@ -1435,8 +1486,8 @@ export class GraphicsContext {
         gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
       }
 
-      const sortedStacks = [...session.stacks].sort((a, b) => a.zIndex - b.zIndex)
-      const sortedChips = [...session.chips].sort((a, b) => a.zIndex - b.zIndex)
+      const sortedStacks = sortedScene.stacks
+      const sortedChips = sortedScene.chips
       const movingChips: PlacedChip[] = []
       const restingChips: PlacedChip[] = []
       for (const chip of sortedChips) {
@@ -3474,6 +3525,10 @@ export class GraphicsContext {
   }
 
   destroy() {
+    this.disposed = true
+    this.sortedSceneCache = null
+    this.chipBakeQueue.length = 0
+    this.bakingKeys.clear()
     for (const item of this.textures.values()) {
       this.gl.deleteTexture(item.texture)
     }
@@ -3640,7 +3695,7 @@ export class GraphicsContext {
   }
 
   private getOrBakeChipTexture(bakeKey: string, svg: string, maskSvg: string | null = null): CachedTexture | null {
-    if (this.failedBakeKeys.has(bakeKey))
+    if (this.disposed || this.failedBakeKeys.has(bakeKey))
       return null
     const existing = this.bakedChips.get(bakeKey)
     if (existing)
@@ -3648,71 +3703,107 @@ export class GraphicsContext {
 
     if (!this.bakingKeys.has(bakeKey)) {
       this.bakingKeys.add(bakeKey)
-      Promise.all([
+      this.chipBakeQueue.push({ bakeKey, svg, maskSvg })
+      this.scheduleChipBakePump()
+    }
+    return null
+  }
+
+  private scheduleChipBakePump(): void {
+    if (this.disposed || this.chipBakePumpScheduled || this.chipBakeQueue.length === 0)
+      return
+    this.chipBakePumpScheduled = true
+    const run = () => {
+      this.chipBakePumpScheduled = false
+      if (this.disposed)
+        return
+      const startedAt = performance.now()
+      while (
+        this.activeChipBakes < CHIP_BAKE_CONCURRENCY
+        && this.chipBakeQueue.length > 0
+        && performance.now() - startedAt < CHIP_BAKE_FRAME_BUDGET_MS
+      ) {
+        const task = this.chipBakeQueue.shift()!
+        this.activeChipBakes += 1
+        void this.bakeChipTexture(task).finally(() => {
+          this.activeChipBakes -= 1
+          this.scheduleChipBakePump()
+        })
+      }
+      if (this.chipBakeQueue.length > 0)
+        this.scheduleChipBakePump()
+    }
+    if (typeof requestAnimationFrame === 'function')
+      requestAnimationFrame(run)
+    else
+      setTimeout(run, 0)
+  }
+
+  private async bakeChipTexture(task: { bakeKey: string, svg: string, maskSvg: string | null }): Promise<void> {
+    const { bakeKey, svg, maskSvg } = task
+    try {
+      const [bitmap, mask] = await Promise.all([
         bakeSvgToBitmap(svg, 2),
         maskSvg
           ? bakeSvgToAlphaMask(maskSvg, 1).catch(() => null)
           : Promise.resolve(null),
       ])
-        .then(([bitmap, mask]) => {
-          if (!this.gl) {
-            bitmap.close()
-            return
-          }
-          const { gl } = this
-          gl.activeTexture(gl.TEXTURE0)
-          const texture = gl.createTexture()!
-          gl.bindTexture(gl.TEXTURE_2D, texture)
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap)
-          gl.generateMipmap(gl.TEXTURE_2D)
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      if (this.disposed || !this.gl) {
+        bitmap.close()
+        return
+      }
+      const { gl } = this
+      gl.activeTexture(gl.TEXTURE0)
+      const texture = gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap)
+      gl.generateMipmap(gl.TEXTURE_2D)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
 
-          let stampMask: WebGLTexture | null = null
-          if (mask) {
-            stampMask = gl.createTexture()!
-            gl.bindTexture(gl.TEXTURE_2D, stampMask)
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-            gl.texImage2D(
-              gl.TEXTURE_2D,
-              0,
-              gl.R8,
-              mask.width,
-              mask.height,
-              0,
-              gl.RED,
-              gl.UNSIGNED_BYTE,
-              mask.pixels,
-            )
-            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
-            gl.generateMipmap(gl.TEXTURE_2D)
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-          }
+      let stampMask: WebGLTexture | null = null
+      if (mask) {
+        stampMask = gl.createTexture()!
+        gl.bindTexture(gl.TEXTURE_2D, stampMask)
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.R8,
+          mask.width,
+          mask.height,
+          0,
+          gl.RED,
+          gl.UNSIGNED_BYTE,
+          mask.pixels,
+        )
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+        gl.generateMipmap(gl.TEXTURE_2D)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      }
 
-          this.bakedChips.set(bakeKey, {
-            texture,
-            width: bitmap.width,
-            height: bitmap.height,
-            uid: this.nextTextureUid++,
-            stampMask,
-          })
-          this.onContentReady?.()
-          bitmap.close()
-        })
-        .catch((err) => {
-          console.error('Ошибка запекания SVG фишки:', err, svg)
-          this.failedBakeKeys.add(bakeKey)
-        })
-        .finally(() => {
-          this.bakingKeys.delete(bakeKey)
-        })
+      this.bakedChips.set(bakeKey, {
+        texture,
+        width: bitmap.width,
+        height: bitmap.height,
+        uid: this.nextTextureUid++,
+        stampMask,
+      })
+      this.onContentReady?.()
+      bitmap.close()
     }
-    return null
+    catch (err) {
+      console.error('Ошибка запекания SVG фишки:', err, svg)
+      this.failedBakeKeys.add(bakeKey)
+    }
+    finally {
+      this.bakingKeys.delete(bakeKey)
+    }
   }
 
   private hashString(str: string): string {
