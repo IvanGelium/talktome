@@ -61,10 +61,15 @@ const STAGING_BOX_BEVEL_SHEEN = 0.55
 const BACKGROUND_TABLE_HEIGHT = 4
 
 /** Параметры независимой от ламп контактной тени под объектами. */
-const CONTACT_SHADOW_OPACITY = 0.34
-const CONTACT_SHADOW_PADDING_RATIO = 0.22
-const CONTACT_SHADOW_PADDING_MIN = 0.18
-const CONTACT_SHADOW_PADDING_MAX = 1.0
+const CONTACT_SHADOW_OPACITY = 0.23
+const CONTACT_SHADOW_PADDING_RATIO = 0.11
+const CONTACT_SHADOW_PADDING_MIN = 0.09
+const CONTACT_SHADOW_PADDING_MAX = 0.5
+/**
+ * Внутренний силуэт тени чуть меньше SVG-рамки: тень заходит под прозрачный
+ *  зазор между квад-границей и фактическим телом карты/фишки.
+ */
+const CONTACT_SHADOW_BODY_INSET = 0.85
 
 /** Ограничение параллельного запекания SVG-текстур и бюджет запуска на кадр. */
 const CHIP_BAKE_CONCURRENCY = 4
@@ -715,6 +720,7 @@ layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec2 a_center;
 layout(location = 2) in vec2 a_size;
 layout(location = 3) in vec4 a_shadow; // rotation (rad), padding, corner radius, opacity
+layout(location = 4) in float a_fillInside;
 
 uniform vec2 u_resolution;
 uniform vec2 u_camPos;
@@ -726,6 +732,7 @@ out vec2 v_size;
 out float v_padding;
 out float v_radius;
 out float v_opacity;
+out float v_fillInside;
 
 void main() {
   float padding = a_shadow.y;
@@ -735,6 +742,7 @@ void main() {
   v_padding = padding;
   v_radius = a_shadow.z;
   v_opacity = a_shadow.w;
+  v_fillInside = a_fillInside;
 
   float rc = cos(a_shadow.x);
   float rs = sin(a_shadow.x);
@@ -757,6 +765,7 @@ in vec2 v_size;
 in float v_padding;
 in float v_radius;
 in float v_opacity;
+in float v_fillInside;
 
 out vec4 outColor;
 
@@ -765,7 +774,7 @@ void main() {
   float radius = min(v_radius, min(halfSize.x, halfSize.y));
   vec2 q = abs(v_local) - (halfSize - vec2(radius));
   float dist = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
-  if (dist <= 0.0) discard;
+  if (dist <= 0.0 && v_fillInside < 0.5) discard;
   float falloff = 1.0 - smoothstep(0.0, max(v_padding, 0.0001), dist);
   float alpha = falloff * falloff * v_opacity;
   if (alpha <= 0.002) discard;
@@ -1777,10 +1786,15 @@ export class GraphicsContext {
       rotationDeg: number,
       radiusRatio = 0.12,
       absoluteRadius?: number,
+      bodyInset = 1,
+      fillInside = true,
     ) => {
       const minSide = Math.min(width, height)
       if (!(width > 0) || !(height > 0) || minSide <= 0)
         return
+      const shadowWidth = width * bodyInset
+      const shadowHeight = height * bodyInset
+      const shadowMinSide = Math.min(shadowWidth, shadowHeight)
       const padding = Math.min(
         CONTACT_SHADOW_PADDING_MAX,
         Math.max(CONTACT_SHADOW_PADDING_MIN, minSide * CONTACT_SHADOW_PADDING_RATIO),
@@ -1788,12 +1802,13 @@ export class GraphicsContext {
       instanceData.push(
         centerX,
         centerY,
-        width,
-        height,
+        shadowWidth,
+        shadowHeight,
         (rotationDeg * Math.PI) / 180,
         padding,
-        absoluteRadius ?? minSide * radiusRatio,
+        absoluteRadius ?? shadowMinSide * radiusRatio,
         CONTACT_SHADOW_OPACITY,
+        fillInside ? 1 : 0,
       )
     }
 
@@ -1814,6 +1829,8 @@ export class GraphicsContext {
         transform?.rotation ?? field.rotation,
         0,
         SURFACE_CORNER_RADIUS * scale,
+        1,
+        false,
       )
     }
 
@@ -1844,6 +1861,8 @@ export class GraphicsContext {
         height,
         transform?.rotation ?? stack.rotation,
         contactShadowRadiusRatio(topItem.config.front?.base?.shapeId),
+        undefined,
+        CONTACT_SHADOW_BODY_INSET,
       )
     }
 
@@ -1861,6 +1880,8 @@ export class GraphicsContext {
         height,
         transform?.rotation ?? chip.rotation,
         contactShadowRadiusRatio(chip.config.front?.base?.shapeId),
+        undefined,
+        CONTACT_SHADOW_BODY_INSET,
       )
     }
 
@@ -1881,7 +1902,7 @@ export class GraphicsContext {
       return
 
     const data = new Float32Array(instanceData)
-    const count = instanceData.length / 8
+    const count = instanceData.length / 9
 
     const { gl } = this
     const u = this.contactShadowUniforms
@@ -3992,7 +4013,7 @@ export class GraphicsContext {
     gl.enableVertexAttribArray(0)
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
 
-    const stride = 8 * 4
+    const stride = 9 * 4
     gl.bindBuffer(gl.ARRAY_BUFFER, this.contactShadowBuffer)
     gl.enableVertexAttribArray(1)
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 0)
@@ -4003,6 +4024,9 @@ export class GraphicsContext {
     gl.enableVertexAttribArray(3)
     gl.vertexAttribPointer(3, 4, gl.FLOAT, false, stride, 16)
     gl.vertexAttribDivisor(3, 1)
+    gl.enableVertexAttribArray(4)
+    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, stride, 32)
+    gl.vertexAttribDivisor(4, 1)
     gl.bindVertexArray(null)
     return vao
   }
