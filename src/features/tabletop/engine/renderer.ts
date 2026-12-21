@@ -30,6 +30,7 @@ const MATERIAL_PAPER = 1
 const MATERIAL_GLOSSY_PAPER = 2
 const MATERIAL_PLASTIC = 3
 const MATERIAL_FIELD = 4
+const MATERIAL_TABLE = 5
 const TABLE_BEVEL_WIDTH = 0.4
 const TABLE_BEVEL_STRENGTH = 2.0
 const TABLE_BEVEL_DARKEN = 0.28
@@ -57,6 +58,12 @@ const STAGING_BOX_BEVEL_STRENGTH = 1.5
 const STAGING_BOX_BEVEL_DARKEN = 0.28
 const STAGING_BOX_BEVEL_SHEEN = 0.55
 const BACKGROUND_TABLE_HEIGHT = 4
+
+/** Параметры независимой от ламп контактной тени под объектами. */
+const CONTACT_SHADOW_OPACITY = 0.34
+const CONTACT_SHADOW_PADDING_RATIO = 0.22
+const CONTACT_SHADOW_PADDING_MIN = 0.18
+const CONTACT_SHADOW_PADDING_MAX = 1.0
 
 /** Ограничение параллельного запекания SVG-текстур и бюджет запуска на кадр. */
 const CHIP_BAKE_CONCURRENCY = 4
@@ -287,6 +294,7 @@ void main() {
 `
 
 const SURFACE_LIGHT_GLSL = `
+const int MATERIAL_TABLE = 5;
 uniform sampler2D u_shadowA;
 uniform sampler2D u_detail;
 uniform int u_lightCount;
@@ -295,6 +303,7 @@ uniform vec2 u_lightPositions[3];
 uniform float u_lightHeights[3];
 uniform float u_lightPowers[3];
 uniform float u_ambient;
+uniform vec3 u_ambientColor;
 uniform float u_exposure;
 uniform vec2 u_worldSize;
 
@@ -311,7 +320,12 @@ void surfaceMaterial(int material, out float roughness, out float specular, out 
   else if (material == 2) { roughness = 0.30; specular = 1.25; metallic = 0.0; }
   else if (material == 3) { roughness = 0.42; specular = 1.0; metallic = 0.0; }
   else if (material == 4) { roughness = 0.88; specular = 0.2; metallic = 0.0; }
+  else if (material == MATERIAL_TABLE) { roughness = 0.68; specular = 0.26; metallic = 0.0; }
   else { roughness = 0.22; specular = 1.35; metallic = 0.85; }
+}
+
+float tableBevelHardness(int material, float value) {
+  return material == MATERIAL_TABLE ? pow(value, 2.2) : value;
 }
 
 // Лёгкое приближение PBR: GGX-распределение + Schlick-GGX геометрия + Fresnel.
@@ -322,12 +336,16 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask, float
   surfaceMaterial(material, roughness, specularStrength, metallic);
 
   vec2 detailUv = v_uv * 6.0;
-  if (material == 0) detailUv = v_worldPos / 4.0;
+  if (material == 0 || material == MATERIAL_TABLE) detailUv = v_worldPos / 4.0;
   else if (material == 4) detailUv = v_uv * 8.0;
   vec4 detail = texture(u_detail, detailUv);
   if (material == 0) {
     roughness += (detail.r - 0.5) * 0.12;
     albedo *= mix(0.975, 1.025, detail.r);
+  } else if (material == MATERIAL_TABLE) {
+    roughness += (detail.r - 0.5) * 0.24;
+    albedo *= mix(0.955, 1.045, detail.r);
+    specularStrength *= mix(0.9, 1.1, detail.r);
   } else if (material == 1) {
     roughness += (detail.g - 0.5) * 0.10;
     albedo *= mix(0.95, 1.04, detail.g);
@@ -399,10 +417,11 @@ vec3 shadeSurface(vec3 albedo, vec3 normal, int material, float stampMask, float
     specSum += radiance * specularStrength * spec * NdotL;
   }
 
-  vec3 baseLight = vec3(u_ambient) + diffuseSum;
+  vec3 ambientLight = u_ambientColor * u_ambient;
+  vec3 baseLight = ambientLight + diffuseSum;
   vec3 diffuseAlbedo = albedo * (1.0 - metallic * stampWeight);
   vec3 diffuseOut = diffuseAlbedo * (1.0 - exp(-u_exposure * baseLight));
-  vec3 metalAmbient = albedo * metallic * u_ambient * 0.6;
+  vec3 metalAmbient = albedo * metallic * ambientLight * 0.6;
   vec3 specOut = 1.0 - exp(-u_exposure * (specSum + metalAmbient));
   return diffuseOut + specOut;
 }
@@ -412,6 +431,7 @@ const BACKGROUND_GLSL = `
 uniform vec2 u_worldSize;
 uniform vec3 u_outColor;
 uniform float u_ambient;
+uniform vec3 u_ambientColor;
 uniform int u_lightCount;
 uniform vec3 u_lightColors[3];
 uniform vec2 u_lightPositions[3];
@@ -424,6 +444,8 @@ uniform float u_boxHeight;
 
 const float BACKGROUND_AO_WIDTH = 4.0;
 const float BACKGROUND_DARK = 0.55;
+const float BACKGROUND_CONTACT_WIDTH = 9.0;
+const float BACKGROUND_CONTACT_DARKNESS = 0.42;
 const float BACKGROUND_SHADOW_SOFTNESS = 1.8;
 const float BACKGROUND_TABLE_HEIGHT = 4.0;
 const float BACKGROUND_FLOOR_GAIN = 4.0;
@@ -435,7 +457,7 @@ vec3 backgroundWorldColor(vec2 worldPos) {
   float outsideDist = length(outside);
   float ao = smoothstep(0.0, BACKGROUND_AO_WIDTH, outsideDist);
   float ambientLevel = 0.8 + 0.2 * clamp(u_ambient, 0.0, 1.0);
-  vec3 base = u_outColor * mix(BACKGROUND_DARK, 1.0, ao) * ambientLevel;
+  vec3 base = u_outColor * u_ambientColor * mix(BACKGROUND_DARK, 1.0, ao) * ambientLevel;
   vec3 direct = vec3(0.0);
   for (int i = 0; i < 3; i++) {
     if (i >= u_lightCount) break;
@@ -462,7 +484,11 @@ vec3 backgroundWorldColor(vec2 worldPos) {
     }
     direct += u_lightColors[i] * (u_lightPowers[i] * falloff * NdotL * visibility);
   }
-  return base + u_outColor * direct * BACKGROUND_FLOOR_GAIN;
+  // Большая мягкая контактная тень стола на полу — не зависит от ламп и не
+  // пересчитывается при их движении: умножаем итог, включая вклад источников.
+  float contact = 1.0 - smoothstep(0.0, BACKGROUND_CONTACT_WIDTH, outsideDist);
+  contact *= contact;
+  return (base + u_outColor * direct * BACKGROUND_FLOOR_GAIN) * (1.0 - contact * BACKGROUND_CONTACT_DARKNESS);
 }
 `
 
@@ -557,8 +583,8 @@ void main() {
     n = normalize(vec3(slope * u_bevelStrength, 1.0));
   } else if (u_bevelMode == 2) {
     vec2 edge = min(v_uv, 1.0 - v_uv) * u_rectSize;
-    float bx = 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x);
-    float by = 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y);
+    float bx = tableBevelHardness(u_material, 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x));
+    float by = tableBevelHardness(u_material, 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y));
     vec2 tilt = vec2(
       (v_uv.x < 0.5 ? -1.0 : 1.0) * bx,
       (v_uv.y < 0.5 ? -1.0 : 1.0) * by
@@ -601,8 +627,8 @@ void main() {
   float edgeShade = 0.0;
   if (u_bevelMode == 2) {
     vec2 edge = min(v_uv, 1.0 - v_uv) * u_rectSize;
-    float bx = 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x);
-    float by = 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y);
+    float bx = tableBevelHardness(u_material, 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.x));
+    float by = tableBevelHardness(u_material, 1.0 - smoothstep(0.0, max(u_bevelWidth, 0.0001), edge.y));
     vec2 tilt = vec2(
       (v_uv.x < 0.5 ? -1.0 : 1.0) * bx,
       (v_uv.y < 0.5 ? -1.0 : 1.0) * by
@@ -612,6 +638,69 @@ void main() {
   }
   vec3 albedo = u_color.rgb * (1.0 - edgeShade * u_bevelDarken);
   outColor = vec4(shadeSurface(albedo, n, u_material, 0.0, edgeShade * u_bevelSheen), u_color.a);
+}
+`
+
+const CONTACT_SHADOW_VS = `#version 300 es
+layout(location = 0) in vec2 a_pos;
+layout(location = 1) in vec2 a_center;
+layout(location = 2) in vec2 a_size;
+layout(location = 3) in vec4 a_shadow; // rotation (rad), padding, corner radius, opacity
+
+uniform vec2 u_resolution;
+uniform vec2 u_camPos;
+uniform float u_camZoom;
+uniform float u_camRot;
+
+out vec2 v_local;
+out vec2 v_size;
+out float v_padding;
+out float v_radius;
+out float v_opacity;
+
+void main() {
+  float padding = a_shadow.y;
+  vec2 local = (a_pos - 0.5) * (a_size + vec2(padding * 2.0));
+  v_local = local;
+  v_size = a_size;
+  v_padding = padding;
+  v_radius = a_shadow.z;
+  v_opacity = a_shadow.w;
+
+  float rc = cos(a_shadow.x);
+  float rs = sin(a_shadow.x);
+  vec2 rotatedLocal = vec2(local.x * rc - local.y * rs, local.x * rs + local.y * rc);
+  vec2 worldPos = a_center + rotatedLocal;
+  vec2 rel = worldPos - u_camPos;
+  float cc = cos(u_camRot);
+  float cs = sin(u_camRot);
+  vec2 rotatedCam = vec2(rel.x * cc - rel.y * cs, rel.x * cs + rel.y * cc);
+  vec2 ndc = (rotatedCam * u_camZoom) / (u_resolution * 0.5);
+  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+}
+`
+
+const CONTACT_SHADOW_FS = `#version 300 es
+precision highp float;
+
+in vec2 v_local;
+in vec2 v_size;
+in float v_padding;
+in float v_radius;
+in float v_opacity;
+
+out vec4 outColor;
+
+void main() {
+  vec2 halfSize = v_size * 0.5;
+  float radius = min(v_radius, min(halfSize.x, halfSize.y));
+  vec2 q = abs(v_local) - (halfSize - vec2(radius));
+  float dist = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+  if (dist <= 0.0) discard;
+  float falloff = 1.0 - smoothstep(0.0, max(v_padding, 0.0001), dist);
+  float alpha = falloff * falloff * v_opacity;
+  if (alpha <= 0.002) discard;
+  outColor = vec4(0.0, 0.0, 0.0, alpha);
 }
 `
 
@@ -807,6 +896,7 @@ interface SurfaceLightUniforms {
   u_lightHeights: WebGLUniformLocation | null
   u_lightPowers: WebGLUniformLocation | null
   u_ambient: WebGLUniformLocation | null
+  u_ambientColor: WebGLUniformLocation | null
   u_exposure: WebGLUniformLocation | null
   u_worldSize: WebGLUniformLocation | null
 }
@@ -843,11 +933,19 @@ interface BackgroundUniforms {
   u_worldSize: WebGLUniformLocation | null
   u_outColor: WebGLUniformLocation | null
   u_ambient: WebGLUniformLocation | null
+  u_ambientColor: WebGLUniformLocation | null
   u_lightCount: WebGLUniformLocation | null
   u_lightColors: WebGLUniformLocation | null
   u_lightPositions: WebGLUniformLocation | null
   u_lightHeights: WebGLUniformLocation | null
   u_lightPowers: WebGLUniformLocation | null
+}
+
+interface ContactShadowUniforms {
+  u_resolution: WebGLUniformLocation | null
+  u_camPos: WebGLUniformLocation | null
+  u_camZoom: WebGLUniformLocation | null
+  u_camRot: WebGLUniformLocation | null
 }
 
 interface LightFrame {
@@ -967,6 +1065,27 @@ function hexToRgba(hex: string, alpha = 1): [number, number, number, number] {
   ]
 }
 
+function contactShadowRadiusRatio(shapeId: string | undefined): number {
+  switch (shapeId) {
+    case 'circle':
+    case 'oval':
+    case 'diamond':
+    case 'hexagon':
+    case 'octagon':
+    case 'triangle':
+    case 'pentagon':
+    case 'star5':
+    case 'star6':
+      return 0.5
+    case 'rounded_square':
+      return 0.3
+    case 'square':
+      return 0.08
+    default:
+      return 0.12
+  }
+}
+
 export class GraphicsContext {
   gl: WebGL2RenderingContext
   onAssetMissing?: (assetKey: string) => void
@@ -978,7 +1097,11 @@ export class GraphicsContext {
   private surfaceSolidProgram: WebGLProgram
   private shadowSampleProgram: WebGLProgram
   private backgroundProgram: WebGLProgram
+  private contactShadowProgram: WebGLProgram
   private quadVao: WebGLVertexArrayObject
+  private quadBuffer: WebGLBuffer | null = null
+  private contactShadowVao: WebGLVertexArrayObject
+  private contactShadowBuffer: WebGLBuffer
   private solidUniforms: SolidUniforms
   private fieldUniforms: FieldUniforms
   private gridUniforms: GridUniforms
@@ -986,6 +1109,7 @@ export class GraphicsContext {
   private surfaceSolidUniforms: SurfaceSolidUniforms
   private shadowSampleUniforms: ShadowSampleUniforms
   private backgroundUniforms: BackgroundUniforms
+  private contactShadowUniforms: ContactShadowUniforms
 
   private textures = new Map<string, CachedTexture>()
   private loadingKeys = new Set<string>()
@@ -1035,7 +1159,10 @@ export class GraphicsContext {
     this.surfaceSolidProgram = this.createProgram(SURFACE_SOLID_VS, SURFACE_SOLID_FS)
     this.shadowSampleProgram = this.createProgram(SHADOW_SAMPLE_VS, SHADOW_SAMPLE_FS)
     this.backgroundProgram = this.createProgram(BACKGROUND_VS, BACKGROUND_FS)
+    this.contactShadowProgram = this.createProgram(CONTACT_SHADOW_VS, CONTACT_SHADOW_FS)
     this.quadVao = this.createQuadVao()
+    this.contactShadowBuffer = gl.createBuffer()!
+    this.contactShadowVao = this.createContactShadowVao()
 
     this.solidUniforms = {
       u_resolution: gl.getUniformLocation(this.solidProgram, 'u_resolution'),
@@ -1089,6 +1216,7 @@ export class GraphicsContext {
     this.surfaceSolidUniforms = this.createSurfaceSolidUniforms()
     this.shadowSampleUniforms = this.createShadowSampleUniforms()
     this.backgroundUniforms = this.createBackgroundUniforms()
+    this.contactShadowUniforms = this.createContactShadowUniforms()
     this.materialDetailTexture = this.createMaterialDetailTexture()
   }
 
@@ -1120,6 +1248,7 @@ export class GraphicsContext {
       u_lightHeights: loc('u_lightHeights[0]'),
       u_lightPowers: loc('u_lightPowers[0]'),
       u_ambient: loc('u_ambient'),
+      u_ambientColor: loc('u_ambientColor'),
       u_exposure: loc('u_exposure'),
       u_worldSize: loc('u_worldSize'),
       u_stampMask: loc('u_stampMask'),
@@ -1155,6 +1284,7 @@ export class GraphicsContext {
       u_lightHeights: loc('u_lightHeights[0]'),
       u_lightPowers: loc('u_lightPowers[0]'),
       u_ambient: loc('u_ambient'),
+      u_ambientColor: loc('u_ambientColor'),
       u_exposure: loc('u_exposure'),
       u_worldSize: loc('u_worldSize'),
       u_material: loc('u_material'),
@@ -1203,6 +1333,7 @@ export class GraphicsContext {
       u_worldSize: loc('u_worldSize'),
       u_outColor: loc('u_outColor'),
       u_ambient: loc('u_ambient'),
+      u_ambientColor: loc('u_ambientColor'),
       u_lightCount: loc('u_lightCount'),
       u_lightColors: loc('u_lightColors[0]'),
       u_lightPositions: loc('u_lightPositions[0]'),
@@ -1321,7 +1452,7 @@ export class GraphicsContext {
       gl.uniform2f(this.surfaceSolidUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
       gl.uniform1f(this.surfaceSolidUniforms.u_rectRot, 0)
       gl.uniform4fv(this.surfaceSolidUniforms.u_color, hexToRgba(session.baseColor))
-      gl.uniform1i(this.surfaceSolidUniforms.u_material, MATERIAL_MATTE)
+      gl.uniform1i(this.surfaceSolidUniforms.u_material, MATERIAL_TABLE)
       gl.uniform1i(this.surfaceSolidUniforms.u_bevelMode, 2)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelStrength, TABLE_BEVEL_STRENGTH)
       gl.uniform1f(this.surfaceSolidUniforms.u_bevelWidth, TABLE_BEVEL_WIDTH)
@@ -1408,7 +1539,7 @@ export class GraphicsContext {
         gl.uniform2f(this.surfaceFieldUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
         gl.uniform1f(this.surfaceFieldUniforms.u_rectRot, 0)
         gl.uniform1i(this.surfaceFieldUniforms.u_tintMode, 0)
-        gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_MATTE)
+        gl.uniform1i(this.surfaceFieldUniforms.u_material, MATERIAL_TABLE)
         gl.uniform1i(this.surfaceFieldUniforms.u_hasStampMask, 0)
         gl.uniform1i(this.surfaceFieldUniforms.u_bevelMode, 2)
         gl.uniform1f(this.surfaceFieldUniforms.u_bevelStrength, TABLE_BEVEL_STRENGTH)
@@ -1459,6 +1590,9 @@ export class GraphicsContext {
         gl.uniform1f(this.fieldUniforms.u_opacity, 1)
       }
     }
+
+    // 5a. Независимые от ламп мягкие контактные тени под объектами.
+    this.renderContactShadows(session, camera, cssWidth, cssHeight, animation)
 
     // 5b. Фреймы: над полями, сеткой и рисованием, но под фишками и стопками.
     if (session.frames.length > 0) {
@@ -1521,6 +1655,142 @@ export class GraphicsContext {
     this.drawPlayerTokens(session, camera, cssWidth, cssHeight, lightingEnabled, localSlotId)
   }
 
+  /**
+   * Мягкая контактная тень под объектами: SDF-прямоугольник с внешним градиентом.
+   * Не зависит от ламп; все тени рисуются одним instanced-вызовом.
+   */
+  private renderContactShadows(
+    session: TabletopSession,
+    camera: Camera2D,
+    cssWidth: number,
+    cssHeight: number,
+    animation?: TabletopAnimationFrame,
+  ): void {
+    const transforms = animation?.transforms
+    const hidden = animation?.hiddenIds
+
+    const instanceData: number[] = []
+    const pushShadow = (
+      centerX: number,
+      centerY: number,
+      width: number,
+      height: number,
+      rotationDeg: number,
+      radiusRatio = 0.12,
+    ) => {
+      const minSide = Math.min(width, height)
+      if (!(width > 0) || !(height > 0) || minSide <= 0)
+        return
+      const padding = Math.min(
+        CONTACT_SHADOW_PADDING_MAX,
+        Math.max(CONTACT_SHADOW_PADDING_MIN, minSide * CONTACT_SHADOW_PADDING_RATIO),
+      )
+      instanceData.push(
+        centerX,
+        centerY,
+        width,
+        height,
+        (rotationDeg * Math.PI) / 180,
+        padding,
+        minSide * radiusRatio,
+        CONTACT_SHADOW_OPACITY,
+      )
+    }
+
+    for (const field of session.fields) {
+      if (hidden?.has(field.instanceId))
+        continue
+      const transform = transforms?.get(field.instanceId)
+      const scale = transform?.scale ?? 1
+      const width = field.size.x * scale
+      const height = field.size.y * scale * (transform?.scaleY ?? 1)
+      const x = transform?.x ?? field.worldPos.x
+      const y = transform?.y ?? field.worldPos.y
+      pushShadow(x + width * 0.5, y + height * 0.5, width, height, transform?.rotation ?? field.rotation, 0.06)
+    }
+
+    for (const frame of session.frames) {
+      if (hidden?.has(frame.instanceId))
+        continue
+      const transform = transforms?.get(frame.instanceId)
+      const scale = transform?.scale ?? 1
+      const width = frame.size.x * scale * (transform?.scaleX ?? 1)
+      const height = frame.size.y * scale * (transform?.scaleY ?? 1)
+      const x = transform?.x ?? frame.worldPos.x
+      const y = transform?.y ?? frame.worldPos.y
+      pushShadow(x + width * 0.5, y + height * 0.5, width, height, transform?.rotation ?? frame.rotation)
+    }
+
+    for (const stack of session.stacks) {
+      if (hidden?.has(stack.instanceId) || stack.items.length === 0)
+        continue
+      const transform = transforms?.get(stack.instanceId)
+      const scale = transform?.scale ?? 1
+      const width = stack.aspectW * stack.scale * scale * (transform?.scaleX ?? 1)
+      const height = stack.aspectH * stack.scale * scale * (transform?.scaleY ?? 1)
+      const topItem = stack.items[stack.items.length - 1]!
+      pushShadow(
+        transform?.x ?? stack.worldPos.x,
+        transform?.y ?? stack.worldPos.y,
+        width,
+        height,
+        transform?.rotation ?? stack.rotation,
+        contactShadowRadiusRatio(topItem.config.front?.base?.shapeId),
+      )
+    }
+
+    for (const chip of session.chips) {
+      if (hidden?.has(chip.instanceId))
+        continue
+      const transform = transforms?.get(chip.instanceId)
+      const scale = transform?.scale ?? 1
+      const width = chip.config.aspectW * chip.config.scale * scale * (transform?.scaleX ?? 1)
+      const height = chip.config.aspectH * chip.config.scale * scale * (transform?.scaleY ?? 1)
+      pushShadow(
+        transform?.x ?? chip.worldPos.x,
+        transform?.y ?? chip.worldPos.y,
+        width,
+        height,
+        transform?.rotation ?? chip.rotation,
+        contactShadowRadiusRatio(chip.config.front?.base?.shapeId),
+      )
+    }
+
+    for (const slot of session.playerSlots) {
+      if (!slot.peerId || !slot.worldPos)
+        continue
+      pushShadow(
+        slot.worldPos.x,
+        slot.worldPos.y,
+        PLAYER_TOKEN_SIZE,
+        PLAYER_TOKEN_SIZE,
+        slot.rotation ?? 0,
+        0.5,
+      )
+    }
+
+    if (instanceData.length === 0)
+      return
+
+    const data = new Float32Array(instanceData)
+    const count = instanceData.length / 8
+
+    const { gl } = this
+    const u = this.contactShadowUniforms
+    gl.bindVertexArray(this.contactShadowVao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.contactShadowBuffer)
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW)
+    gl.useProgram(this.contactShadowProgram)
+    gl.uniform2f(u.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(u.u_camPos, camera.x, camera.y)
+    gl.uniform1f(u.u_camZoom, camera.zoom)
+    gl.uniform1f(u.u_camRot, camera.rotation)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
+    gl.bindVertexArray(this.quadVao)
+  }
+
   /** Фоновый градиент: AO-кольцо у стола и слабые вклады ламп. Только при включённом свете. */
   renderBackground(
     session: TabletopSession,
@@ -1542,7 +1812,9 @@ export class GraphicsContext {
     gl.uniform1f(u.u_camRot, camera.rotation)
     gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
     gl.uniform3f(u.u_outColor, r, g, b)
+    const [ambientR, ambientG, ambientB] = hexToRgba(session.lighting.ambientColor ?? '#ffffff')
     gl.uniform1f(u.u_ambient, session.lighting.ambient / 100)
+    gl.uniform3f(u.u_ambientColor, ambientR, ambientG, ambientB)
     gl.uniform1i(u.u_lightCount, frame.count)
     gl.uniform3fv(u.u_lightColors, frame.colors)
     gl.uniform2fv(u.u_lightPositions, frame.positions)
@@ -2358,6 +2630,7 @@ export class GraphicsContext {
     const lighting = session.lighting
     const frame = this.getLightFrame(session)
 
+    const [ambientR, ambientG, ambientB] = hexToRgba(lighting.ambientColor ?? '#ffffff')
     const applyLights = (u: SurfaceLightUniforms): void => {
       gl.uniform1i(u.u_shadowA, 1)
       gl.uniform1i(u.u_detail, 2)
@@ -2367,6 +2640,7 @@ export class GraphicsContext {
       gl.uniform1fv(u.u_lightHeights, frame.heights)
       gl.uniform1fv(u.u_lightPowers, frame.powers)
       gl.uniform1f(u.u_ambient, lighting.ambient / 100)
+      gl.uniform3f(u.u_ambientColor, ambientR, ambientG, ambientB)
       gl.uniform1f(u.u_exposure, LIGHTING_EXPOSURE)
       gl.uniform2f(u.u_worldSize, session.worldSize.x, session.worldSize.y)
     }
@@ -3543,6 +3817,7 @@ export class GraphicsContext {
     this.gl.deleteProgram(this.surfaceSolidProgram)
     this.gl.deleteProgram(this.shadowSampleProgram)
     this.gl.deleteProgram(this.backgroundProgram)
+    this.gl.deleteProgram(this.contactShadowProgram)
     for (const item of this.bakedChips.values()) {
       this.gl.deleteTexture(item.texture)
       if (item.stampMask)
@@ -3570,12 +3845,17 @@ export class GraphicsContext {
     this.shadowLocalActive = false
     this.shadowMaskSignature = null
     this.gl.deleteVertexArray(this.quadVao)
+    this.gl.deleteVertexArray(this.contactShadowVao)
+    this.gl.deleteBuffer(this.contactShadowBuffer)
+    if (this.quadBuffer)
+      this.gl.deleteBuffer(this.quadBuffer)
   }
 
   private createQuadVao(): WebGLVertexArrayObject {
     const { gl } = this
     const vao = gl.createVertexArray()!
     const vbo = gl.createBuffer()!
+    this.quadBuffer = vbo
     gl.bindVertexArray(vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW)
@@ -3583,6 +3863,41 @@ export class GraphicsContext {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
     gl.bindVertexArray(null)
     return vao
+  }
+
+  private createContactShadowVao(): WebGLVertexArrayObject {
+    const { gl } = this
+    const vao = gl.createVertexArray()!
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+
+    const stride = 8 * 4
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.contactShadowBuffer)
+    gl.enableVertexAttribArray(1)
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 0)
+    gl.vertexAttribDivisor(1, 1)
+    gl.enableVertexAttribArray(2)
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 8)
+    gl.vertexAttribDivisor(2, 1)
+    gl.enableVertexAttribArray(3)
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, stride, 16)
+    gl.vertexAttribDivisor(3, 1)
+    gl.bindVertexArray(null)
+    return vao
+  }
+
+  private createContactShadowUniforms(): ContactShadowUniforms {
+    const { gl } = this
+    const program = this.contactShadowProgram
+    const loc = (name: string) => gl.getUniformLocation(program, name)
+    return {
+      u_resolution: loc('u_resolution'),
+      u_camPos: loc('u_camPos'),
+      u_camZoom: loc('u_camZoom'),
+      u_camRot: loc('u_camRot'),
+    }
   }
 
   private createProgram(vsSource: string, fsSource: string): WebGLProgram {

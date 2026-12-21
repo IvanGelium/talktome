@@ -19,6 +19,7 @@ describe('tabletop lighting config', () => {
     expect(session.lighting.enabled).toBe(true)
     expect(session.lighting.shadowSamples).toBe(48)
     expect(session.lighting.ambient).toBe(10)
+    expect(session.lighting.ambientColor).toBe('#ffffff')
     expect(session.lighting.lights).toHaveLength(3)
     expect(session.lighting.lights.filter(light => light.enabled)).toHaveLength(2)
     expect(session.lighting.lights[2]!.enabled).toBe(false)
@@ -72,6 +73,12 @@ describe('tabletop lighting config', () => {
     expect(lighting.lights[0]!.height).toBe(4)
     expect(lighting.lights[0]!.power).toBe(100)
     expect(lighting.lights[0]!.flickerSpeed).toBe(4)
+  })
+
+  it('normalizes the ambient color and falls back on invalid values', () => {
+    const base = createDefaultLighting({ x: 40, y: 30 })
+    expect(normalizeLightingConfig({ ...base, ambientColor: '#ff8800' }, { x: 40, y: 30 }).ambientColor).toBe('#ff8800')
+    expect(normalizeLightingConfig({ ...base, ambientColor: 'red' }, { x: 40, y: 30 }).ambientColor).toBe('#ffffff')
   })
 
   it('normalizes the shadow sample slider to its new minimum', () => {

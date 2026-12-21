@@ -233,6 +233,13 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   (`bakingKeys`); при `destroy()` очередь очищается, in-flight проверяют
   `disposed`. Отсортированные lists сцены кэшируются в `sortedSceneCache`
   по `session + revision` с проверкой identity исходных массивов.
+- Визуальная ветка `visual/tabletop-materials-contact-shadows`: стол получил
+  `MATERIAL_TABLE` (roughness 0.68, умереннее wood grain / вариацию roughness,
+  более жёсткий falloff бевела), `TabletopLightingConfig.ambientColor` (UI-пикер,
+  normalize, uniform в surface/background шейдерах), большой мягкий контактный
+  shadow стола в background (не зависит от ламп) и instanced SDF-контактные тени
+  для всех столешных объектов (`renderContactShadows`, один draw call, VAO +
+  per-instance buffer, формы чипов по shapeId).
 - Ветка `perf/tabletop-reactive-hot-path`: `pointerScreen`/`pointerWorld` вынесены
   из reactive `TabletopAppState` в обычные поля `TtApp`/`TabletopInputHost`.
   Deep-watch всего state заменён на лёгкий tuple-watch (session/revision,

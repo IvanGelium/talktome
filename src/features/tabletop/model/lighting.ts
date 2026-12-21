@@ -89,6 +89,7 @@ export function createDefaultLighting(worldSize: Vec2): TabletopLightingConfig {
   return {
     enabled: true,
     ambient: 10,
+    ambientColor: '#ffffff',
     shadowSamples: DEFAULT_SHADOW_SAMPLES,
     lights,
   }
@@ -158,6 +159,9 @@ export function normalizeLightingConfig(
     ambient: Number.isFinite(config.ambient)
       ? clamp(config.ambient, 0, 100)
       : defaults.ambient,
+    ambientColor: typeof config.ambientColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.ambientColor)
+      ? config.ambientColor
+      : defaults.ambientColor,
     shadowSamples: Number.isFinite(config.shadowSamples)
       ? Math.round(clamp(config.shadowSamples, SHADOW_SAMPLES_MIN, SHADOW_SAMPLES_MAX))
       : defaults.shadowSamples,

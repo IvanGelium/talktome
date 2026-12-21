@@ -465,6 +465,12 @@ function setLightColor(index: number, event: Event) {
   updateLight(index, { color: (event.target as HTMLInputElement).value })
 }
 
+function setAmbientLightColor(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  if (/^#[0-9a-f]{6}$/i.test(value))
+    updateLighting({ ambientColor: value })
+}
+
 function setLightFlicker(index: number, value: string | number | undefined) {
   if (typeof value === 'string') {
     updateLight(index, { flicker: value as TabletopLightSettings['flicker'] })
@@ -1211,6 +1217,16 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
                     :step="1"
                     @update:model-value="(value: number) => updateLighting({ ambient: value })"
                   />
+                </div>
+
+                <div class="color-row">
+                  <span class="field-label">{{ t('tabletop.ambient_light_color') }}</span>
+                  <input
+                    :value="TtApp.state.session.lighting.ambientColor ?? '#ffffff'"
+                    type="color"
+                    class="color-picker"
+                    @input="setAmbientLightColor"
+                  >
                 </div>
 
                 <div class="field-group">

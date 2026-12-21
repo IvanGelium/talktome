@@ -56,6 +56,8 @@ export interface TabletopLightSettings {
 export interface TabletopLightingConfig {
   enabled: boolean
   ambient: number // 0..100, фоновая яркость стола при включённом свете
+  /** Цвет фонового/общего света (hex). */
+  ambientColor: string
   shadowSamples: number // 8..160 сэмплов на одну тень одного источника
   lights: TabletopLightSettings[]
 }

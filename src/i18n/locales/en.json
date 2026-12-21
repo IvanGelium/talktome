@@ -270,6 +270,7 @@
     "tabletop.added_entities_empty": "Nothing added yet",
     "tabletop.align_center": "Center",
     "tabletop.all_types": "All types",
+    "tabletop.ambient_light_color": "Ambient light color",
     "tabletop.anchor_stamp_frame": "Anchor stamp frame",
     "tabletop.anchors_frame": "Anchors frame",
     "tabletop.apply": "Apply",

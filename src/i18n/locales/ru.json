@@ -274,6 +274,7 @@
     "tabletop.added_entities_empty": "Пока ничего не добавлено",
     "tabletop.align_center": "По центру",
     "tabletop.all_types": "Все типы",
+    "tabletop.ambient_light_color": "Цвет общего света",
     "tabletop.anchor_stamp_frame": "Якорная рамка штампов",
     "tabletop.anchors_frame": "Рамка якорей",
     "tabletop.apply": "Применить",
