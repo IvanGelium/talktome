@@ -4,7 +4,7 @@ import { validateTabletopCommand } from '@/features/tabletop/engine/authority'
 import { applyCommandToSession, buildInverseCommand } from '@/features/tabletop/engine/commands'
 import { hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
-import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, fitFrameToImage, frameTextTint, getFrameTextDrawRect, isFrameSize, normalizeFrame, wrapFrameTextLines } from '@/features/tabletop/model/frame'
+import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, fitFrameToImage, frameTextTint, getFrameTextCanvasSize, isFrameSize, normalizeFrame, wrapFrameTextLines } from '@/features/tabletop/model/frame'
 
 function makeFrame(id = 'frame-1', patch: Partial<TabletopFrame> = {}): TabletopFrame {
   return {
@@ -51,14 +51,18 @@ describe('frame model', () => {
     expect(wrapFrameTextLines('abcdefghij', value => value.length, 4)).toEqual(['abcd', 'efgh', 'ij'])
   })
 
-  it('keeps baked text proportions independent of the frame aspect', () => {
-    expect(getFrameTextDrawRect(0, 0, 8, 11)).toEqual({ x: 0, y: 0, width: 8, height: 11 })
-    // Фрейм 8×1: текст всё равно полной высоты 11 и не сжимается в полоску.
-    expect(getFrameTextDrawRect(0, 0, 8, 1)).toEqual({ x: 0, y: -5, width: 8, height: 11 })
-    // Широкий фрейм: текст прежнего размера, по центру.
-    expect(getFrameTextDrawRect(10, 20, 14, 12)).toEqual({ x: 13, y: 20.5, width: 8, height: 11 })
-    // Анимация переворота (scaleX) всё ещё сжимает текст по оси.
-    expect(getFrameTextDrawRect(0, 0, 8, 11, 0.25, 1)).toEqual({ x: 3, y: 0, width: 2, height: 11 })
+  it('bakes text for the frame aspect instead of stretching the default texture', () => {
+    expect(getFrameTextCanvasSize({ x: 8, y: 11 })).toEqual({ x: 512, y: 704 })
+    // Фрейм 8×1: canvas 512×64, текст вписывается в него, а не сжимается в полоску.
+    expect(getFrameTextCanvasSize({ x: 8, y: 1 })).toEqual({ x: 512, y: 64 })
+    expect(getFrameTextCanvasSize({ x: 14, y: 12 })).toEqual({ x: 896, y: 768 })
+    // Пропорции canvas совпадают с пропорциями фрейма.
+    expect(512 / 64).toBe(8 / 1)
+    expect(896 / 768).toBe(14 / 12)
+    // Огромный фрейм ограничен по максимальной стороне, но не искажён.
+    const huge = getFrameTextCanvasSize({ x: 200, y: 100 })
+    expect(Math.max(huge.x, huge.y)).toBe(2048)
+    expect(huge.x / huge.y).toBe(2)
   })
 
   it('chooses a contrasting text tint for frame colors', () => {

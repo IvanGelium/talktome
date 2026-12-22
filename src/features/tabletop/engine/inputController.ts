@@ -1318,7 +1318,11 @@ export class TabletopInputController {
         this.stackHoldAction = null
         this.canvas?.releasePointerCapture(e.pointerId)
         if (act.type === 'draw') {
-          this.host.drawFromStackToGhost(act.stackId, 1, 'top', act.screenX, act.screenY)
+          // Короткий клик по колоде — обычное выделение + режим перемещения,
+          // как у чипов/полей/фреймов. Добор карт остаётся на удержании (колесо)
+          // и на Alt+клике.
+          this.host.state.selectedIds = [act.stackId]
+          this.host.startGhostMove(act.screenX, act.screenY)
         }
         else {
           this.host.mergeSelectedIntoStack(act.stackId, 'top')

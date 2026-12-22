@@ -209,6 +209,8 @@ export interface TabletopFrameSide {
   text: string
   imageAssetKey?: string
   textStyle: TabletopFrameTextStyle
+  /** Размер фрейма, под который запечена текстовая текстура. */
+  textAssetSize?: Vec2
 }
 
 export type TabletopFrameSideKey = 'front' | 'back'

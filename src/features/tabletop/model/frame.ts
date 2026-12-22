@@ -10,6 +10,7 @@ export const FRAME_DEFAULT_COLOR = '#f2ead8'
 export const FRAME_TEXT_MAX_LENGTH = 1000
 
 const FRAME_TEXT_PX_PER_UNIT = 64
+const FRAME_TEXT_MAX_CANVAS_SIDE = 2048
 const FRAME_TEXT_MIN_FONT_SIZE = 4
 const FRAME_TEXT_MAX_FONT_SIZE = 96
 
@@ -28,26 +29,17 @@ export const DEFAULT_FRAME_TEXT_STYLE: TabletopFrameTextStyle = {
 }
 
 /**
- * Квад, в который рисуется baked-текстура фрейма. Размер всегда основан на
- * FRAME_TEXT_SIZE (8×11), а не на текущем size фрейма: иначе текст
- * растягивается/сжимается вместе с фреймом. Анимационный scaleX/scaleY
- * (переворот) при этом учитывается. Квад центрируется во фрейме.
+ * Размер canvas, в который запекается текст для фрейма данного размера:
+ * тот же aspect ratio, что и у фрейма, с ограничением по максимальной стороне,
+ * чтобы огромные фреймы (до 200×200) не создавали гигантский canvas.
  */
-export function getFrameTextDrawRect(
-  frameX: number,
-  frameY: number,
-  frameWidth: number,
-  frameHeight: number,
-  scaleX = 1,
-  scaleY = 1,
-): { x: number, y: number, width: number, height: number } {
-  const width = FRAME_TEXT_SIZE.x * scaleX
-  const height = FRAME_TEXT_SIZE.y * scaleY
+export function getFrameTextCanvasSize(size: Vec2): Vec2 {
+  const baseWidth = Math.max(1, size.x) * FRAME_TEXT_PX_PER_UNIT
+  const baseHeight = Math.max(1, size.y) * FRAME_TEXT_PX_PER_UNIT
+  const scale = Math.min(1, FRAME_TEXT_MAX_CANVAS_SIDE / Math.max(baseWidth, baseHeight))
   return {
-    x: frameX + (frameWidth - width) * 0.5,
-    y: frameY + (frameHeight - height) * 0.5,
-    width,
-    height,
+    x: Math.max(1, Math.round(baseWidth * scale)),
+    y: Math.max(1, Math.round(baseHeight * scale)),
   }
 }
 
@@ -84,6 +76,12 @@ export function normalizeFrameSide(side: Partial<TabletopFrameSide> | null | und
   const contentType = side?.contentType === 'text' || side?.contentType === 'image'
     ? side.contentType
     : 'empty'
+  const bakedSize = side?.textAssetSize
+  const textAssetSize = bakedSize
+    && Number.isFinite(bakedSize.x) && Number.isFinite(bakedSize.y)
+    && bakedSize.x > 0 && bakedSize.y > 0
+    ? { x: bakedSize.x, y: bakedSize.y }
+    : undefined
   return {
     contentType,
     text: typeof side?.text === 'string'
@@ -93,6 +91,9 @@ export function normalizeFrameSide(side: Partial<TabletopFrameSide> | null | und
       ? side.imageAssetKey
       : undefined,
     textStyle: normalizeFrameTextStyle(side?.textStyle),
+    ...(textAssetSize
+      ? { textAssetSize }
+      : {}),
   }
 }
 
@@ -246,16 +247,22 @@ export interface FrameTextRenderResult {
 export function renderFrameTextCanvas(
   text: string,
   style: TabletopFrameTextStyle = DEFAULT_FRAME_TEXT_STYLE,
+  size: Vec2 = FRAME_TEXT_SIZE,
 ): FrameTextRenderResult {
-  const width = FRAME_TEXT_SIZE.x * FRAME_TEXT_PX_PER_UNIT
-  const height = FRAME_TEXT_SIZE.y * FRAME_TEXT_PX_PER_UNIT
+  const canvasSize = getFrameTextCanvasSize(size)
+  const width = canvasSize.x
+  const height = canvasSize.y
+  // Стиль (fontSize) задан в пикселях при 64 px/юнит. При уменьшении canvas
+  // (большой фрейм) масштабируем и шрифт, чтобы сохранить мировой размер текста.
+  const pixelScale = width / (Math.max(1, size.x) * FRAME_TEXT_PX_PER_UNIT)
+  const minFontSize = Math.max(1, Math.round(FRAME_TEXT_MIN_FONT_SIZE * pixelScale))
   const measureCanvas = document.createElement('canvas')
   const measureCtx = measureCanvas.getContext('2d')
   if (!measureCtx)
     throw new Error(t('tabletop.canvas2d_is_not_available'))
 
   const textStyle = normalizeFrameTextStyle(style)
-  let fontSize = textStyle.fontSize
+  let fontSize = Math.max(minFontSize, Math.round(textStyle.fontSize * pixelScale))
   let lines: string[] = []
   let lineHeight = 25
   let padding = 22
@@ -271,9 +278,9 @@ export function renderFrameTextCanvas(
       fitted = true
       break
     }
-    if (fontSize <= FRAME_TEXT_MIN_FONT_SIZE)
+    if (fontSize <= minFontSize)
       break
-    fontSize = Math.max(FRAME_TEXT_MIN_FONT_SIZE, Math.floor(fontSize * 0.9))
+    fontSize = Math.max(minFontSize, Math.floor(fontSize * 0.9))
   }
   if (!fitted)
     throw new Error(t('tabletop.the_text_is_too_long_for_one_frame'))
@@ -298,7 +305,7 @@ export function renderFrameTextCanvas(
   })
   return {
     canvas,
-    size: { ...FRAME_TEXT_SIZE },
+    size: { ...size },
   }
 }
 

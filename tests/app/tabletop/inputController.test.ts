@@ -596,6 +596,34 @@ describe('tabletop input controller', () => {
     controller.unbind()
   })
 
+  it('starts moving a deck on a plain click instead of drawing its top card', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const host = makeHost()
+    const items: ChipStackItem[] = Array.from({ length: 3 }, (_, index) => ({
+      name: `card-${index}`,
+      entityType: 'card',
+      config: { aspectW: 1, aspectH: 1, scale: 1 } as ChipStackItem['config'],
+      flippable: true,
+      canTakeToHand: true,
+      gmOnly: false,
+      teamId: null,
+    }))
+    host.state.session!.stacks.push(makeStack('deck', { items }))
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    canvas.dispatch('pointerup', createPointerEvent(0, 50, 50))
+
+    expect(host.state.selectedIds).toEqual(['deck'])
+    expect(host.startGhostMove).toHaveBeenCalledWith(50, 50)
+    expect(host.drawFromStackToGhost).not.toHaveBeenCalled()
+    controller.unbind()
+  })
+
   it('takes the whole stack on a fast upward flick', () => {
     const windowTarget = createEventTarget()
     vi.stubGlobal('window', windowTarget)

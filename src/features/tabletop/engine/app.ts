@@ -62,10 +62,15 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   })
 }
 
-async function saveFrameTextAsset(frameName: string, text: string, style: TabletopFrameTextStyle): Promise<string> {
+async function saveFrameTextAsset(
+  frameName: string,
+  text: string,
+  style: TabletopFrameTextStyle,
+  size: Vec2 = FRAME_TEXT_SIZE,
+): Promise<string> {
   if (text.length > FRAME_TEXT_MAX_LENGTH)
     throw new Error(t('tabletop.frame_text_too_long', { count: FRAME_TEXT_MAX_LENGTH }))
-  const { canvas } = renderFrameTextCanvas(text, normalizeFrameTextStyle(style))
+  const { canvas } = renderFrameTextCanvas(text, normalizeFrameTextStyle(style), size)
   const blob = await canvasToBlob(canvas)
   const assetKey = `frame-text-${crypto.randomUUID()}`
   await mediaDbService.saveAsset(assetKey, t('tabletop.text_label', { name: frameName }), 'app', blob)
@@ -1312,6 +1317,8 @@ class TabletopApplication {
         this.camera.zoom = this.camera.targetZoom = fitZoom * 0.8
       }
     }
+    if (snapshot.hostPeerId === this.state.localPeerId)
+      void this.refreshOutdatedFrameTexts()
   }
 
   clearSession(): void {
@@ -2592,7 +2599,76 @@ class TabletopApplication {
     const session = this.state.session
     if (!session)
       return
-    void this.dispatch({ type: 'update_frame', id, patch })
+    const frame = session.frames.find(item => item.instanceId === id)
+    const nextSize = patch.size
+    const sizeChanged = Boolean(frame && nextSize
+      && (nextSize.x !== frame.size.x || nextSize.y !== frame.size.y))
+    if (!frame || !sizeChanged || !nextSize) {
+      void this.dispatch({ type: 'update_frame', id, patch })
+      return
+    }
+    void this.dispatchFrameUpdateWithRebakedText(frame, patch, nextSize)
+  }
+
+  /** При смене размера фрейма перепекает текст, чтобы текстура совпала с новым aspect ratio. */
+  private async dispatchFrameUpdateWithRebakedText(
+    frame: TabletopFrame,
+    patch: Partial<Pick<TabletopFrame, 'color' | 'size' | 'isFlipped' | 'front' | 'back' | 'playersCanControl' | 'playersCanEdit'>>,
+    size: Vec2,
+  ): Promise<void> {
+    const rebake = async (side: TabletopFrameSide): Promise<TabletopFrameSide> => {
+      if (side.contentType !== 'text' || !side.text.trim())
+        return side
+      return {
+        ...side,
+        imageAssetKey: await saveFrameTextAsset(frame.name, side.text, side.textStyle, size),
+        textAssetSize: { ...size },
+      }
+    }
+    const front = await rebake(patch.front ?? frame.front)
+    const back = await rebake(patch.back ?? frame.back)
+    if (!this.state.session?.frames.some(item => item.instanceId === frame.instanceId))
+      return
+    await this.dispatch({
+      type: 'update_frame',
+      id: frame.instanceId,
+      patch: { ...patch, front, back },
+    })
+  }
+
+  /** Перепекает текстовые стороны, запечённые под старый/чужой размер фрейма. */
+  async refreshOutdatedFrameTexts(): Promise<void> {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return
+    for (const frame of [...session.frames]) {
+      for (const key of ['front', 'back'] as const) {
+        const side = frame[key]
+        if (side.contentType !== 'text' || !side.text.trim())
+          continue
+        if (side.textAssetSize
+          && side.textAssetSize.x === frame.size.x
+          && side.textAssetSize.y === frame.size.y) {
+          continue
+        }
+        const assetKey = await saveFrameTextAsset(frame.name, side.text, side.textStyle, frame.size)
+        const current = this.state.session?.frames.find(item => item.instanceId === frame.instanceId)
+        if (!current)
+          continue
+        const nextSide: TabletopFrameSide = {
+          ...current[key],
+          imageAssetKey: assetKey,
+          textAssetSize: { ...frame.size },
+        }
+        await this.dispatch({
+          type: 'update_frame',
+          id: frame.instanceId,
+          patch: key === 'front'
+            ? { front: nextSide }
+            : { back: nextSide },
+        }, { skipUndo: true })
+      }
+    }
   }
 
   removeFrame(instanceId: string): void {
@@ -2662,7 +2738,7 @@ class TabletopApplication {
     if (text.length > FRAME_TEXT_MAX_LENGTH)
       throw new Error(t('tabletop.frame_text_too_long', { count: FRAME_TEXT_MAX_LENGTH }))
     const style = normalizeFrameTextStyle(frame[sideKey].textStyle)
-    const assetKey = await saveFrameTextAsset(frame.name, text, style)
+    const assetKey = await saveFrameTextAsset(frame.name, text, style, frame.size)
     if (!this.state.session?.frames.some(item => item.instanceId === frameId))
       return false
     const side: TabletopFrameSide = {
@@ -2671,6 +2747,7 @@ class TabletopApplication {
       text,
       textStyle: style,
       imageAssetKey: assetKey,
+      textAssetSize: { ...frame.size },
     }
     const applied = await this.dispatch({
       type: 'update_frame',
@@ -2697,6 +2774,7 @@ class TabletopApplication {
       contentType: 'image',
       text: '',
       imageAssetKey: assetKey,
+      textAssetSize: undefined,
     }
     const applied = await this.dispatch({
       type: 'update_frame',
@@ -2729,18 +2807,27 @@ class TabletopApplication {
     if (size && !isFrameSize(size))
       throw new Error(t('tabletop.frame_size_must_be_an_integer_number_of_units'))
 
+    const nextSize = size ?? frame.size
     const prepare = async (source: TabletopFrameSide): Promise<TabletopFrameSide> => {
       const side = normalizeFrameSide(JSON.parse(JSON.stringify(source)) as TabletopFrameSide)
       if (side.text.length > FRAME_TEXT_MAX_LENGTH)
         throw new Error(t('tabletop.frame_text_too_long', { count: FRAME_TEXT_MAX_LENGTH }))
       if (side.contentType === 'text') {
-        if (side.text.trim())
-          side.imageAssetKey = await saveFrameTextAsset(frame.name, side.text, side.textStyle)
-        else
+        if (side.text.trim()) {
+          side.imageAssetKey = await saveFrameTextAsset(frame.name, side.text, side.textStyle, nextSize)
+          side.textAssetSize = { ...nextSize }
+        }
+        else {
           side.imageAssetKey = undefined
+          side.textAssetSize = undefined
+        }
       }
       else if (side.contentType === 'empty') {
         side.imageAssetKey = undefined
+        side.textAssetSize = undefined
+      }
+      else if (side.contentType === 'image') {
+        side.textAssetSize = undefined
       }
       return side
     }

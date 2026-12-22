@@ -470,12 +470,16 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
 - `FRAME_TEXT_MAX_LENGTH = 1000` **на сторону**; `renderFrameTextCanvas(text, style)`:
   переносы по словам, подгонка шрифта вниз (минимум 4px), выравнивание left/center/right, цвет.
   Текст печётся в отдельный asset; стиль сохраняется в сессии.
-- Рендер текста не зависит от пропорций фрейма: `getFrameTextDrawRect()`
-  (`model/frame.ts`) возвращает квад `FRAME_TEXT_SIZE` (8×11), центрированный
-  во фрейме; `renderer.drawFrame` рисует текстовую текстуру в этом кваде, а не
-  растягивает на `frame.size`. Фрейм 8×1 показывает текст полной высоты
-  (выходит за рамку, clipping нет). Анимационные `scaleX/scaleY` (переворот)
-  учитываются; картинки по-прежнему тянутся на весь frame rect — их не менять.
+- Текст запекается под размер фрейма: `renderFrameTextCanvas(text, style, size)`
+  делает canvas с тем же aspect ratio, что и `size` (64 px/юнит, любая сторона
+  ≤ 2048, шрифт масштабируется вместе с canvas). `saveFrameTextAsset(..., size)`
+  используют `pasteFrameText`, `saveFrameEdit` и `updateFrame` (при изменении
+  size хост перепекает текстовые стороны). В `TabletopFrameSide` хранится
+  `textAssetSize`; в `applyAuthoritativeSnapshot` хост вызывает
+  `refreshOutdatedFrameTexts()` — старые текстуры без размера/с другим размером
+  перепекаются под текущий `frame.size`. `renderer.drawFrame` снова тянет
+  текстуру на весь frame rect — это корректно, т.к. aspect совпадает. Картинки
+  не менялись. Тест: `getFrameTextCanvasSize` в `frame.test.ts`.
 - `FrameEditorDialog.vue` открывается из ПКМ-меню (`editingFrameId` в `appState`): две вкладки
   (front/back), ширина/высота, цвет фона, тип содержимого (пусто/текст/картинка), текст,
   шрифт (4 варианта из `FRAME_FONT_FAMILIES`), размер шрифта 4..96, цвет текста, align,
@@ -537,6 +541,10 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
 
 - Кольцо речи уменьшено: диаметр `radius * 2 * 1.24` (было 1.4), `opacity: 0.55`, почти
   вплотную к аватару/локальному цветному кольцу.
+- Короткий клик по колоде больше не добирает карту: в `inputController.onPointerUp`
+  (ветка `stackHoldAction.type === 'draw'` при ещё живом `holdTimer`) теперь
+  `selectedIds = [stackId]` + `startGhostMove(...)`, как для чипов/полей/фреймов.
+  Удержание (колесо добора) и Alt+клик (`drawStackTopToHand`) сохранены.
 - `remove_entities { ids }` в `commands.ts`: удаляет chip/stack/field/frame по id; если
   удалён боец, `battle.combatantChipIds` чистится через `setBattleCombatants`.
   Inverse — `restore_entities` (снимки сущностей + опциональный снимок боя для точного
