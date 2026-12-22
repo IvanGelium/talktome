@@ -1252,6 +1252,12 @@
     "tabletop.pack_side_reset": "Сбросить черновик",
     "tabletop.pack_side_apply": "Применить вид",
     "tabletop.pack_palette_new_key": "Новая переменная",
-    "tabletop.pack_palette_add_value": "Добавить"
+    "tabletop.pack_palette_add_value": "Добавить",
+    "tabletop.pack_scene": "Сцена",
+    "tabletop.pack_scene_field": "Шаблон поля",
+    "tabletop.pack_scene_chip": "Шаблон или вариант",
+    "tabletop.pack_scene_add_field": "Поле",
+    "tabletop.pack_scene_add_chip": "Фишка",
+    "tabletop.pack_scene_hint": "Тяните, чтобы двигать; пустое место — панорама; колесо — зум. Объектов (поля / фишки):"
   }
 }

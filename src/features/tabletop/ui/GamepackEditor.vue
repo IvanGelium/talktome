@@ -10,9 +10,10 @@ import { createEmptyGamepack } from '@/features/tabletop/model/packFactory'
 import { diffTemplatePatch, generateVariantsForDeck, getSortedDeckVariants, getTemplateChain, getTemplateVariables, isLocalizedPackValue, mergeTemplateConfig, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
+import PackSceneEditor from './PackSceneEditor.vue'
 import TemplateSideEditor from './TemplateSideEditor.vue'
 
-type SelectionKind = 'pack' | 'template' | 'deck' | 'palette'
+type SelectionKind = 'pack' | 'scene' | 'template' | 'deck' | 'palette'
 
 const packs = ref<TabletopGamepack[]>([])
 const pack = ref<TabletopGamepack | null>(null)
@@ -593,6 +594,9 @@ onMounted(async () => {
         <button type="button" class="explorer__node" :class="{ active: selection.kind === 'pack' }" @click="select('pack')">
           {{ t('tabletop.pack_overview') }}
         </button>
+        <button type="button" class="explorer__node" :class="{ active: selection.kind === 'scene' }" @click="select('scene')">
+          {{ t('tabletop.pack_scene') }}
+        </button>
 
         <div class="explorer__section">
           <div class="explorer__title">
@@ -716,6 +720,13 @@ onMounted(async () => {
         <p class="hint">
           {{ t('tabletop.pack_unsaved_hint') }}
         </p>
+      </template>
+
+      <template v-else-if="selection.kind === 'scene'">
+        <h1 class="content-title">
+          {{ t('tabletop.pack_scene') }}
+        </h1>
+        <PackSceneEditor v-model:pack="pack" />
       </template>
 
       <template v-else-if="selection.kind === 'template' && selectedTemplate">

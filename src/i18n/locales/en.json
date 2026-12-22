@@ -1248,6 +1248,12 @@
     "tabletop.pack_side_reset": "Reset draft",
     "tabletop.pack_side_apply": "Apply look",
     "tabletop.pack_palette_new_key": "New variable",
-    "tabletop.pack_palette_add_value": "Add"
+    "tabletop.pack_palette_add_value": "Add",
+    "tabletop.pack_scene": "Scene",
+    "tabletop.pack_scene_field": "Field template",
+    "tabletop.pack_scene_chip": "Template or variant",
+    "tabletop.pack_scene_add_field": "Field",
+    "tabletop.pack_scene_add_chip": "Chip",
+    "tabletop.pack_scene_hint": "Drag to move; empty space pans; wheel zooms. Objects (fields / chips):"
   }
 }
