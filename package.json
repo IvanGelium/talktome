@@ -15,6 +15,7 @@
     "preview": "vite preview",
     "build-only": "vite build",
     "build:drawing-wasm": "bash scripts/build-libmypaint-wasm.sh",
+    "build:clipper2-wasm": "bash scripts/build-clipper2-wasm.sh",
     "test:drawing-wasm": "node scripts/test-libmypaint-wasm.mjs",
     "type-check": "vue-tsc --build",
     "test": "vitest run"

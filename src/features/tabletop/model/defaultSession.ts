@@ -68,6 +68,7 @@ export function createDefaultSession(
     stacks: [],
     hands: {},
     spawnedPacks: [],
+    dungeons: [],
     drawingAssetKey: null,
     diceHistory: [],
     gmDiceHistory: [],

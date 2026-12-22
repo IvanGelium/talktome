@@ -13,6 +13,7 @@ import type {
   TabletopDrawingLayer,
   TabletopDrawingMove,
   TabletopDrawingStroke,
+  TabletopDungeon,
   TabletopFrame,
   TabletopGrid,
   TabletopSession,
@@ -98,6 +99,14 @@ export type TabletopCommand
   | {
     type: 'remove_entities'
     ids: string[]
+  }
+  | {
+    type: 'set_dungeon'
+    dungeon: TabletopDungeon
+  }
+  | {
+    type: 'remove_dungeon'
+    id: string
   }
   | {
     type: 'restore_entities'
@@ -674,6 +683,26 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
         : null
     }
 
+    case 'set_dungeon': {
+      const previous = (session.dungeons ?? []).find(item => item.id === cmd.dungeon.id)
+      return previous
+        ? {
+            type: 'set_dungeon',
+            dungeon: JSON.parse(JSON.stringify(previous)) as TabletopDungeon,
+          }
+        : { type: 'remove_dungeon', id: cmd.dungeon.id }
+    }
+
+    case 'remove_dungeon': {
+      const previous = (session.dungeons ?? []).find(item => item.id === cmd.id)
+      return previous
+        ? {
+            type: 'set_dungeon',
+            dungeon: JSON.parse(JSON.stringify(previous)) as TabletopDungeon,
+          }
+        : null
+    }
+
     case 'merge_into_stack': {
       const target = session.stacks.find(s => s.instanceId === cmd.targetStackId)
       if (!target)
@@ -928,6 +957,22 @@ export function applyCommandToSession(
           ? JSON.parse(JSON.stringify(cmd.battle)) as TabletopBattle
           : null
       }
+      break
+    }
+    case 'set_dungeon': {
+      if (!Array.isArray(session.dungeons))
+        session.dungeons = []
+      const next = JSON.parse(JSON.stringify(cmd.dungeon)) as TabletopDungeon
+      const index = session.dungeons.findIndex(item => item.id === next.id)
+      if (index >= 0)
+        session.dungeons[index] = next
+      else
+        session.dungeons.push(next)
+      break
+    }
+    case 'remove_dungeon': {
+      if (Array.isArray(session.dungeons))
+        session.dungeons = session.dungeons.filter(item => item.id !== cmd.id)
       break
     }
     case 'take_to_hand': {

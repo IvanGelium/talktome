@@ -24,6 +24,7 @@ import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
 import { createChipKitSpawnChips } from '@/features/tabletop/model/chipKits'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
+import { normalizeDungeons } from '@/features/tabletop/model/dungeon'
 import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_MAX_SIZE, FRAME_MIN_SIZE, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
 import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
@@ -1278,6 +1279,7 @@ class TabletopApplication {
     if (!Array.isArray(snapshot.frames))
       snapshot.frames = []
     snapshot.frames = snapshot.frames.map(normalizeFrame)
+    snapshot.dungeons = normalizeDungeons((snapshot as Partial<typeof snapshot>).dungeons)
     snapshot.timers = normalizeTabletopTimers(snapshot.timers)
     snapshot.pings = normalizeTabletopPings(snapshot.pings)
     this.undoStack = []

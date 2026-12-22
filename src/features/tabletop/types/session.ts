@@ -409,6 +409,27 @@ export interface TabletopChipKit {
   createdAt: number
 }
 
+export interface TabletopDungeonPolygon {
+  outer: Vec2[]
+  holes: Vec2[][]
+}
+
+/** 0 — темно, 1 — тускло, 2 — ярко. */
+export type TabletopDungeonLightLevel = 0 | 1 | 2
+
+export interface TabletopDungeon {
+  id: string
+  /** Внешняя граница данжа: один простой полигон в мировых координатах. */
+  bounds: Vec2[]
+  /** Твёрдый монолит стен внутри bounds (PolyTree64: внешние контуры + дырки). */
+  walls: TabletopDungeonPolygon[]
+  baseLight: TabletopDungeonLightLevel
+  /** Порог авто-очистки геометрии в юнитах (0 — выключено). */
+  cleanThreshold?: number
+  /** Задел под материалы пола/стен в будущем. */
+  material?: string
+}
+
 export interface TabletopSession {
   id: string
   name: string
@@ -451,6 +472,7 @@ export interface TabletopSession {
   stacks: PlacedStack[]
   hands: Record<string, HandItem[]>
   spawnedPacks: SpawnedPack[]
+  dungeons: TabletopDungeon[]
   drawingAssetKey: string | null // ключ слепка слоя рисовалки в media-db
 }
 

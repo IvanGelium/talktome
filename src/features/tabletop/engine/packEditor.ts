@@ -295,6 +295,7 @@ class PackEditorController {
       gmDiceHistory: [],
       dicePresets: [],
       spawnedPacks: [],
+      dungeons: [],
       fields,
       frames: [],
       chips,

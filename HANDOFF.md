@@ -747,3 +747,35 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
     (`replaceStream` не создаёт transceiver'ов). Проверено в Chrome 159 (CDP,
     fake-mic + AudioWorklet): после смены тона/форманта и эффектов RMS потока
     остаётся ~0.4.
+
+
+## 11. Dungeons / Clipper2 (этап 1 — ядро)
+
+- `vendor/Clipper2-Clipper2_3.0.0` (C++17, Boost Software License). Сборка:
+  `bun run build:clipper2-wasm` (`scripts/build-clipper2-wasm.sh`, em++):
+  `src/features/tabletop/wasm/clipper2.mjs` + `.wasm` + `.d.mts`.
+  C++ обвязка `src/features/tabletop/native/clipper/clipper2_wasm.cpp`:
+  `tt_clip_boolean` (PolyTree64 → `{outer, holes}`-полигоны), `tt_clip_inflate`,
+  `tt_clip_simplify`; вход/выход — packed Int32, координаты = мир × `CLIPPER_SCALE` (1024).
+  Обвязка использует EvenOdd fill при вводе, `NonZero` при нормализации результата.
+  Ленивый TS-модуль: `src/features/tabletop/geometry/clipper.ts`
+  (`clipperBoolean`, `clipperInflate`, `clipperSimplify`). Тесты: `tests/app/tabletop/clipper2.test.ts`.
+- Модель: `TabletopDungeon { id, bounds: Vec2[], walls: TabletopDungeonPolygon[],
+  baseLight: 0|1|2, cleanThreshold?, material? }`, `session.dungeons: TabletopDungeon[]`
+  (`normalizeDungeons` в `applyAuthoritativeSnapshot`, пустой массив в `createDefaultSession`
+  и `packEditor`). `TabletopChipConfig.light?: ChipLightSettings { enabled, level:'bright'|'dim',
+  radius, intensity, color }` — пока только тип/`normalizeChipLight` (UI и расчёт света — дальше).
+- `model/dungeon.ts`: point-in-polygon по кольцам (EvenOdd), `createDungeonFromBounds`
+  (walls = сам bounds — монолит), `applyDungeonShape` (intersection с bounds → difference/union,
+  затем `cleanDungeonWalls` = морфологическое ОТКРЫТИЕ: Inflate(-T) → Inflate(+T) → Simplify;
+  для твёрдого монолита стен именно -T/+T удаляет тонкие перемычки и островки),
+  `clipDungeonWallsToBounds`, `translateDungeonClamped`, footprint фишки (OBB по
+  `aspectW*scale/aspectH*scale/rotation`), `isFootprintPositionValid`,
+  `findNearestFloorPosition`.
+- Команды: `set_dungeon { dungeon }` / `remove_dungeon { id }` — только хост (authority
+  проверяет finite-координаты в пределах мира, bounds≥3, baseLight 0..2); inverse/undo
+  через снимок предыдущего `TabletopDungeon`. Тесты: `tests/app/tabletop/dungeon.test.ts`.
+- Ещё НЕ сделано (следующий этап): UI-редактор (кисти rect/20-gon/free polygon, вершины,
+  move), рендер стен/тумана, light field + heroVision B, explored memory, GM-вид от фишки,
+  коллизия при драге/перемещении чипов, UI света в редакторе фишки/героя, визуальный
+  light mesh и интеграция с inputController/undo.

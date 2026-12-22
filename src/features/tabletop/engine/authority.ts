@@ -219,6 +219,43 @@ export function validateTabletopCommand(
       return null
     }
 
+    case 'set_dungeon': {
+      if (!isHost)
+        return t('tabletop.this_action_is_available_only_to_the_gm')
+      const dungeon = cmd.dungeon
+      if (!dungeon || typeof dungeon !== 'object' || typeof dungeon.id !== 'string' || !dungeon.id
+        || !Array.isArray(dungeon.bounds) || dungeon.bounds.length < 3
+        || !Array.isArray(dungeon.walls)
+        || (dungeon.baseLight !== 0 && dungeon.baseLight !== 1 && dungeon.baseLight !== 2)) {
+        return t('tabletop.invalid_command')
+      }
+      const validPoint = (p: { x: number, y: number } | undefined) => Boolean(p)
+        && Number.isFinite(p!.x) && Number.isFinite(p!.y)
+        && p!.x >= -0.001 && p!.y >= -0.001
+        && p!.x <= session.worldSize.x + 0.001 && p!.y <= session.worldSize.y + 0.001
+      if (!dungeon.bounds.every(validPoint))
+        return t('tabletop.invalid_command')
+      for (const polygon of dungeon.walls) {
+        if (!polygon || !Array.isArray(polygon.outer) || !Array.isArray(polygon.holes)
+          || !polygon.outer.every(validPoint)) {
+          return t('tabletop.invalid_command')
+        }
+        for (const hole of polygon.holes) {
+          if (!Array.isArray(hole) || !hole.every(validPoint))
+            return t('tabletop.invalid_command')
+        }
+      }
+      return null
+    }
+
+    case 'remove_dungeon': {
+      if (!isHost)
+        return t('tabletop.this_action_is_available_only_to_the_gm')
+      if (!(session.dungeons ?? []).some(item => item.id === cmd.id))
+        return t('tabletop.invalid_command')
+      return null
+    }
+
     case 'update_field':
     case 'remove_field':
     case 'remove_pack_instance':
