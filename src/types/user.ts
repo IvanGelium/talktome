@@ -21,8 +21,6 @@ export interface AudioSettings {
   voiceRingModEnabled: boolean
   voiceRingModStrength: number // 0..100 (%)
   voiceRingModFrequency: number // 30..300 (Hz)
-  voiceTelephoneEnabled: boolean
-  voiceTelephoneStrength: number // 0..100 (%)
   voicePsychoEchoEnabled: boolean
   voicePsychoEchoStrength: number // 0..100 (%)
   soundpadVolume: number // 0..100 (%)

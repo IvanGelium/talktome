@@ -619,7 +619,7 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   `normalizeUserProfile` подхватывает их для старых профилей. UI:
   `src/features/call/ui/VoiceChangerModal.vue` (кнопка «Войс-ченджер» в футере `CallView`);
   два режима «Обычный голос» / «Изменённый голос» + слайдеры тона/форманта.
-  Доп. эффекты: reverb, muffle, radio, chorus, ring-mod, telephone, psycho echo — у каждого
+  Доп. эффекты: reverb, muffle, radio, chorus, ring-mod, psycho echo — у каждого
   поля `voice…Enabled` / `voice…Strength` (0..100, дефолт 60), у `voiceRingModFrequency`
   диапазон 30..300 Гц (дефолт 80); UI-секция «Эффекты» с флагами и ползунками силы.
 - Тракт: mic source → RNNoise → highpass → [Signalsmith Stretch | bypassGain] → gain →
@@ -627,16 +627,17 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   по-прежнему подмешивается в destination. Эффект-цепочка (все узлы создаются на графе):
   reverb (Convolver с 1.8 с синтетическим импульсом, dry + wet≤55%), muffle/бочка
   (lowpass 700 Гц + peaking 320 Гц +6 дБ), radio (HP 320, LP 3200, peaking 1800 +4 дБ,
-  WaveShaper tanh, oversample 2x). Далее: chorus/удвоение — 3 delay 15/25/35 мс с LFO
-  0.55/0.8/1.15 Гц и глубиной ±3 мс (wet ≤55% добавляется к dry); ring-mod — sine 30..300 Гц
-  в AudioParam.gain (dry/wet 0..100%); telephone/граммофон — bandpass 1200 Гц Q2.5,
-  tanh-сатурация, лёгкий розовый шум-потрескивание (noise gain 0.006), dry/wet; psycho echo —
-  HP300/LP3000 → StereoPanner (LFO 0.25 Гц ±0.8) → delay 150 мс → convolver 3.2 с (dry + wet
-  ≤40%). Каждая стадия имеет dry/wet gain; сила — это смесь 0..100%; reverb/chorus/psycho
-  добавляются к dry. `setVoiceEffects()` плавно обновляет gain-параметры; вызывается из
-  `syncAudioSettings`; `buildMicrophoneGraph` читает те же поля из `MicrophoneOptions`.
-  При выключенных флагах dry=1/wet=0. Осцилляторы и buffer sources стартуют при сборке графа
-  и останавливаются в dispose.
+  WaveShaper tanh, oversample 2x). Далее: chorus/удвоение — 4 delay-голоса
+  12/21/32/47 мс с независимыми LFO 0.27/0.43/0.61/0.83 Гц, глубиной ±4.5..9 мс и pan
+  −0.75/+0.65/−0.35/+0.45; `chorusDry = 1 − amount×0.5`, `chorusWet = amount×0.85` (на 100%
+  wet преобладает, звучит явно). ring-mod — sine 30..300 Гц в AudioParam.gain (dry/wet
+  0..100%). psycho echo — HP280/LP3200, короткий comb delay 6.3 мс с feedback 0.42 и два
+  независимых feedback-эха 155/235 мс (feedback 0.42/0.34, LFO 0.17/0.23 Гц, глубины
+  ±4/3.5 мс, pan −0.7/+0.7); **без convolver**. Telephone/граммофон удалён. Каждая стадия
+  имеет dry/wet gain; сила — смесь 0..100%; reverb/chorus/psycho добавляются к dry.
+  `setVoiceEffects()` плавно обновляет gain-параметры; вызывается из `syncAudioSettings`;
+  `buildMicrophoneGraph` читает те же поля из `MicrophoneOptions`. При выключенных флагах
+  dry=1/wet=0. Осцилляторы стартуют при сборке графа и останавливаются в dispose.
   Stretch создаётся строго mono: `numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1],
   channelCount:1, channelCountMode:'explicit'`; сразу `configure({blockMs:40, intervalMs:10,
   splitComputation:true})`. `schedule()` получает `output: audioContext.currentTime + latency()`,
@@ -654,7 +655,7 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   bypassGain 1/0 без разрыва bypass-провода, освобождение/пересоздание ноды, schedule
   output=currentTime+latency, отсутствие rebuild микрофона при смене тона, а также
   начальные/живые dry-wet параметры reverb/muffle/radio и освобождение эффект-узлов;
-  отдельные тесты на chorus/ring/telephone/psycho, частоту ринга и остановку LFO/шума).
+  отдельные тесты на новый chorus/ring/psycho, частоту ринга и остановку LFO).
   Production-проверка:
   `vite build` выносит `SignalsmithStretch-*.js` отдельным ~99 КБ
   lazy-чанком; в обычном Chrome через `vite preview` (headless Chrome не запускает AudioWorklet)

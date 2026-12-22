@@ -100,8 +100,6 @@ export function generateDefaultProfile(cryptoUserId: string): UserProfile {
       voiceRingModEnabled: false,
       voiceRingModStrength: 60,
       voiceRingModFrequency: 80,
-      voiceTelephoneEnabled: false,
-      voiceTelephoneStrength: 60,
       voicePsychoEchoEnabled: false,
       voicePsychoEchoStrength: 60,
     },

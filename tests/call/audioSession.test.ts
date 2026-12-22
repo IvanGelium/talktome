@@ -422,8 +422,6 @@ describe('voice effects', () => {
       ringModEnabled: false,
       ringModStrength: 60,
       ringModFrequency: 80,
-      telephoneEnabled: false,
-      telephoneStrength: 60,
       psychoEchoEnabled: false,
       psychoEchoStrength: 60,
     })
@@ -448,8 +446,6 @@ describe('voice effects', () => {
       ringModEnabled: false,
       ringModStrength: 60,
       ringModFrequency: 80,
-      telephoneEnabled: false,
-      telephoneStrength: 60,
       psychoEchoEnabled: false,
       psychoEchoStrength: 60,
     })
@@ -464,7 +460,7 @@ describe('voice effects', () => {
 })
 
 describe('extra voice effects', () => {
-  it('wires chorus, ring modulator, telephone and psycho echo', async () => {
+  it('wires a deep chorus, ring modulator and psycho echo', async () => {
     const lease = await acquireMicrophone({
       useRnnoise: false,
       voiceChorusEnabled: true,
@@ -472,40 +468,41 @@ describe('extra voice effects', () => {
       voiceRingModEnabled: true,
       voiceRingModStrength: 50,
       voiceRingModFrequency: 120,
-      voiceTelephoneEnabled: true,
-      voiceTelephoneStrength: 40,
       voicePsychoEchoEnabled: true,
       voicePsychoEchoStrength: 60,
     })
 
-    expect(createdGains[13]!.gain.value).toBeCloseTo(0.44)
-    expect(createdGains[21]!.gain.value).toBeCloseTo(0.5)
-    expect(createdGains[22]!.gain.value).toBeCloseTo(0.5)
-    expect(createdGains[25]!.gain.value).toBeCloseTo(0.6)
-    expect(createdGains[26]!.gain.value).toBeCloseTo(0.4)
-    expect(createdGains[30]!.gain.value).toBeCloseTo(0.24)
-    expect(createdOscillators[3]!.frequency.value).toBe(120)
-    expect(createdOscillators).toHaveLength(5)
+    expect(createdGains[13]!.gain.value).toBeCloseTo(0.6)
+    expect(createdGains[14]!.gain.value).toBeCloseTo(0.68)
+    expect(createdGains[24]!.gain.value).toBeCloseTo(0.5)
+    expect(createdGains[25]!.gain.value).toBeCloseTo(0.5)
+    expect(createdGains[28]!.gain.value).toBeCloseTo(0.24)
+    expect(createdGains[29]!.gain.value).toBeCloseTo(0.42)
+    expect(createdOscillators[4]!.frequency.value).toBe(120)
+    expect(createdOscillators).toHaveLength(7)
     expect(createdOscillators.every(oscillator => oscillator.start.mock.calls.length === 1)).toBe(true)
 
-    expect(createdDelays.map(delay => delay.delayTime.value)).toEqual([0.015, 0.025, 0.035, 0.15])
-    expect(createdPanners[0]!.pan.value).toBe(0)
-    expect(createdPanners[0]!.pan).toBeDefined()
-    const bandpass = createdBiquads.find(biquad => biquad.type === 'bandpass')
-    expect(bandpass).toMatchObject({
-      frequency: { value: 1200 },
-      Q: { value: 2.5 },
-    })
-    expect(createdBufferSources[0]!.loop).toBe(true)
-    expect(createdBufferSources[0]!.buffer).toBe(createdBuffers[1])
-    expect(createdBufferSources[0]!.start).toHaveBeenCalled()
+    expect(createdDelays.map(delay => delay.delayTime.value)).toEqual([
+      0.012,
+      0.021,
+      0.032,
+      0.047,
+      0.0063,
+      0.155,
+      0.235,
+    ])
+    expect(createdPanners.map(panner => panner.pan.value)).toEqual([-0.75, 0.65, -0.35, 0.45, -0.7, 0.7])
+    expect(createdBiquads.find(biquad => biquad.type === 'bandpass')).toBeUndefined()
+    expect(createdBiquads[6]).toMatchObject({ type: 'highpass' })
+    expect(createdBiquads[7]).toMatchObject({ type: 'lowpass' })
+    expect(createdConvolvers).toHaveLength(1)
+    expect(createdBufferSources).toHaveLength(0)
 
     lease.release()
     expect(createdOscillators.every(oscillator => oscillator.stop.mock.calls.length === 1)).toBe(true)
-    expect(createdBufferSources[0]!.stop).toHaveBeenCalled()
   })
 
-  it('updates ring frequency and new effect strengths without rebuilding the microphone', async () => {
+  it('updates chorus dry/wet, ring frequency and psycho strength without rebuilding the microphone', async () => {
     const lease = await acquireMicrophone({ useRnnoise: false })
     setVoiceEffects({
       reverbEnabled: false,
@@ -519,19 +516,16 @@ describe('extra voice effects', () => {
       ringModEnabled: true,
       ringModStrength: 100,
       ringModFrequency: 300,
-      telephoneEnabled: true,
-      telephoneStrength: 100,
       psychoEchoEnabled: true,
       psychoEchoStrength: 100,
     })
 
-    expect(createdGains[13]!.gain.value).toBeCloseTo(0.55)
-    expect(createdGains[21]!.gain.value).toBe(0)
-    expect(createdGains[22]!.gain.value).toBe(1)
-    expect(createdGains[25]!.gain.value).toBe(0)
-    expect(createdGains[26]!.gain.value).toBe(1)
-    expect(createdGains[30]!.gain.value).toBeCloseTo(0.4)
-    expect(createdOscillators[3]!.frequency.value).toBe(300)
+    expect(createdGains[13]!.gain.value).toBeCloseTo(0.5)
+    expect(createdGains[14]!.gain.value).toBeCloseTo(0.85)
+    expect(createdGains[24]!.gain.value).toBe(0)
+    expect(createdGains[25]!.gain.value).toBe(1)
+    expect(createdGains[28]!.gain.value).toBeCloseTo(0.4)
+    expect(createdOscillators[4]!.frequency.value).toBe(300)
     expect(getUserMedia).toHaveBeenCalledOnce()
     lease.release()
   })

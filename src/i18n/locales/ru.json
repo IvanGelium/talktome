@@ -1155,7 +1155,6 @@
     "call.voice_effect_chorus": "Хорус · удвоение",
     "call.voice_effect_ring_mod": "Ринг-модулятор",
     "call.voice_effect_ring_frequency": "Частота",
-    "call.voice_effect_telephone": "Телефон · граммофон",
     "call.voice_effect_psycho_echo": "Психо-эхо · телепатия"
   }
 }

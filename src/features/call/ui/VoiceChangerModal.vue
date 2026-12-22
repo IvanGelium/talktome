@@ -24,11 +24,9 @@ const chorusStrength = ref(60)
 const ringModEnabled = ref(false)
 const ringModStrength = ref(60)
 const ringModFrequency = ref(80)
-const telephoneEnabled = ref(false)
-const telephoneStrength = ref(60)
 const psychoEchoEnabled = ref(false)
 const psychoEchoStrength = ref(60)
-type EffectName = 'reverb' | 'muffle' | 'radio' | 'chorus' | 'ringMod' | 'telephone' | 'psychoEcho'
+type EffectName = 'reverb' | 'muffle' | 'radio' | 'chorus' | 'ringMod' | 'psychoEcho'
 
 const effectEnabled = {
   reverb: reverbEnabled,
@@ -36,7 +34,6 @@ const effectEnabled = {
   radio: radioEnabled,
   chorus: chorusEnabled,
   ringMod: ringModEnabled,
-  telephone: telephoneEnabled,
   psychoEcho: psychoEchoEnabled,
 }
 
@@ -46,7 +43,6 @@ const effectStrength = {
   radio: radioStrength,
   chorus: chorusStrength,
   ringMod: ringModStrength,
-  telephone: telephoneStrength,
   psychoEcho: psychoEchoStrength,
 }
 
@@ -69,8 +65,6 @@ function readFromProfile() {
   ringModEnabled.value = audio?.voiceRingModEnabled ?? false
   ringModStrength.value = audio?.voiceRingModStrength ?? 60
   ringModFrequency.value = audio?.voiceRingModFrequency ?? 80
-  telephoneEnabled.value = audio?.voiceTelephoneEnabled ?? false
-  telephoneStrength.value = audio?.voiceTelephoneStrength ?? 60
   psychoEchoEnabled.value = audio?.voicePsychoEchoEnabled ?? false
   psychoEchoStrength.value = audio?.voicePsychoEchoStrength ?? 60
 }
@@ -91,8 +85,6 @@ watch(
     profile.value?.audio.voiceRingModEnabled,
     profile.value?.audio.voiceRingModStrength,
     profile.value?.audio.voiceRingModFrequency,
-    profile.value?.audio.voiceTelephoneEnabled,
-    profile.value?.audio.voiceTelephoneStrength,
     profile.value?.audio.voicePsychoEchoEnabled,
     profile.value?.audio.voicePsychoEchoStrength,
   ] as const,
@@ -118,8 +110,6 @@ async function persistVoiceSettings(): Promise<void> {
     voiceRingModEnabled: ringModEnabled.value,
     voiceRingModStrength: ringModStrength.value,
     voiceRingModFrequency: ringModFrequency.value,
-    voiceTelephoneEnabled: telephoneEnabled.value,
-    voiceTelephoneStrength: telephoneStrength.value,
     voicePsychoEchoEnabled: psychoEchoEnabled.value,
     voicePsychoEchoStrength: psychoEchoStrength.value,
   })
@@ -370,27 +360,6 @@ onUnmounted(flushApply)
             :step="1"
             unit="Гц"
             @update:model-value="setRingModFrequency"
-          />
-        </div>
-
-        <div class="voice__effect">
-          <button
-            type="button"
-            class="voice__mode"
-            :class="{ 'is-active': telephoneEnabled }"
-            :aria-pressed="telephoneEnabled"
-            @click="toggleEffect('telephone')"
-          >
-            {{ t('call.voice_effect_telephone') }}
-          </button>
-          <UiSlider
-            :model-value="telephoneStrength"
-            :label="t('call.voice_effect_strength')"
-            :min="0"
-            :max="100"
-            :step="1"
-            unit="%"
-            @update:model-value="setEffectStrength('telephone', $event)"
           />
         </div>
 

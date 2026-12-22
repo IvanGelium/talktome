@@ -28,8 +28,6 @@ export function voiceEffectsOptionsFromProfile(
     ringModEnabled: audio?.voiceRingModEnabled === true,
     ringModStrength: audio?.voiceRingModStrength ?? 60,
     ringModFrequency: audio?.voiceRingModFrequency ?? 80,
-    telephoneEnabled: audio?.voiceTelephoneEnabled === true,
-    telephoneStrength: audio?.voiceTelephoneStrength ?? 60,
     psychoEchoEnabled: audio?.voicePsychoEchoEnabled === true,
     psychoEchoStrength: audio?.voicePsychoEchoStrength ?? 60,
   }
@@ -58,8 +56,6 @@ export function microphoneOptionsFromProfile(
     voiceRingModEnabled: audio?.voiceRingModEnabled ?? false,
     voiceRingModStrength: audio?.voiceRingModStrength ?? 60,
     voiceRingModFrequency: audio?.voiceRingModFrequency ?? 80,
-    voiceTelephoneEnabled: audio?.voiceTelephoneEnabled ?? false,
-    voiceTelephoneStrength: audio?.voiceTelephoneStrength ?? 60,
     voicePsychoEchoEnabled: audio?.voicePsychoEchoEnabled ?? false,
     voicePsychoEchoStrength: audio?.voicePsychoEchoStrength ?? 60,
   }

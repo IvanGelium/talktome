@@ -1151,7 +1151,6 @@
     "call.voice_effect_chorus": "Chorus · doubling",
     "call.voice_effect_ring_mod": "Ring modulator",
     "call.voice_effect_ring_frequency": "Frequency",
-    "call.voice_effect_telephone": "Telephone · gramophone",
     "call.voice_effect_psycho_echo": "Psycho echo · telepathy"
   }
 }

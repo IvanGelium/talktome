@@ -31,15 +31,13 @@ interface VoiceEffectsGraph {
   muffleWet: GainNode
   radioDry: GainNode
   radioWet: GainNode
+  chorusDry: GainNode
   chorusWet: GainNode
   ringDry: GainNode
   ringWet: GainNode
   ringOscillator: OscillatorNode
-  telephoneDry: GainNode
-  telephoneWet: GainNode
   psychoWet: GainNode
   oscillators: OscillatorNode[]
-  sources: AudioBufferSourceNode[]
 }
 
 let voiceEffectsGraph: VoiceEffectsGraph | null = null
@@ -63,8 +61,6 @@ export interface MicrophoneOptions {
   voiceRingModEnabled?: boolean
   voiceRingModStrength?: number
   voiceRingModFrequency?: number
-  voiceTelephoneEnabled?: boolean
-  voiceTelephoneStrength?: number
   voicePsychoEchoEnabled?: boolean
   voicePsychoEchoStrength?: number
 }
@@ -87,8 +83,6 @@ export interface VoiceEffectsOptions {
   ringModEnabled: boolean
   ringModStrength: number
   ringModFrequency: number
-  telephoneEnabled: boolean
-  telephoneStrength: number
   psychoEchoEnabled: boolean
   psychoEchoStrength: number
 }
@@ -149,8 +143,6 @@ function voiceEffectsOptionsFromMicrophoneOptions(options: MicrophoneOptions): V
     ringModEnabled: options.voiceRingModEnabled === true,
     ringModStrength: normalizeEffectStrength(options.voiceRingModStrength),
     ringModFrequency: normalizeRingModFrequency(options.voiceRingModFrequency),
-    telephoneEnabled: options.voiceTelephoneEnabled === true,
-    telephoneStrength: normalizeEffectStrength(options.voiceTelephoneStrength),
     psychoEchoEnabled: options.voicePsychoEchoEnabled === true,
     psychoEchoStrength: normalizeEffectStrength(options.voicePsychoEchoStrength),
   }
@@ -191,39 +183,9 @@ function createRadioCurve() {
   return curve
 }
 
-function createTelephoneCurve() {
-  const curve = new Float32Array(1024)
-  for (let i = 0; i < curve.length; i++) {
-    const x = (i * 2) / (curve.length - 1) - 1
-    curve[i] = Math.tanh(3 * x) / Math.tanh(3)
-  }
-  return curve
-}
-
-function createCrackleNoiseBuffer(ctx: AudioContext): AudioBuffer {
-  const length = Math.floor(ctx.sampleRate * 2)
-  const buffer = ctx.createBuffer(1, length, ctx.sampleRate)
-  const data = buffer.getChannelData(0)
-  let b0 = 0
-  let b1 = 0
-  let b2 = 0
-  for (let i = 0; i < length; i++) {
-    const white = Math.random() * 2 - 1
-    b0 = 0.99765 * b0 + white * 0.0990460
-    b1 = 0.96300 * b1 + white * 0.2965164
-    b2 = 0.57000 * b2 + white * 1.0526913
-    let sample = (b0 + b1 + b2 + white * 0.1848) * 0.18
-    if (Math.random() < 0.00012)
-      sample += (Math.random() * 2 - 1) * 0.5
-    data[i] = sample
-  }
-  return buffer
-}
-
 function createVoiceEffectsGraph(ctx: AudioContext, input: AudioNode): VoiceEffectsGraph {
   const nodes: AudioNode[] = []
   const oscillators: OscillatorNode[] = []
-  const sources: AudioBufferSourceNode[] = []
   const track = <T extends AudioNode>(node: T): T => {
     nodes.push(node)
     return node
@@ -299,30 +261,61 @@ function createVoiceEffectsGraph(ctx: AudioContext, input: AudioNode): VoiceEffe
   radioShaper.connect(radioWet)
   radioWet.connect(radioOut)
 
-  // Хорус / удвоение: три параллельных delay с медленными LFO (±3 мс).
+  // Хорус / удвоение: четыре глубоко модулированных delay-голоса с pan-разводкой.
   const chorusOut = track(ctx.createGain())
+  const chorusDry = track(ctx.createGain())
   const chorusWet = track(ctx.createGain())
+  chorusDry.gain.value = 1
   chorusWet.gain.value = 0
-  radioOut.connect(chorusOut)
+  radioOut.connect(chorusDry)
+  chorusDry.connect(chorusOut)
   radioOut.connect(chorusWet)
   const chorusVoices = [
-    { delay: 0.015, rate: 0.55 },
-    { delay: 0.025, rate: 0.8 },
-    { delay: 0.035, rate: 1.15 },
+    {
+      delay: 0.012,
+      rate: 0.27,
+      depth: 0.0045,
+      pan: -0.75,
+      gain: 0.32,
+    },
+    {
+      delay: 0.021,
+      rate: 0.43,
+      depth: 0.008,
+      pan: 0.65,
+      gain: 0.3,
+    },
+    {
+      delay: 0.032,
+      rate: 0.61,
+      depth: 0.006,
+      pan: -0.35,
+      gain: 0.28,
+    },
+    {
+      delay: 0.047,
+      rate: 0.83,
+      depth: 0.009,
+      pan: 0.45,
+      gain: 0.26,
+    },
   ]
   for (const voice of chorusVoices) {
     const delay = track(ctx.createDelay(0.08))
     delay.delayTime.value = voice.delay
     const voiceGain = track(ctx.createGain())
-    voiceGain.gain.value = 0.34
+    voiceGain.gain.value = voice.gain
+    const panner = track(ctx.createStereoPanner())
+    panner.pan.value = voice.pan
     chorusWet.connect(delay)
     delay.connect(voiceGain)
-    voiceGain.connect(chorusOut)
+    voiceGain.connect(panner)
+    panner.connect(chorusOut)
     const lfo = track(ctx.createOscillator())
     lfo.type = 'sine'
     lfo.frequency.value = voice.rate
     const depth = track(ctx.createGain())
-    depth.gain.value = 0.003
+    depth.gain.value = voice.depth
     lfo.connect(depth)
     depth.connect(delay.delayTime)
     lfo.start()
@@ -349,71 +342,74 @@ function createVoiceEffectsGraph(ctx: AudioContext, input: AudioNode): VoiceEffe
   ringOscillator.start()
   oscillators.push(ringOscillator)
 
-  // Телефон / граммофон: bandpass 1200 Q2.5, мягкая сатурация и лёгкий шум.
-  const telephoneOut = track(ctx.createGain())
-  const telephoneDry = track(ctx.createGain())
-  const telephoneWet = track(ctx.createGain())
-  telephoneDry.gain.value = 1
-  telephoneWet.gain.value = 0
-  const telephoneBandpass = track(ctx.createBiquadFilter())
-  telephoneBandpass.type = 'bandpass'
-  telephoneBandpass.frequency.value = 1200
-  telephoneBandpass.Q.value = 2.5
-  const telephoneShaper = track(ctx.createWaveShaper())
-  telephoneShaper.curve = createTelephoneCurve()
-  telephoneShaper.oversample = '2x'
-  const telephoneMakeup = track(ctx.createGain())
-  telephoneMakeup.gain.value = 0.35
-  ringOut.connect(telephoneDry)
-  telephoneDry.connect(telephoneOut)
-  ringOut.connect(telephoneBandpass)
-  telephoneBandpass.connect(telephoneShaper)
-  telephoneShaper.connect(telephoneMakeup)
-  telephoneMakeup.connect(telephoneWet)
-  telephoneWet.connect(telephoneOut)
-  const telephoneNoiseSource = track(ctx.createBufferSource())
-  telephoneNoiseSource.buffer = createCrackleNoiseBuffer(ctx)
-  telephoneNoiseSource.loop = true
-  const telephoneNoiseGain = track(ctx.createGain())
-  telephoneNoiseGain.gain.value = 0.006
-  telephoneNoiseSource.connect(telephoneNoiseGain)
-  telephoneNoiseGain.connect(telephoneWet)
-  telephoneNoiseSource.start()
-  sources.push(telephoneNoiseSource)
-
-  // Психо-эхо: обрезанная полоса → качающийся паннер → delay 150 мс → длинный реверб.
+  // Психо-эхо / телепатия: тесный comb (ощущение «в голове») и два независимо
+  // модулированных feedback-эха, расходящихся влево/вправо. Без convolver.
   const psychoOut = track(ctx.createGain())
   const psychoWet = track(ctx.createGain())
   psychoWet.gain.value = 0
   const psychoHighpass = track(ctx.createBiquadFilter())
   psychoHighpass.type = 'highpass'
-  psychoHighpass.frequency.value = 300
+  psychoHighpass.frequency.value = 280
   const psychoLowpass = track(ctx.createBiquadFilter())
   psychoLowpass.type = 'lowpass'
-  psychoLowpass.frequency.value = 3000
-  const psychoPanner = track(ctx.createStereoPanner())
-  psychoPanner.pan.value = 0
-  const psychoDelay = track(ctx.createDelay(1))
-  psychoDelay.delayTime.value = 0.15
-  const psychoConvolver = track(ctx.createConvolver())
-  psychoConvolver.buffer = createReverbImpulse(ctx, 3.2, 1.7)
-  const psychoPanLfo = track(ctx.createOscillator())
-  psychoPanLfo.type = 'sine'
-  psychoPanLfo.frequency.value = 0.25
-  const psychoPanDepth = track(ctx.createGain())
-  psychoPanDepth.gain.value = 0.8
-  telephoneOut.connect(psychoOut)
-  telephoneOut.connect(psychoWet)
+  psychoLowpass.frequency.value = 3200
+  ringOut.connect(psychoOut)
+  ringOut.connect(psychoWet)
   psychoWet.connect(psychoHighpass)
   psychoHighpass.connect(psychoLowpass)
-  psychoLowpass.connect(psychoPanner)
-  psychoPanner.connect(psychoDelay)
-  psychoDelay.connect(psychoConvolver)
-  psychoConvolver.connect(psychoOut)
-  psychoPanLfo.connect(psychoPanDepth)
-  psychoPanDepth.connect(psychoPanner.pan)
-  psychoPanLfo.start()
-  oscillators.push(psychoPanLfo)
+
+  const psychoComb = track(ctx.createDelay(0.05))
+  psychoComb.delayTime.value = 0.0063
+  const psychoCombFeedback = track(ctx.createGain())
+  psychoCombFeedback.gain.value = 0.42
+  psychoLowpass.connect(psychoComb)
+  psychoComb.connect(psychoCombFeedback)
+  psychoCombFeedback.connect(psychoComb)
+  psychoComb.connect(psychoOut)
+
+  const psychoEchoes = [
+    {
+      delay: 0.155,
+      feedback: 0.42,
+      pan: -0.7,
+      rate: 0.17,
+      depth: 0.004,
+    },
+    {
+      delay: 0.235,
+      feedback: 0.34,
+      pan: 0.7,
+      rate: 0.23,
+      depth: 0.0035,
+    },
+  ]
+  for (const echo of psychoEchoes) {
+    const delay = track(ctx.createDelay(1))
+    delay.delayTime.value = echo.delay
+    const feedback = track(ctx.createGain())
+    feedback.gain.value = echo.feedback
+    const tone = track(ctx.createBiquadFilter())
+    tone.type = 'lowpass'
+    tone.frequency.value = 2000
+    tone.Q.value = 0.7
+    const panner = track(ctx.createStereoPanner())
+    panner.pan.value = echo.pan
+    const lfo = track(ctx.createOscillator())
+    lfo.type = 'sine'
+    lfo.frequency.value = echo.rate
+    const depth = track(ctx.createGain())
+    depth.gain.value = echo.depth
+    psychoLowpass.connect(delay)
+    delay.connect(feedback)
+    feedback.connect(tone)
+    tone.connect(delay)
+    tone.connect(panner)
+    panner.connect(psychoOut)
+    lfo.connect(depth)
+    depth.connect(delay.delayTime)
+    lfo.start()
+    oscillators.push(lfo)
+  }
 
   return {
     nodes,
@@ -424,27 +420,19 @@ function createVoiceEffectsGraph(ctx: AudioContext, input: AudioNode): VoiceEffe
     muffleWet,
     radioDry,
     radioWet,
+    chorusDry,
     chorusWet,
     ringDry,
     ringWet,
     ringOscillator,
-    telephoneDry,
-    telephoneWet,
     psychoWet,
     oscillators,
-    sources,
   }
 }
 
 function disposeVoiceEffectsGraph(): void {
   if (!voiceEffectsGraph)
     return
-  for (const source of voiceEffectsGraph.sources) {
-    try {
-      source.stop()
-    }
-    catch {}
-  }
   for (const oscillator of voiceEffectsGraph.oscillators) {
     try {
       oscillator.stop()
@@ -496,16 +484,13 @@ export function setVoiceEffects(options: VoiceEffectsOptions): void {
   setGainSmooth(graph.radioWet.gain, radio)
 
   const chorus = effectMixAmount(options.chorusStrength, options.chorusEnabled)
-  setGainSmooth(graph.chorusWet.gain, chorus * 0.55)
+  setGainSmooth(graph.chorusDry.gain, 1 - chorus * 0.5)
+  setGainSmooth(graph.chorusWet.gain, chorus * 0.85)
 
   const ring = effectMixAmount(options.ringModStrength, options.ringModEnabled)
   setGainSmooth(graph.ringDry.gain, 1 - ring)
   setGainSmooth(graph.ringWet.gain, ring)
   setGainSmooth(graph.ringOscillator.frequency, Math.max(30, Math.min(300, options.ringModFrequency)))
-
-  const telephone = effectMixAmount(options.telephoneStrength, options.telephoneEnabled)
-  setGainSmooth(graph.telephoneDry.gain, 1 - telephone)
-  setGainSmooth(graph.telephoneWet.gain, telephone)
 
   const psycho = effectMixAmount(options.psychoEchoStrength, options.psychoEchoEnabled)
   setGainSmooth(graph.psychoWet.gain, psycho * 0.4)
