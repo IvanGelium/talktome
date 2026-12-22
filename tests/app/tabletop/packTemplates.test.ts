@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   diffTemplatePatch,
   generateVariantsForDeck,
+  getMergedTemplateConfig,
   getPackSpawnableTemplates,
   mergeTemplateConfig,
   resolveDeck,
@@ -154,5 +155,16 @@ describe('pack V2 templates and variants', () => {
     const after = resolveTemplate(pack, 'poker-card-heart', { paletteId: 'classic' })!
     expect(after.config.front.stamps.some(stamp => stamp.id === 'corner-bottom-right')).toBe(false)
     expect(after.config.front.stamps.find(stamp => stamp.id === 'center-suit')!.shapeId).toBe('heart')
+  })
+
+  it('keeps raw variable bindings in the merged template config', () => {
+    const pack = buildReferencePokerPack()
+    const raw = getMergedTemplateConfig(pack, 'poker-card-heart')
+    const center = raw.front?.stamps?.find(stamp => stamp.id === 'center-suit')
+    const corner = raw.front?.stamps?.find(stamp => stamp.id === 'corner-top-left')
+    expect(center?.shapeId).toBe('$suitShape')
+    expect(corner?.text).toBe('{{rank}}')
+    expect(raw.front?.base?.primaryColor).toBe('$paper')
+    expect(pack.templates.find(item => item.id === 'poker-card-heart')!.variables!.find(v => v.key === 'suitShape')!.type).toBe('shape')
   })
 })

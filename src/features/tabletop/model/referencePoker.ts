@@ -183,7 +183,7 @@ function buildCardTemplates(): ChipTemplateDef[] {
     abstract: true,
     variables: [
       { key: 'rank', type: 'text', defaultValue: '2' },
-      { key: 'suitShape', type: 'text', defaultValue: 'spade' },
+      { key: 'suitShape', type: 'shape', defaultValue: 'spade' },
       { key: 'suitColor', type: 'color', defaultValue: '#1e293b' },
     ],
     config: {
@@ -206,7 +206,7 @@ function buildCardTemplates(): ChipTemplateDef[] {
     abstract: true,
     config: {},
     variables: [
-      { key: 'suitShape', type: 'text', defaultValue: suit.shape },
+      { key: 'suitShape', type: 'shape', defaultValue: suit.shape },
       { key: 'suitColor', type: 'color', defaultValue: `$${suit.paletteKey}` },
     ],
   }))

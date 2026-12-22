@@ -106,6 +106,14 @@ export function getTemplateVariables(pack: TabletopGamepack, templateId: string)
   return collectVariableDefs(getTemplateChain(pack, templateId))
 }
 
+/** Конфиг шаблона с наследованием, но БЕЗ подстановки переменных (для чтения привязок). */
+export function getMergedTemplateConfig(pack: TabletopGamepack, templateId: string): ChipTemplateConfigPatch {
+  let merged: ChipTemplateConfigPatch = {}
+  for (const template of getTemplateChain(pack, templateId))
+    merged = mergeTemplateConfig(merged, template.config) as ChipTemplateConfigPatch
+  return merged
+}
+
 function collectVariableDefs(chain: ChipTemplateDef[]): PackVariableDef[] {
   const result = new Map<string, PackVariableDef>()
   for (const template of chain) {

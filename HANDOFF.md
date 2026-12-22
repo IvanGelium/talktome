@@ -979,3 +979,32 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   первой палитры или parentId, если нет неприменённых правок стороны. Теперь значения
   переменных реально видны в форме/штампах/цветах редактора стороны.
 - `getVariantCombinations` / `formatVariantName` вынесены в packTemplates; тесты зелёные.
+
+## 17. Пересборка редактора: строки данных, привязки, shape-переменные
+
+- Вместо скрытого генератора комбинаций — **таблица строк стопки** (`deckVariantRows`):
+  колонки = effective-переменные выбранного «шаблона таблицы», строка = CardVariant,
+  порядок строк = sortOrder (номера read-only). Ячейки типизированы: text/number,
+  color (color input), shape (text + datalist из shapesRegistry).
+- `+ Добавить строку`, `Вставить строки` (TSV/CSV, заголовки по ключам переменных
+  или порядок колонок), `Размножить по дочерним шаблонам` (строки выбранного шаблона
+  заменяются копиями для каждого child-шаблона; для 4 мастей). Правится templateId,
+  name строки; удаление строки; выбор строки открывает детали.
+- **Override света варианта**: панель «Свет этой карты» в деталях строки — enabled,
+  level, radius, intensity, color; пишет `variant.overrides.light` (резолвится поверх
+  шаблона), не трогая сам шаблон.
+- **Привязки к переменным**: в инспекторе шаблона секция «Привязки к переменным» по
+  свойствам: base shape/primary/stroke, для каждого штампа shape/text/color/textColor.
+  Значение select — «Константа» или переменная/токен палитры; записывает `$var` для
+  shape/color и `{{var}}` для text в sparse `template.config`. В списке видны и
+  переменные типа переменной, и подходящие по типу значения палитры (colors для color,
+  shape ids для shape, и т.д.). Уже существующие привязки из покерного сида читаются
+  через `getMergedTemplateConfig` (raw config, без подстановки).
+- Тип переменной `shape` добавлен (PackVariableDef), suitShape в сиде — типа shape;
+  default value для shape в таблице переменных — select из shapesRegistry.
+- Палитра показывает типизированные редакторы значений: color picker / select формы /
+  число / текст (тип берётся из одноимённой переменной, иначе по виду значения).
+- i18n: pack_deck_data/table_hint/table_template/row_* /rows_paste*/rows_multiply*/
+  row_details/variant_light*/binding* (ru/en).
+- Смоук в браузере: 52 строки и колонки rank/suitShape/suitColor, 15 binding target,
+  «Форма штампа 1 = suitShape», добавление строки (53), вставка/datalist-редактор.

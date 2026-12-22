@@ -35,7 +35,7 @@ export type PackVariableValue = string | number | boolean | LocalizedPackValue
 
 export interface PackVariableDef {
   key: string
-  type?: 'text' | 'number' | 'color'
+  type?: 'text' | 'number' | 'color' | 'shape'
   defaultValue?: PackVariableValue
   description?: string
 }

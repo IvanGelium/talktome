@@ -1,15 +1,16 @@
 <script setup vapor lang="ts">
-import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
+import type { ChipLightSettings, ChipSideConfig } from '@/features/tabletop/types/chipEditor'
 import type { DiceDieType, DiceGroup, DiceRollPreset } from '@/features/tabletop/types/dice'
 import type { ChipTemplateConfigPatch, ChipTemplateDef, GamepackChipTemplate, GamepackDeck, GamepackPalette, TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import { computed, onMounted, ref, watch } from 'vue'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { createDefaultSideConfig } from '@/features/tabletop/engine/chipsDefaults'
 import { ensureReferenceGamepacks } from '@/features/tabletop/engine/referencePacks'
+import { getAllShapes } from '@/features/tabletop/engine/shapesRegistry'
 import { createDicePreset } from '@/features/tabletop/model/diceActions'
 import { CHIP_LIGHT_DEFAULT } from '@/features/tabletop/model/dungeon'
 import { createEmptyGamepack } from '@/features/tabletop/model/packFactory'
-import { diffTemplatePatch, formatVariantName, generateVariantsForDeck, getSortedDeckVariants, getTemplateChain, getTemplateVariables, getVariantCombinations, isLocalizedPackValue, mergeTemplateConfig, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
+import { diffTemplatePatch, formatVariantName, getMergedTemplateConfig, getSortedDeckVariants, getTemplateChain, getTemplateVariables, isLocalizedPackValue, mergeTemplateConfig, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
 import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
@@ -24,10 +25,10 @@ const selectedPackId = ref('')
 const selection = ref<{ kind: SelectionKind, id?: string }>({ kind: 'pack' })
 const confirmMessage = ref<string | null>(null)
 let confirmCallback: (() => void | Promise<void>) | null = null
-const generatorOpen = ref(false)
-const generatorTemplateId = ref('')
-const generatorAxes = ref<Record<string, string>>({})
-const generatorNamePattern = ref('{{template}} {{values}}')
+const tableTemplateId = ref('')
+const pasteOpen = ref(false)
+const pasteText = ref('')
+const selectedVariantId = ref<string | null>(null)
 const newPaletteKey = ref('')
 
 const selectedTemplate = computed(() => selection.value.kind === 'template' && pack.value
@@ -97,9 +98,13 @@ const deckVariantRows = computed(() => {
   const sorted = getSortedDeckVariants(current, deck.id)
   return sorted.map((variant) => {
     const resolved = resolveVariant(current, variant.id, { paletteId: deck.paletteId })
+    const defaults: Record<string, string> = {}
+    for (const variable of getTemplateVariables(current, variant.templateId))
+      defaults[variable.key] = variableDefaultText(variable.defaultValue)
     return {
       variant,
       valuesText: Object.entries(variant.values).map(([key, value]) => `${key}: ${selectLocalizedText(value, current.meta.locale ?? undefined)}`).join(', '),
+      variableDefaults: defaults,
       preview: resolved
         ? svgFor(resolved.config.front, resolved.config.aspectW, resolved.config.aspectH)
         : '',
@@ -107,32 +112,36 @@ const deckVariantRows = computed(() => {
   })
 })
 
-const generatorVariables = computed(() => {
+const activeTableTemplateId = computed(() => {
   const current = pack.value
-  if (!current || !generatorTemplateId.value)
-    return []
-  return getTemplateVariables(current, generatorTemplateId.value)
+  if (!current)
+    return ''
+  if (current.templates.some(item => item.id === tableTemplateId.value))
+    return tableTemplateId.value
+  return current.templates.find(item => item.parentId)?.id ?? current.templates[0]?.id ?? ''
 })
 
-const generatorCombinations = computed(() => {
+const tableVariables = computed(() => {
   const current = pack.value
-  if (!current || !generatorTemplateId.value)
+  if (!current || !activeTableTemplateId.value)
     return []
-  return getVariantCombinations(current, generatorTemplateId.value, generatorAxes.value)
+  return getTemplateVariables(current, activeTableTemplateId.value)
 })
 
-const generatorCombinationCount = computed(() => generatorCombinations.value.length)
+const shapeOptions = computed(() => getAllShapes().map(shape => ({
+  value: shape.id,
+  label: t(`tabletop.shape.${shape.id}`),
+})))
 
-const generatorSampleRows = computed(() => {
+const selectedVariant = computed(() => pack.value?.variants.find(item => item.id === selectedVariantId.value) ?? null)
+const selectedVariantResolved = computed(() => {
   const current = pack.value
-  const template = current?.templates.find(item => item.id === generatorTemplateId.value)
-  if (!template)
-    return []
-  return generatorCombinations.value.slice(0, 4).map(values => ({
-    name: formatVariantName(template.name, values, generatorNamePattern.value),
-    valuesText: Object.entries(values).map(([key, value]) => `${key}: ${value}`).join(', '),
-  }))
+  const variant = selectedVariant.value
+  if (!current || !variant)
+    return null
+  return resolveVariant(current, variant.id, { paletteId: selectedDeck.value?.paletteId })
 })
+const selectedVariantLight = computed(() => selectedVariantResolved.value?.config.light ?? null)
 
 const templatePreview = computed(() => {
   const current = pack.value
@@ -157,6 +166,152 @@ const selectedTemplateEffectiveVariables = computed(() => {
     return []
   return getTemplateVariables(current, template.id)
 })
+
+interface TemplateBindingTarget {
+  id: string
+  label: string
+  kind: 'shape' | 'color' | 'text'
+  section: 'base' | 'stamp'
+  field: string
+  stampId?: string
+  raw: string
+  variableKey: string | null
+}
+
+const rawTemplateConfigForBindings = computed(() => {
+  const current = pack.value
+  const template = selectedTemplate.value
+  if (!current || !template)
+    return null
+  return getMergedTemplateConfig(current, template.id)
+})
+
+function bindingOfRaw(raw: unknown, kind: TemplateBindingTarget['kind'], keys: Set<string>): string | null {
+  if (typeof raw !== 'string')
+    return null
+  if (kind === 'text') {
+    const match = /^\{\{\s*([\w.-]+)\s*\}\}$/.exec(raw.trim())
+    return match && keys.has(match[1]!)
+      ? match[1]!
+      : null
+  }
+  const match = /^\$([\w.-]+)$/.exec(raw.trim())
+  return match && keys.has(match[1]!)
+    ? match[1]!
+    : null
+}
+
+const templateBindingTargets = computed<TemplateBindingTarget[]>(() => {
+  const raw = rawTemplateConfigForBindings.value
+  if (!raw?.front)
+    return []
+  const keysByKind: Record<TemplateBindingTarget['kind'], Set<string>> = {
+    shape: new Set(bindingVariableKeys('shape')),
+    color: new Set(bindingVariableKeys('color')),
+    text: new Set(bindingVariableKeys('text')),
+  }
+  const targets: TemplateBindingTarget[] = []
+  const base = raw.front.base
+  if (base) {
+    const addBase = (field: string, kind: TemplateBindingTarget['kind'], label: string) => {
+      const value = (base as Record<string, unknown>)[field]
+      targets.push({
+        id: `base.${field}`,
+        label,
+        kind,
+        section: 'base',
+        field,
+        raw: typeof value === 'string'
+          ? value
+          : '',
+        variableKey: bindingOfRaw(value, kind, keysByKind[kind]),
+      })
+    }
+    addBase('shapeId', 'shape', t('tabletop.pack_bind_base_shape'))
+    addBase('primaryColor', 'color', t('tabletop.pack_bind_base_primary'))
+    addBase('strokeColor', 'color', t('tabletop.pack_bind_base_stroke'))
+  }
+  for (const [index, stamp] of (raw.front.stamps ?? []).entries()) {
+    if (!stamp.id)
+      continue
+    const addStamp = (field: string, kind: TemplateBindingTarget['kind'], suffix: string) => {
+      const value = (stamp as Record<string, unknown>)[field]
+      targets.push({
+        id: `stamp.${stamp.id}.${field}`,
+        label: t('tabletop.pack_bind_stamp', { n: index + 1 }) + suffix,
+        kind,
+        section: 'stamp',
+        field,
+        stampId: stamp.id!,
+        raw: typeof value === 'string'
+          ? value
+          : '',
+        variableKey: bindingOfRaw(value, kind, keysByKind[kind]),
+      })
+    }
+    addStamp('shapeId', 'shape', t('tabletop.pack_bind_shape_suffix'))
+    addStamp('text', 'text', t('tabletop.pack_bind_text_suffix'))
+    addStamp('primaryColor', 'color', t('tabletop.pack_bind_color_suffix'))
+    addStamp('textColor', 'color', t('tabletop.pack_bind_text_color_suffix'))
+  }
+  return targets
+})
+
+function bindingVariableKeys(kind: TemplateBindingTarget['kind']): string[] {
+  const keys = new Set(
+    selectedTemplateEffectiveVariables.value
+      .filter(variable => (variable.type ?? 'text') === kind)
+      .map(variable => variable.key),
+  )
+  const shapeIds = new Set(shapeOptions.value.map(shape => shape.value))
+  for (const [key, value] of Object.entries(pack.value?.palettes[0]?.values ?? {})) {
+    if (kind === 'color' && /^#[0-9a-f]{6}$/i.test(value))
+      keys.add(key)
+    else if (kind === 'shape' && shapeIds.has(value))
+      keys.add(key)
+    else if (kind === 'text' && !value.startsWith('#') && !shapeIds.has(value))
+      keys.add(key)
+  }
+  return [...keys]
+}
+
+function resolvedFrontValue(target: TemplateBindingTarget): string {
+  const front = selectedTemplateResolved.value?.config.front
+  if (!front)
+    return ''
+  if (target.section === 'base')
+    return String((front.base as unknown as Record<string, unknown>)[target.field] ?? '')
+  const stamp = front.stamps.find(item => item.id === target.stampId)
+  return String((stamp as unknown as Record<string, unknown> | undefined)?.[target.field] ?? '')
+}
+
+function setTemplateBinding(target: TemplateBindingTarget, event: Event) {
+  const template = selectedTemplate.value
+  if (!template)
+    return
+  const variableKey = (event.target as HTMLSelectElement).value
+  const value = !variableKey
+    ? resolvedFrontValue(target)
+    : target.kind === 'text'
+      ? `{{${variableKey}}}`
+      : `$${variableKey}`
+  const config = template.config as {
+    front?: { base?: Record<string, unknown>, stamps?: Array<Record<string, unknown>> }
+  }
+  config.front ??= {}
+  if (target.section === 'base') {
+    config.front.base ??= {}
+    config.front.base[target.field] = value
+    return
+  }
+  config.front.stamps ??= []
+  let stamp = config.front.stamps.find(item => item.id === target.stampId)
+  if (!stamp) {
+    stamp = { id: target.stampId }
+    config.front.stamps.push(stamp)
+  }
+  stamp[target.field] = value
+}
 
 const effectiveVariablesSignature = computed(() => {
   const current = pack.value
@@ -442,6 +597,21 @@ function addPalette() {
   select('palette', palette.id)
 }
 
+function paletteValueKind(key: string, value: string): 'color' | 'shape' | 'number' | 'text' {
+  for (const template of pack.value?.templates ?? []) {
+    const variable = template.variables?.find(item => item.key === key)
+    if (variable?.type === 'shape' || variable?.type === 'color' || variable?.type === 'number')
+      return variable.type
+  }
+  if (/^#[0-9a-f]{6}$/i.test(value))
+    return 'color'
+  if (shapeOptions.value.some(shape => shape.value === value))
+    return 'shape'
+  if (value !== '' && Number.isFinite(Number(value)))
+    return 'number'
+  return 'text'
+}
+
 function addPaletteValue() {
   const palette = selectedPalette.value
   if (!palette)
@@ -636,42 +806,220 @@ function deckPaletteChange(event: Event) {
   }
 }
 
-function openGenerator() {
-  if (!pack.value)
-    return
-  generatorOpen.value = true
-  if (!generatorTemplateId.value || !pack.value.templates.some(item => item.id === generatorTemplateId.value))
-    generatorTemplateId.value = pack.value.templates.find(item => item.parentId)?.id ?? pack.value.templates[0]?.id ?? ''
-  generatorAxes.value = {}
-  generatorNamePattern.value = '{{template}} {{values}}'
-}
-
-function setGeneratorTemplate(event: Event) {
-  generatorTemplateId.value = (event.target as HTMLSelectElement).value
-  generatorAxes.value = {}
-}
-
-function setGeneratorAxis(key: string, event: Event) {
-  generatorAxes.value = { ...generatorAxes.value, [key]: (event.target as HTMLInputElement).value }
-}
-
-function generateVariants() {
+function nextSortOrder(): number {
   const current = pack.value
   const deck = selectedDeck.value
-  if (!current || !deck || !generatorTemplateId.value)
-    return
-  const existingOrders = deck.variantIds
+  if (!current || !deck)
+    return 1
+  const orders = deck.variantIds
     .map(id => current.variants.find(item => item.id === id)?.sortOrder ?? 0)
-  const nextSortOrder = Math.max(0, ...existingOrders) + 1
-  generateVariantsForDeck(current, deck.id, generatorTemplateId.value, generatorAxes.value, {
-    sortStart: nextSortOrder,
-    sortStep: 1,
-    namePattern: generatorNamePattern.value,
-    paletteId: deck.paletteId ?? null,
-  })
-  generatorOpen.value = false
-  generatorAxes.value = {}
+  return Math.max(0, ...orders) + 1
 }
+
+function createVariantForDeck(templateId: string, values: Record<string, string | number>): string | null {
+  const current = pack.value
+  const deck = selectedDeck.value
+  const template = current?.templates.find(item => item.id === templateId)
+  if (!current || !deck || !template)
+    return null
+  const variant = {
+    id: crypto.randomUUID(),
+    templateId,
+    name: formatVariantName(template.name, values, '{{template}} {{values}}'),
+    values,
+    sortOrder: nextSortOrder(),
+    ...(deck.paletteId
+      ? { paletteId: deck.paletteId }
+      : {}),
+  }
+  current.variants.push(variant)
+  deck.variantIds.push(variant.id)
+  return variant.id
+}
+
+function addVariantRow() {
+  const id = createVariantForDeck(activeTableTemplateId.value, {})
+  if (id)
+    selectedVariantId.value = id
+}
+
+function rowValueText(variant: { values: Record<string, unknown> }, key: string): string {
+  return selectLocalizedText(variant.values[key] as never, localeState.current)
+}
+
+function rowValueForInput(variant: { values: Record<string, unknown> }, key: string, fallback = ''): string {
+  const text = rowValueText(variant, key)
+  return text || fallback
+}
+
+function setVariantValue(variant: { values: Record<string, unknown> }, variable: { key: string, type?: string }, event: Event): void {
+  const input = event.target as HTMLInputElement | HTMLSelectElement
+  const text = input.value
+  if (text === '') {
+    delete variant.values[variable.key]
+    return
+  }
+  const parsed = variable.type === 'number' && Number.isFinite(Number(text))
+    ? Number(text)
+    : text
+  const old = variant.values[variable.key]
+  if (isLocalizedPackValue(old)) {
+    variant.values[variable.key] = {
+      ...old,
+      byLocale: {
+        ...(old.byLocale ?? {}),
+        [localeState.current]: String(parsed),
+      },
+    }
+  }
+  else {
+    variant.values[variable.key] = parsed
+  }
+}
+
+function setVariantTemplate(variantId: string, event: Event) {
+  const variant = pack.value?.variants.find(item => item.id === variantId)
+  if (variant)
+    variant.templateId = (event.target as HTMLSelectElement).value
+}
+
+function removeVariantRow(variantId: string) {
+  const current = pack.value
+  const deck = selectedDeck.value
+  if (!current || !deck)
+    return
+  current.variants = current.variants.filter(item => item.id !== variantId)
+  deck.variantIds = deck.variantIds.filter(id => id !== variantId)
+  if (selectedVariantId.value === variantId)
+    selectedVariantId.value = null
+}
+
+function patchVariantLight(patch: Partial<ChipLightSettings>) {
+  const variant = selectedVariant.value
+  if (!variant)
+    return
+  variant.overrides ??= {}
+  variant.overrides.light = {
+    ...(variant.overrides.light ?? {}),
+    ...patch,
+  }
+}
+
+function setVariantLightEnabled(event: Event) {
+  patchVariantLight({ enabled: (event.target as HTMLInputElement).checked })
+}
+
+function setVariantLightNumber(field: 'radius' | 'intensity', event: Event) {
+  const value = Number((event.target as HTMLInputElement).value)
+  if (Number.isFinite(value))
+    patchVariantLight({ [field]: value })
+}
+
+function setVariantLightLevel(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'bright' || value === 'dim')
+    patchVariantLight({ level: value })
+}
+
+function setVariantLightColor(event: Event) {
+  patchVariantLight({ color: (event.target as HTMLInputElement).value })
+}
+
+function togglePaste() {
+  pasteOpen.value = !pasteOpen.value
+  if (!pasteOpen.value)
+    pasteText.value = ''
+}
+
+function applyPastedRows() {
+  const current = pack.value
+  if (!current || !activeTableTemplateId.value)
+    return
+  const templateId = activeTableTemplateId.value
+  const variables = tableVariables.value
+  const lines = pasteText.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  if (lines.length === 0 || variables.length === 0)
+    return
+  const split = (line: string) => line.includes('\t')
+    ? line.split('\t').map(item => item.trim())
+    : line.split(',').map(item => item.trim())
+  let columns = variables.map(variable => variable.key)
+  const firstCells = split(lines[0]!)
+  const headerIndexes = columns.map(key => firstCells.findIndex(cell => cell.toLowerCase() === key.toLowerCase()))
+  let start = 0
+  if (headerIndexes.every(index => index >= 0)) {
+    columns = headerIndexes.map(index => firstCells[index]!)
+    start = 1
+  }
+  for (let i = start; i < lines.length; i++) {
+    const cells = split(lines[i]!)
+    if (cells.every(cell => cell === ''))
+      continue
+    const values: Record<string, string | number> = {}
+    columns.forEach((key, index) => {
+      const value = cells[index]
+      if (value === undefined || value === '')
+        return
+      const variable = variables.find(item => item.key === key)
+      values[key] = variable?.type === 'number' && Number.isFinite(Number(value))
+        ? Number(value)
+        : value
+    })
+    createVariantForDeck(templateId, values)
+  }
+  pasteOpen.value = false
+  pasteText.value = ''
+}
+
+function multiplyRowsByChildren() {
+  const current = pack.value
+  const deck = selectedDeck.value
+  if (!current || !deck)
+    return
+  const parentId = activeTableTemplateId.value
+  const children = current.templates.filter(item => item.parentId === parentId)
+  const sourceRows = deck.variantIds
+    .map(id => current.variants.find(item => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item) && item!.templateId === parentId)
+  if (children.length === 0 || sourceRows.length === 0)
+    return
+  const sourceIds = new Set(sourceRows.map(item => item.id))
+  const keptIds = deck.variantIds.filter(id => !sourceIds.has(id))
+  const keptOrders = keptIds.map(id => current.variants.find(item => item.id === id)?.sortOrder ?? 0)
+  let order = Math.max(0, ...keptOrders) + 1
+  const newIds: string[] = []
+  for (const child of children) {
+    for (const source of sourceRows) {
+      const values = JSON.parse(JSON.stringify(source.values)) as Record<string, string | number>
+      const variant = {
+        id: crypto.randomUUID(),
+        templateId: child.id,
+        name: formatVariantName(child.name, values, '{{template}} {{values}}'),
+        values,
+        sortOrder: order++,
+        ...(deck.paletteId
+          ? { paletteId: deck.paletteId }
+          : {}),
+      }
+      current.variants.push(variant)
+      newIds.push(variant.id)
+    }
+  }
+  current.variants = current.variants.filter(item => !sourceIds.has(item.id))
+  deck.variantIds = [
+    ...keptIds,
+    ...newIds,
+  ]
+  tableTemplateId.value = children[0]!.id
+  selectedVariantId.value = null
+}
+
+watch(selectedDeck, (deck) => {
+  selectedVariantId.value = null
+  pasteOpen.value = false
+  if (deck && (!tableTemplateId.value || !pack.value?.templates.some(item => item.id === tableTemplateId.value)))
+    tableTemplateId.value = pack.value?.templates.find(item => item.parentId)?.id ?? pack.value?.templates[0]?.id ?? ''
+})
 
 onMounted(async () => {
   try {
@@ -1018,8 +1366,28 @@ onMounted(async () => {
                 <option value="number">
                   {{ t('tabletop.pack_variable_number') }}
                 </option>
+                <option value="shape">
+                  {{ t('tabletop.pack_variable_shape') }}
+                </option>
               </select>
-              <input type="text" :value="variableDefaultText(variable.defaultValue)" @change="setVariableDefault(variable, $event)">
+              <select
+                v-if="variable.type === 'shape'"
+                :value="variableDefaultText(variable.defaultValue)"
+                @change="setVariableDefault(variable, $event)"
+              >
+                <option value="">
+                  —
+                </option>
+                <option v-for="shape in shapeOptions" :key="shape.value" :value="shape.value">
+                  {{ shape.label }}
+                </option>
+              </select>
+              <input
+                v-else
+                type="text"
+                :value="variableDefaultText(variable.defaultValue)"
+                @change="setVariableDefault(variable, $event)"
+              >
               <button type="button" class="icon-btn" @click="removeVariable(index)">
                 ×
               </button>
@@ -1043,6 +1411,26 @@ onMounted(async () => {
           <p class="hint">
             {{ t('tabletop.pack_template_resolved_hint') }}
           </p>
+        </div>
+
+        <div v-if="templateBindingTargets.length > 0" class="section-block">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_template_bindings') }}</span>
+          </div>
+          <p class="hint">
+            {{ t('tabletop.pack_template_bindings_hint') }}
+          </p>
+          <div class="bindings-list">
+            <label v-for="target in templateBindingTargets" :key="target.id" class="binding-row">
+              <span class="binding-row__label">{{ target.label }}</span>
+              <select :value="target.variableKey ?? ''" @change="setTemplateBinding(target, $event)">
+                <option value="">{{ t('tabletop.pack_binding_constant') }}</option>
+                <option v-for="key in bindingVariableKeys(target.kind)" :key="key" :value="key">
+                  {{ key }}
+                </option>
+              </select>
+            </label>
+          </div>
         </div>
 
         <div class="section-block">
@@ -1168,69 +1556,184 @@ onMounted(async () => {
         </p>
         <div class="section-block">
           <div class="explorer__title">
-            <span>{{ t('tabletop.pack_deck_variants') }} · {{ deckVariantRows.length }}</span>
-            <button type="button" class="ghost-btn" @click="openGenerator">
-              {{ t('tabletop.pack_variants_generate') }}
-            </button>
+            <span>{{ t('tabletop.pack_deck_data') }} · {{ deckVariantRows.length }}</span>
           </div>
-          <div v-if="generatorOpen" class="generator">
-            <label class="field">
-              <span>{{ t('tabletop.pack_generator_template') }}</span>
-              <select :value="generatorTemplateId" @change="setGeneratorTemplate">
-                <option value="">{{ t('tabletop.pack_generator_choose_template') }}</option>
+          <p class="hint">
+            {{ t('tabletop.pack_deck_table_hint') }}
+          </p>
+          <div class="table-toolbar">
+            <label class="table-template-select">
+              <span>{{ t('tabletop.pack_table_template') }}</span>
+              <select v-model="tableTemplateId">
                 <option v-for="template in pack.templates" :key="template.id" :value="template.id">{{ template.name }}</option>
               </select>
             </label>
+            <button type="button" class="ghost-btn" @click="addVariantRow">
+              + {{ t('tabletop.pack_row_add') }}
+            </button>
+            <button type="button" class="ghost-btn" @click="togglePaste">
+              {{ t('tabletop.pack_rows_paste') }}
+            </button>
+            <button type="button" class="ghost-btn" :title="t('tabletop.pack_rows_multiply_hint')" @click="multiplyRowsByChildren">
+              {{ t('tabletop.pack_rows_multiply') }}
+            </button>
+          </div>
+          <p class="hint">
+            {{ t('tabletop.pack_rows_multiply_hint') }}
+          </p>
+          <div v-if="pasteOpen" class="paste-box">
             <p class="hint">
-              {{ t('tabletop.pack_generator_template_hint') }}
+              {{ t('tabletop.pack_rows_paste_hint') }}
             </p>
-            <p class="hint">
-              {{ t('tabletop.pack_generator_axis_hint') }}
-            </p>
-            <div v-for="variable in generatorVariables" :key="variable.key" class="generator-axis">
-              <code>{{ variable.key }}</code>
-              <input
-                type="text"
-                :value="generatorAxes[variable.key] ?? ''"
-                :placeholder="variableDefaultText(variable.defaultValue)"
-                @input="setGeneratorAxis(variable.key, $event)"
-              >
-            </div>
-            <div class="generator-samples">
-              <span class="hint">{{ t('tabletop.pack_generator_samples') }}</span>
-              <div v-for="(sample, index) in generatorSampleRows" :key="index" class="generator-sample">
-                <span>{{ index + 1 }}. {{ sample.name }}</span>
-                <small>{{ sample.valuesText }}</small>
-              </div>
-            </div>
-            <div class="form-grid">
-              <label class="field field--wide">
-                <span>{{ t('tabletop.pack_generator_name') }}</span>
-                <input v-model="generatorNamePattern" type="text">
-              </label>
-            </div>
+            <textarea v-model="pasteText" rows="4" :placeholder="tableVariables.map(variable => variable.key).join('\\t')" />
             <div class="generator-actions">
-              <span class="hint">{{ t('tabletop.pack_generator_count', { count: generatorCombinationCount }) }}</span>
-              <button type="button" class="ghost-btn" @click="generatorOpen = false">
+              <button type="button" class="ghost-btn" @click="togglePaste">
                 {{ t('common.cancel') }}
               </button>
-              <button type="button" class="primary-btn" @click="generateVariants">
-                {{ t('tabletop.pack_generator_create') }}
+              <button type="button" class="primary-btn" @click="applyPastedRows">
+                {{ t('tabletop.pack_rows_paste_apply') }}
               </button>
             </div>
           </div>
-          <div class="variant-table">
-            <div class="variant-row variant-row--head">
-              <span>{{ t('tabletop.pack_variant_preview') }}</span>
-              <span>{{ t('tabletop.pack_deck_order_auto') }}</span>
-              <span>{{ t('tabletop.title') }}</span>
-              <span>{{ t('tabletop.pack_deck_values') }}</span>
+          <datalist id="pack-shape-options">
+            <option v-for="shape in shapeOptions" :key="shape.value" :value="shape.value">
+              {{ shape.label }}
+            </option>
+          </datalist>
+          <div v-if="deckVariantRows.length > 0" class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th />
+                  <th>№</th>
+                  <th v-for="variable in tableVariables" :key="variable.key">
+                    <code>{{ variable.key }}</code>
+                  </th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, index) in deckVariantRows" :key="row.variant.id" :class="{ selected: selectedVariantId === row.variant.id }">
+                  <td>
+                    <span class="micro-preview micro-preview--row" v-html="row.preview" />
+                  </td>
+                  <td class="variant-index">
+                    {{ index + 1 }}
+                  </td>
+                  <td v-for="variable in tableVariables" :key="variable.key">
+                    <input
+                      v-if="variable.type === 'color'"
+                      type="color"
+                      :value="rowValueForInput(row.variant, variable.key, '#ffffff')"
+                      @input="setVariantValue(row.variant, variable, $event)"
+                    >
+                    <input
+                      v-else-if="variable.type === 'shape'"
+                      type="text"
+                      list="pack-shape-options"
+                      :value="rowValueText(row.variant, variable.key)"
+                      :placeholder="row.variableDefaults[variable.key] ?? ''"
+                      @input="setVariantValue(row.variant, variable, $event)"
+                    >
+                    <input
+                      v-else-if="variable.type === 'number'"
+                      type="number"
+                      :value="rowValueText(row.variant, variable.key)"
+                      :placeholder="row.variableDefaults[variable.key] ?? ''"
+                      @input="setVariantValue(row.variant, variable, $event)"
+                    >
+                    <input
+                      v-else
+                      type="text"
+                      :value="rowValueText(row.variant, variable.key)"
+                      :placeholder="row.variableDefaults[variable.key] ?? ''"
+                      @input="setVariantValue(row.variant, variable, $event)"
+                    >
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      class="ghost-btn"
+                      :class="{ 'primary-btn': selectedVariantId === row.variant.id }"
+                      :title="t('tabletop.pack_row_details')"
+                      @click="selectedVariantId = selectedVariantId === row.variant.id ? null : row.variant.id"
+                    >
+                      …
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="hint">
+            {{ t('tabletop.pack_deck_empty_rows') }}
+          </p>
+
+          <div v-if="selectedVariant" class="variant-details">
+            <div class="form-grid">
+              <label class="field">
+                <span>{{ t('tabletop.title') }}</span>
+                <input v-model="selectedVariant.name" type="text" maxlength="120">
+              </label>
+              <label class="field">
+                <span>{{ t('tabletop.pack_row_template') }}</span>
+                <select :value="selectedVariant.templateId" @change="setVariantTemplate(selectedVariant.id, $event)">
+                  <option v-for="template in pack.templates" :key="template.id" :value="template.id">{{ template.name }}</option>
+                </select>
+              </label>
             </div>
-            <div v-for="(row, index) in deckVariantRows" :key="row.variant.id" class="variant-row">
-              <span class="micro-preview micro-preview--row" v-html="row.preview" />
-              <span class="variant-index">{{ index + 1 }}</span>
-              <input v-model="row.variant.name" type="text" maxlength="120">
-              <span class="variant-values">{{ row.valuesText }}</span>
+            <div class="variant-light">
+              <label class="check-row">
+                <input
+                  type="checkbox"
+                  :checked="selectedVariantLight?.enabled === true"
+                  @change="setVariantLightEnabled"
+                >
+                {{ t('tabletop.pack_variant_light') }}
+              </label>
+              <p class="hint">
+                {{ t('tabletop.pack_variant_light_hint') }}
+              </p>
+              <div v-if="selectedVariantLight" class="form-grid">
+                <label class="field">
+                  <span>{{ t('tabletop.chip_light_level') }}</span>
+                  <select :value="selectedVariantLight.level" @change="setVariantLightLevel">
+                    <option value="bright">{{ t('tabletop.chip_light_bright') }}</option>
+                    <option value="dim">{{ t('tabletop.chip_light_dim') }}</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>{{ t('tabletop.chip_light_radius') }}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="200"
+                    step="0.5"
+                    :value="selectedVariantLight.radius"
+                    @input="setVariantLightNumber('radius', $event)"
+                  >
+                </label>
+                <label class="field">
+                  <span>{{ t('tabletop.chip_light_intensity') }}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    :value="selectedVariantLight.intensity"
+                    @input="setVariantLightNumber('intensity', $event)"
+                  >
+                </label>
+                <label class="field">
+                  <span>{{ t('tabletop.chip_light_color') }}</span>
+                  <input type="color" :value="selectedVariantLight.color" @input="setVariantLightColor">
+                </label>
+              </div>
+            </div>
+            <div class="danger-row">
+              <button type="button" class="ghost-btn" @click="removeVariantRow(selectedVariant.id)">
+                {{ t('tabletop.pack_row_delete') }}
+              </button>
             </div>
           </div>
         </div>
@@ -1253,7 +1756,20 @@ onMounted(async () => {
           <div class="palette-table">
             <div v-for="(value, key) in selectedPalette.values" :key="key" class="palette-row">
               <code>{{ key }}</code>
-              <input v-model="selectedPalette.values[key]" type="text">
+              <input
+                v-if="paletteValueKind(key, value) === 'color'"
+                v-model="selectedPalette.values[key]"
+                type="color"
+              >
+              <select
+                v-else-if="paletteValueKind(key, value) === 'shape'"
+                v-model="selectedPalette.values[key]"
+              >
+                <option v-for="shape in shapeOptions" :key="shape.value" :value="shape.value">
+                  {{ shape.label }}
+                </option>
+              </select>
+              <input v-else v-model="selectedPalette.values[key]" type="text">
               <button type="button" class="icon-btn" @click="removePaletteValue(key)">
                 ×
               </button>
@@ -1824,5 +2340,150 @@ onMounted(async () => {
 .resolved-var code {
   margin-right: 4px;
   color: var(--tt-text-secondary);
+}
+
+.table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.table-template-select {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.table-template-select select {
+  max-width: 240px;
+  padding: 3px 5px;
+  color: var(--tt-text);
+  font: inherit;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.paste-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 760px;
+  margin: 8px 0;
+  padding: 10px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+}
+
+.paste-box textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 6px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.data-table-wrap {
+  max-width: calc(100vw - 420px);
+  overflow-x: auto;
+  margin: 8px 0 12px;
+}
+
+.data-table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 12px;
+}
+
+.data-table th,
+.data-table td {
+  padding: 3px 4px;
+  border: 1px solid var(--tt-border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.data-table th {
+  color: var(--tt-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.data-table td input {
+  width: 100%;
+  min-width: 90px;
+  padding: 3px 5px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: 12px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.data-table td input[type='color'] {
+  min-width: 44px;
+  width: 44px;
+  height: 26px;
+  padding: 1px;
+}
+
+.data-table tr.selected td {
+  background: var(--tt-surface);
+}
+
+.variant-details {
+  max-width: 760px;
+  margin: 12px 0;
+  padding: 12px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-accent);
+  border-radius: var(--tt-radius-md);
+}
+
+.variant-light {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tt-border);
+}
+
+.bindings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 460px;
+}
+
+.binding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.binding-row__label {
+  flex: 1;
+}
+
+.binding-row select {
+  min-width: 150px;
+  padding: 3px 5px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: 12px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 </style>
