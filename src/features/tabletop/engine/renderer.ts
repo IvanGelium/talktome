@@ -9,6 +9,7 @@ import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawin
 import { bakeSvgToAlphaMask, bakeSvgToBitmap, buildChipSideSvg, buildChipStampMaskSvg } from '@/features/tabletop/engine/chipBaker'
 import { stackSpreadPlacementId } from '@/features/tabletop/engine/gestureMath'
 import { createMaterialDetailTexture } from '@/features/tabletop/engine/materialTextures'
+import { getChipLight, getChipLightVisibilityPolygon } from '@/features/tabletop/model/dungeonVision'
 import { getFrameSide } from '@/features/tabletop/model/frame'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowWorldResolution, getStackHeight, LIGHT_FLICKER_REFRESH_MS, LIGHTING_EXPOSURE, SHADOW_LENGTH_SCALE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
 import { PLAYER_TOKEN_HALF_SIZE, PLAYER_TOKEN_SIZE } from '@/features/tabletop/model/playerSlots'
@@ -24,6 +25,17 @@ const SHADOW_BLUR_MAX_LOD = 6
 const SHADOW_SAMPLE_EXPONENT_MAX = 1.8
 const SHADOW_SAMPLE_EXPONENT_MIN = 1.05
 const SHADOW_SAMPLE_EXPONENT_REDUCTION = 0.75
+
+function hexToRgbaString(hex: string, alpha: number): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex)
+  const value = match
+    ? Number.parseInt(match[1]!, 16)
+    : 0xFFB36B
+  const red = (value >> 16) & 255
+  const green = (value >> 8) & 255
+  const blue = value & 255
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`
+}
 
 const MATERIAL_MATTE = 0
 const MATERIAL_PAPER = 1
@@ -1233,6 +1245,8 @@ export class GraphicsContext {
   private shadowLocalActive = false
   private shadowMaskSignature: string | null = null
   private nextTextureUid = 1
+  private dungeonLightTexture: WebGLTexture | null = null
+  private dungeonLightTextureKey = ''
   private materialDetailTexture: WebGLTexture | null = null
   private stagingBoxTexture: CachedTexture | null = null
   private playerRingTexture: CachedTexture | null = null
@@ -1704,6 +1718,9 @@ export class GraphicsContext {
 
     // 5a. Независимые от ламп мягкие контактные тени под объектами.
     this.renderContactShadows(session, camera, cssWidth, cssHeight, animation)
+
+    // 5a+. Свет данжа: над полями/сеткой/рисованием, но под фреймами и фишками.
+    this.renderDungeonLightLayer(session, camera, cssWidth, cssHeight)
 
     // 5b. Фреймы: над полями, сеткой и рисованием, но под фишками и стопками.
     if (session.frames.length > 0) {
@@ -3441,6 +3458,89 @@ export class GraphicsContext {
       return
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+
+  private renderDungeonLightLayer(session: TabletopSession, camera: Camera2D, cssWidth: number, cssHeight: number): void {
+    if (!session.dungeons?.length)
+      return
+    const lights = session.chips
+      .map(chip => ({
+        chip,
+        light: getChipLight(chip),
+      }))
+      .filter(entry => entry.light !== null && entry.light.intensity > 0)
+    if (lights.length === 0)
+      return
+    const { gl } = this
+    const scale = 12
+    const width = Math.max(1, Math.ceil(session.worldSize.x * scale))
+    const height = Math.max(1, Math.ceil(session.worldSize.y * scale))
+    const key = `${session.id}:${session.revision}:${width}x${height}`
+    if (key !== this.dungeonLightTextureKey || !this.dungeonLightTexture) {
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx)
+        return
+      ctx.clearRect(0, 0, width, height)
+      ctx.setTransform(scale, 0, 0, scale, 0, 0)
+      ctx.globalCompositeOperation = 'lighter'
+      for (const { chip, light } of lights) {
+        const points = getChipLightVisibilityPolygon(session, chip)
+        if (points.length < 3)
+          continue
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(points[0]!.x, points[0]!.y)
+        for (let i = 1; i < points.length; i++)
+          ctx.lineTo(points[i]!.x, points[i]!.y)
+        ctx.closePath()
+        ctx.clip()
+        const gradient = ctx.createRadialGradient(chip.worldPos.x, chip.worldPos.y, 0, chip.worldPos.x, chip.worldPos.y, light!.radius)
+        const alpha = Math.max(0.05, light!.intensity / 100) * (light!.level === 'bright'
+          ? 0.5
+          : 0.3)
+        gradient.addColorStop(0, hexToRgbaString(light!.color, alpha))
+        gradient.addColorStop(0.5, hexToRgbaString(light!.color, alpha * 0.62))
+        gradient.addColorStop(1, hexToRgbaString(light!.color, 0))
+        ctx.fillStyle = gradient
+        ctx.fillRect(chip.worldPos.x - light!.radius, chip.worldPos.y - light!.radius, light!.radius * 2, light!.radius * 2)
+        ctx.restore()
+      }
+      const texture = this.dungeonLightTexture ?? gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      this.dungeonLightTexture = texture
+      this.dungeonLightTextureKey = key
+    }
+    gl.useProgram(this.fieldProgram)
+    gl.bindVertexArray(this.quadVao)
+    gl.uniform2f(this.fieldUniforms.u_resolution, cssWidth, cssHeight)
+    gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
+    gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
+    gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
+    gl.uniform2f(this.fieldUniforms.u_rectPos, 0, 0)
+    gl.uniform2f(this.fieldUniforms.u_rectSize, session.worldSize.x, session.worldSize.y)
+    gl.uniform1f(this.fieldUniforms.u_rectRot, 0)
+    gl.uniform1i(this.fieldUniforms.u_patternType, 0)
+    gl.uniform2f(this.fieldUniforms.u_tileScale, 1, 1)
+    gl.uniform1i(this.fieldUniforms.u_tintMode, 0)
+    gl.uniform1f(this.fieldUniforms.u_tintLod, 0)
+    gl.uniform1f(this.fieldUniforms.u_opacity, 1)
+    gl.uniform1f(this.fieldUniforms.u_cornerRadius, 0)
+    gl.uniform2f(this.fieldUniforms.u_texSize, width, height)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.dungeonLightTexture)
+    gl.uniform1i(this.fieldUniforms.u_tex, 0)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
   }
 
   private drawFrame(frame: TabletopFrame, transform: TabletopVisualTransform | undefined, camera: Camera2D, cssWidth: number, cssHeight: number, lit = false): void {

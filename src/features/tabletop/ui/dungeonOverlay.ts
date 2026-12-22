@@ -3,7 +3,7 @@ import type { Vec2 } from '@/types/basic'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { isPointInDungeonBounds, isPointInDungeonWalls } from '@/features/tabletop/model/dungeon'
 import { dungeonEditor } from '@/features/tabletop/model/dungeonEditor'
-import { getChipLight, getChipLightVisibilityPolygon, getLocalVisionMask } from '@/features/tabletop/model/dungeonVision'
+import { getLocalVisionMask } from '@/features/tabletop/model/dungeonVision'
 
 function tracePolygon(ctx: CanvasRenderingContext2D, outer: Vec2[], holes: Vec2[][], toScreen: (p: Vec2) => Vec2): void {
   const add = (ring: Vec2[]) => {
@@ -68,6 +68,47 @@ function drawDungeon(
   ctx.restore()
 }
 
+function drawDungeonCirclePreview(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  if (!dungeonEditor.active || dungeonEditor.tool !== 'circle')
+    return
+  const box = TtApp.getDungeonDragBox()
+  if (!box)
+    return
+  const a = TtApp.snapDungeonPoint(box.start)
+  const b = TtApp.snapDungeonPoint(box.end)
+  const dx = Math.abs(a.x - b.x)
+  const dy = Math.abs(a.y - b.y)
+  if (dx < 0.05 && dy < 0.05)
+    return
+  const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+  const radius = Math.min(dx, dy) / 2
+  const screenCenter = TtApp.camera.worldToScreen(center.x, center.y, width, height)
+  const screenRadius = radius * TtApp.camera.zoom
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(screenCenter.x, screenCenter.y, screenRadius, 0, Math.PI * 2)
+  ctx.fillStyle = dungeonEditor.mode === 'fill'
+    ? 'rgba(143, 211, 163, 0.18)'
+    : 'rgba(240, 195, 107, 0.18)'
+  ctx.fill()
+  ctx.strokeStyle = dungeonEditor.mode === 'fill'
+    ? '#8fd3a3'
+    : '#f0c36b'
+  ctx.lineWidth = 2
+  ctx.setLineDash([8, 5])
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.beginPath()
+  ctx.arc(screenCenter.x, screenCenter.y, 3, 0, Math.PI * 2)
+  ctx.fillStyle = '#ffe6a7'
+  ctx.fill()
+  ctx.font = '600 12px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillStyle = 'rgba(255, 240, 200, 0.95)'
+  ctx.fillText(`R ${radius.toFixed(1)}`, screenCenter.x, screenCenter.y + screenRadius + 16)
+  ctx.restore()
+}
+
 export function drawDungeonOverlay(ctx: CanvasRenderingContext2D, width: number, height: number): void {
   ctx.clearRect(0, 0, width, height)
   const session = TtApp.state.session
@@ -108,24 +149,39 @@ export function drawDungeonOverlay(ctx: CanvasRenderingContext2D, width: number,
     }
     ctx.restore()
   }
-  drawDungeonLights(ctx, width, height)
+  drawDungeonCirclePreview(ctx, width, height)
   drawDungeonFog(ctx, width, height)
 }
 
 let fogCanvas: HTMLCanvasElement | null = null
+let fogMemoCanvas: HTMLCanvasElement | null = null
+let fogVisibilityCanvas: HTMLCanvasElement | null = null
 let fogDrawKey = ''
 // «Слепок» исследованного: для каждой клетки храним, что там было видно (0 — пусто, 1 — пол, 2 — стена).
 const exploredTerrain = new Map<string, Uint8Array>()
 
-function makeFogCanvas(width: number, height: number): HTMLCanvasElement {
-  if (!fogCanvas)
-    fogCanvas = document.createElement('canvas')
-  if (fogCanvas.width !== width || fogCanvas.height !== height) {
-    fogCanvas.width = width
-    fogCanvas.height = height
-    fogDrawKey = ''
+const FOG_SCALE = 12
+
+function ensureFogCanvas(current: HTMLCanvasElement | null, width: number, height: number): HTMLCanvasElement {
+  if (!current)
+    current = document.createElement('canvas')
+  if (current.width !== width || current.height !== height) {
+    current.width = width
+    current.height = height
   }
-  return fogCanvas
+  return current
+}
+
+function traceDungeonBoundsPath(ctx: CanvasRenderingContext2D, dungeons: readonly TabletopDungeon[]): void {
+  ctx.beginPath()
+  for (const dungeon of dungeons) {
+    if (dungeon.bounds.length < 3)
+      continue
+    ctx.moveTo(dungeon.bounds[0]!.x * FOG_SCALE, dungeon.bounds[0]!.y * FOG_SCALE)
+    for (let i = 1; i < dungeon.bounds.length; i++)
+      ctx.lineTo(dungeon.bounds[i]!.x * FOG_SCALE, dungeon.bounds[i]!.y * FOG_SCALE)
+    ctx.closePath()
+  }
 }
 
 function drawDungeonFog(ctx: CanvasRenderingContext2D, width: number, height: number): void {
@@ -135,63 +191,117 @@ function drawDungeonFog(ctx: CanvasRenderingContext2D, width: number, height: nu
   const mask = getLocalVisionMask(session, TtApp.state.localPeerId, TtApp.state.gmVisionChipId ?? null)
   if (!mask)
     return
-  const fogScale = 8
-  const fogW = Math.max(1, Math.ceil(session.worldSize.x * fogScale))
-  const fogH = Math.max(1, Math.ceil(session.worldSize.y * fogScale))
-  const canvas = makeFogCanvas(fogW, fogH)
+  const fogW = Math.max(1, Math.ceil(session.worldSize.x * FOG_SCALE))
+  const fogH = Math.max(1, Math.ceil(session.worldSize.y * FOG_SCALE))
+  const canvas = ensureFogCanvas(fogCanvas, fogW, fogH)
+  fogCanvas = canvas
   const key = `${mask.key}:${mask.sig}:${fogW}x${fogH}`
   if (key !== fogDrawKey) {
     fogDrawKey = key
     const fctx = canvas.getContext('2d')
     if (!fctx)
       return
+    fctx.setTransform(1, 0, 0, 1, 0, 0)
+    fctx.globalCompositeOperation = 'source-over'
+    fctx.filter = 'none'
     fctx.clearRect(0, 0, fogW, fogH)
     const dungeons = session.dungeons ?? []
     const cellCount = mask.cols * mask.rows
+    const cellPx = mask.cell * FOG_SCALE
     let terrain = exploredTerrain.get(mask.key)
     if (!terrain || terrain.length !== cellCount) {
       terrain = new Uint8Array(cellCount)
       exploredTerrain.set(mask.key, terrain)
     }
+
+    // 1. Базовый тёмный туман по всем bounds данжей.
+    traceDungeonBoundsPath(fctx, dungeons)
+    fctx.fillStyle = 'rgba(4, 5, 8, 1)'
+    fctx.fill('evenodd')
+
+    const memo = ensureFogCanvas(fogMemoCanvas, fogW, fogH)
+    fogMemoCanvas = memo
+    const mctx = memo.getContext('2d')
+    const vis = ensureFogCanvas(fogVisibilityCanvas, fogW, fogH)
+    fogVisibilityCanvas = vis
+    const vctx = vis.getContext('2d')
+    if (!mctx || !vctx)
+      return
+    mctx.clearRect(0, 0, fogW, fogH)
+    vctx.clearRect(0, 0, fogW, fogH)
+    mctx.fillStyle = 'rgba(215, 210, 200, 0.14)'
+    vctx.fillStyle = '#ffffff'
+
+    const cellDungeon = new Int16Array(cellCount).fill(-1)
     for (let gy = 0; gy < mask.rows; gy++) {
       for (let gx = 0; gx < mask.cols; gx++) {
         const wx = (gx + 0.5) * mask.cell
         const wy = (gy + 0.5) * mask.cell
-        let dungeon = null
-        for (const candidate of dungeons) {
-          if (isPointInDungeonBounds(candidate, { x: wx, y: wy })) {
-            dungeon = candidate
+        let dungeonIndex = -1
+        for (let i = 0; i < dungeons.length; i++) {
+          if (isPointInDungeonBounds(dungeons[i]!, { x: wx, y: wy })) {
+            dungeonIndex = i
             break
           }
         }
-        if (!dungeon)
+        if (dungeonIndex < 0)
           continue
         const index = gy * mask.cols + gx
-        const px = gx * mask.cell * fogScale
-        const py = gy * mask.cell * fogScale
-        const size = mask.cell * fogScale + 0.5
+        cellDungeon[index] = dungeonIndex
         if (mask.visible[index]) {
           // Перезаписываем слепок только тем, что реально видно сейчас.
-          terrain[index] = isPointInDungeonWalls(dungeon, { x: wx, y: wy })
+          terrain[index] = isPointInDungeonWalls(dungeons[dungeonIndex]!, { x: wx, y: wy })
             ? 2
             : 1
           continue
         }
         if (terrain[index] === 2) {
-          // Исследованная стена — чёрно-белый слепок (фишки под ним не видны).
-          fctx.fillStyle = 'rgba(48, 46, 43, 0.96)'
-          fctx.fillRect(px, py, size, size)
+          // Исследованная стена — приглушённый Ч/Б слепок (едва светлее тумана).
+          mctx.fillStyle = 'rgba(120, 116, 108, 0.12)'
+          mctx.fillRect(gx * cellPx, gy * cellPx, cellPx + 0.75, cellPx + 0.75)
         }
         else if (terrain[index] === 1) {
-          fctx.fillStyle = 'rgba(201, 198, 190, 0.94)'
-          fctx.fillRect(px, py, size, size)
-        }
-        else {
-          fctx.fillStyle = 'rgba(0, 0, 0, 0.86)'
-          fctx.fillRect(px, py, size, size)
+          mctx.fillStyle = 'rgba(215, 210, 200, 0.24)'
+          mctx.fillRect(gx * cellPx, gy * cellPx, cellPx + 0.75, cellPx + 0.75)
         }
       }
     }
+
+    // 2. Память: сильно размытый полупрозрачный слепок (без квадратной текстурки).
+    fctx.save()
+    traceDungeonBoundsPath(fctx, dungeons)
+    fctx.clip('evenodd')
+    fctx.filter = `blur(${Math.round(cellPx * 2.4)}px)`
+    fctx.drawImage(memo, 0, 0)
+    fctx.restore()
+
+    // 3. Видимое сейчас: вырезаем из тумана размытой маской (плюс один соседний ряд клеток,
+    //    чтобы стены на границе видимой зоны не оставляли зубцов).
+    for (let gy = 0; gy < mask.rows; gy++) {
+      for (let gx = 0; gx < mask.cols; gx++) {
+        const index = gy * mask.cols + gx
+        if (!mask.visible[index])
+          continue
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = gx + dx
+            const ny = gy + dy
+            if (nx < 0 || ny < 0 || nx >= mask.cols || ny >= mask.rows)
+              continue
+            if ((cellDungeon[ny * mask.cols + nx] ?? -1) < 0)
+              continue
+            vctx.fillRect(nx * cellPx, ny * cellPx, cellPx + 0.75, cellPx + 0.75)
+          }
+        }
+      }
+    }
+    fctx.save()
+    traceDungeonBoundsPath(fctx, dungeons)
+    fctx.clip('evenodd')
+    fctx.globalCompositeOperation = 'destination-out'
+    fctx.filter = `blur(${Math.round(cellPx * 0.8)}px)`
+    fctx.drawImage(vis, 0, 0)
+    fctx.restore()
   }
   ctx.save()
   ctx.translate(width / 2, height / 2)
@@ -199,71 +309,6 @@ function drawDungeonFog(ctx: CanvasRenderingContext2D, width: number, height: nu
   ctx.scale(TtApp.camera.zoom, TtApp.camera.zoom)
   ctx.translate(-TtApp.camera.x, -TtApp.camera.y)
   ctx.imageSmoothingEnabled = true
-  ctx.filter = 'blur(1.5px)'
   ctx.drawImage(canvas, 0, 0, session.worldSize.x, session.worldSize.y)
   ctx.restore()
-}
-
-interface CachedLightPolygon {
-  sig: string
-  points: Vec2[]
-  light: { radius: number, color: string, intensity: number, level: string }
-}
-
-const lightPolygonCache = new Map<string, CachedLightPolygon>()
-
-function drawDungeonLights(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-  const session = TtApp.state.session
-  if (!session?.dungeons?.length)
-    return
-  ctx.save()
-  ctx.translate(width / 2, height / 2)
-  ctx.rotate(TtApp.camera.rotation)
-  ctx.scale(TtApp.camera.zoom, TtApp.camera.zoom)
-  ctx.translate(-TtApp.camera.x, -TtApp.camera.y)
-  ctx.globalCompositeOperation = 'lighter'
-  for (const chip of session.chips) {
-    const light = getChipLight(chip)
-    if (!light || light.intensity <= 0)
-      continue
-    const key = `${session.id}:${chip.instanceId}`
-    const sig = `${session.revision}:${chip.worldPos.x}:${chip.worldPos.y}:${light.radius}:${light.level}`
-    let cached = lightPolygonCache.get(key)
-    if (!cached || cached.sig !== sig) {
-      const points = getChipLightVisibilityPolygon(session, chip)
-      cached = { sig, points, light }
-      lightPolygonCache.set(key, cached)
-    }
-    if (cached.points.length < 3)
-      continue
-    ctx.save()
-    ctx.beginPath()
-    ctx.moveTo(cached.points[0]!.x, cached.points[0]!.y)
-    for (let i = 1; i < cached.points.length; i++)
-      ctx.lineTo(cached.points[i]!.x, cached.points[i]!.y)
-    ctx.closePath()
-    ctx.clip()
-    const gradient = ctx.createRadialGradient(chip.worldPos.x, chip.worldPos.y, 0, chip.worldPos.x, chip.worldPos.y, light.radius)
-    const alpha = Math.max(0.05, light.intensity / 100) * (light.level === 'bright'
-      ? 0.45
-      : 0.3)
-    gradient.addColorStop(0, hexToRgbaString(light.color, alpha))
-    gradient.addColorStop(0.5, hexToRgbaString(light.color, alpha * 0.62))
-    gradient.addColorStop(1, hexToRgbaString(light.color, 0))
-    ctx.fillStyle = gradient
-    ctx.fillRect(chip.worldPos.x - light.radius, chip.worldPos.y - light.radius, light.radius * 2, light.radius * 2)
-    ctx.restore()
-  }
-  ctx.restore()
-}
-
-function hexToRgbaString(hex: string, alpha: number): string {
-  const match = /^#([0-9a-f]{6})$/i.exec(hex)
-  const value = match
-    ? Number.parseInt(match[1]!, 16)
-    : 0xFFB36B
-  const r = (value >> 16) & 255
-  const g = (value >> 8) & 255
-  const b = value & 255
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }

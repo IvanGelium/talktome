@@ -4,6 +4,8 @@ import type { Vec2 } from '@/types/basic'
 import { clipperBoolean, clipperInflate, clipperSimplify } from '@/features/tabletop/geometry/clipper'
 
 export const DUNGEON_CLEAN_MAX = 4
+/** Физический коллайдер фишки — 80% от её визуальных габаритов. */
+export const DUNGEON_COLLIDER_SCALE = 0.8
 export const CHIP_LIGHT_DEFAULT: ChipLightSettings = {
   enabled: false,
   level: 'bright',
@@ -273,8 +275,8 @@ export function translateDungeonClamped(dungeon: TabletopDungeon, dx: number, dy
 }
 
 export function getChipFootprint(chip: Pick<PlacedChip, 'config'>, center: Vec2, rotationDeg: number): Vec2[] {
-  const halfW = (chip.config.aspectW * chip.config.scale) / 2
-  const halfH = (chip.config.aspectH * chip.config.scale) / 2
+  const halfW = (chip.config.aspectW * chip.config.scale * DUNGEON_COLLIDER_SCALE) / 2
+  const halfH = (chip.config.aspectH * chip.config.scale * DUNGEON_COLLIDER_SCALE) / 2
   const rad = (rotationDeg * Math.PI) / 180
   const cos = Math.cos(rad)
   const sin = Math.sin(rad)
@@ -291,8 +293,8 @@ export function getChipFootprint(chip: Pick<PlacedChip, 'config'>, center: Vec2,
 }
 
 export function getStackFootprint(stack: Pick<PlacedStack, 'aspectW' | 'aspectH' | 'scale'>, center: Vec2, rotationDeg: number): Vec2[] {
-  const halfW = (stack.aspectW * stack.scale) / 2
-  const halfH = (stack.aspectH * stack.scale) / 2
+  const halfW = (stack.aspectW * stack.scale * DUNGEON_COLLIDER_SCALE) / 2
+  const halfH = (stack.aspectH * stack.scale * DUNGEON_COLLIDER_SCALE) / 2
   const rad = (rotationDeg * Math.PI) / 180
   const cos = Math.cos(rad)
   const sin = Math.sin(rad)

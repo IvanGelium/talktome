@@ -91,6 +91,24 @@ describe('dungeon geometry model', () => {
   })
 })
 
+describe('dungeon chip collider', () => {
+  it('uses an 80% footprint and fits a one-cell-wide corridor', async () => {
+    const footprint = getChipFootprint(makeChip('chip-1'), { x: 0, y: 0 }, 0)
+    const xs = footprint.map(point => point.x)
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(0.8)
+
+    const dungeon = createDungeonFromBounds(makeRectPolygon({ x: 0, y: 0 }, { x: 20, y: 20 }), 'd1')
+    const corridor = await applyDungeonShape(
+      dungeon,
+      makeRectPolygon({ x: 10, y: 0 }, { x: 11, y: 20 }),
+      'carve',
+    )
+    expect(corridor.walls.length).toBeGreaterThan(0)
+    const chipAtCorridor = getChipFootprint(makeChip('chip-1'), { x: 10.5, y: 10 }, 0)
+    expect(isFootprintPositionValid([corridor], chipAtCorridor)).toBe(true)
+  })
+})
+
 describe('dungeon commands', () => {
   it('replaces a dungeon and restores the previous snapshot on undo; only the GM can edit', () => {
     const session = makeSession()

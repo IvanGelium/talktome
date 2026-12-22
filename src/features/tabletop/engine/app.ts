@@ -2876,6 +2876,11 @@ class TabletopApplication {
     return Boolean(applied)
   }
 
+  /** Текущая рамка драга инструмента данжа (для превью круга). */
+  getDungeonDragBox(): { start: Vec2, end: Vec2 } | null {
+    return this.input.selectionBox
+  }
+
   setDungeonEditActive(active: boolean): void {
     dungeonEditor.active = active
     resetDungeonDraft()
