@@ -96,6 +96,10 @@ export function getTemplateChain(pack: TabletopGamepack, templateId: string): Ch
   return chain
 }
 
+export function getTemplateVariables(pack: TabletopGamepack, templateId: string): PackVariableDef[] {
+  return collectVariableDefs(getTemplateChain(pack, templateId))
+}
+
 function collectVariableDefs(chain: ChipTemplateDef[]): PackVariableDef[] {
   const result = new Map<string, PackVariableDef>()
   for (const template of chain) {
@@ -354,4 +358,77 @@ export function createTemplateDefaults(): Pick<ChipTemplateDef, 'entityType' | '
 
 export function getChildTemplates(pack: TabletopGamepack, parentId?: string | null): ChipTemplateDef[] {
   return (pack.templates ?? []).filter(item => (item.parentId ?? null) === (parentId ?? null))
+}
+
+export interface GenerateVariantsOptions {
+  sortStart: number
+  sortStep: number
+  namePattern: string
+  paletteId?: string | null
+}
+
+/** Разворачивает значения-оси (строки из UI через запятую) в варианты и добавляет их в колоду. */
+export function generateVariantsForDeck(
+  pack: TabletopGamepack,
+  deckId: string,
+  templateId: string,
+  axes: Record<string, string>,
+  options: GenerateVariantsOptions,
+): number {
+  const deck = pack.decks?.find(item => item.id === deckId)
+  const template = pack.templates?.find(item => item.id === templateId)
+  if (!deck || !template)
+    return 0
+  const variables = getTemplateVariables(pack, templateId)
+  let combinations: Array<Record<string, string | number>> = [{}]
+  for (const variable of variables) {
+    const raw = (axes[variable.key] ?? '').trim()
+    if (!raw)
+      continue
+    const list = raw.split(/[,\n]/).map(item => item.trim()).filter(Boolean)
+    if (list.length === 0)
+      continue
+    combinations = combinations.flatMap(combo => list.map((value) => {
+      const normalized = variable.type === 'number' && Number.isFinite(Number(value))
+        ? Number(value)
+        : value
+      return { ...combo, [variable.key]: normalized }
+    }))
+  }
+  const start = Number.isFinite(Number(options.sortStart))
+    ? Number(options.sortStart)
+    : 1
+  const step = Number(options.sortStep) || 1
+  const valueKey = (values: Record<string, unknown>) => JSON.stringify(Object.keys(values).sort().map(key => [key, values[key]]))
+  let added = 0
+  for (let index = 0; index < combinations.length; index++) {
+    const values = combinations[index]!
+    const existing = pack.variants.find(item => item.templateId === template.id && valueKey(item.values) === valueKey(values))
+    let variant = existing
+    if (!variant) {
+      const valuesText = Object.values(values).map(value => String(value)).join(' — ')
+      const name = (options.namePattern || '{{template}} {{values}}')
+        .replace(/\{\{\s*template\s*\}\}/g, template.name)
+        .replace(/\{\{\s*values\s*\}\}/g, valuesText)
+        .replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (match, key: string) => key in values
+          ? String(values[key])
+          : match)
+        .trim() || template.name
+      variant = {
+        id: crypto.randomUUID(),
+        templateId: template.id,
+        name,
+        values,
+        sortOrder: start + index * step,
+        ...(options.paletteId
+          ? { paletteId: options.paletteId }
+          : {}),
+      }
+      pack.variants.push(variant)
+      added++
+    }
+    if (!deck.variantIds.includes(variant.id))
+      deck.variantIds.push(variant.id)
+  }
+  return added
 }

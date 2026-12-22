@@ -1233,6 +1233,16 @@
     "tabletop.pack_new_deck": "Новая колода",
     "tabletop.pack_new_palette": "Новая палитра",
     "tabletop.pack_deck_add": "Добавить колоду",
-    "tabletop.pack_palette_add": "Добавить палитру"
+    "tabletop.pack_palette_add": "Добавить палитру",
+    "tabletop.pack_variants_generate": "Сгенерировать варианты",
+    "tabletop.pack_generator_template": "Шаблон",
+    "tabletop.pack_generator_choose_template": "Выберите шаблон",
+    "tabletop.pack_generator_axis_hint": "Значения переменных через запятую. Пустое поле — значение по умолчанию; сочетания перебираются по всем заполненным полям.",
+    "tabletop.pack_generator_sort_start": "Первый sortOrder",
+    "tabletop.pack_generator_sort_step": "Шаг sortOrder",
+    "tabletop.pack_generator_name": "Шаблон имени ({{template}}, {{values}}, {{key}})",
+    "tabletop.pack_generator_palette": "Палитра вариантов",
+    "tabletop.pack_generator_create": "Создать варианты",
+    "tabletop.pack_generator_count": "Будет создано: {count}"
   }
 }

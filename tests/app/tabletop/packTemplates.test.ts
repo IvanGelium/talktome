@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  generateVariantsForDeck,
   getPackSpawnableTemplates,
   resolveDeck,
   resolvePackTemplateForSpawn,
@@ -76,5 +77,31 @@ describe('pack V2 templates and variants', () => {
     expect(chip.kind).toBe('poker-chip-25')
     expect(chip.isTwoSided).toBe(false)
     expect(chip.backConfig).toBeUndefined()
+  })
+
+  it('generates deck variants from variable axes with sortOrder, names and idempotence', () => {
+    const pack = buildReferencePokerPack()
+    pack.variants = []
+    pack.decks.push({ id: 'test-deck', name: 'Test', variantIds: [] })
+    const added = generateVariantsForDeck(pack, 'test-deck', 'poker-card-heart', { rank: '2, 3, 4' }, {
+      sortStart: 10,
+      sortStep: 5,
+      namePattern: '{{template}} {{rank}}',
+      paletteId: 'vintage',
+    })
+    expect(added).toBe(3)
+    expect(pack.decks.find(deck => deck.id === 'test-deck')!.variantIds).toHaveLength(3)
+    const generated = pack.variants.filter(item => item.templateId === 'poker-card-heart')
+    expect(generated.map(item => item.sortOrder)).toEqual([10, 15, 20])
+    expect(generated[0]!.name).toBe('Карта · Черви 2')
+    expect(generated[0]!.values).toEqual({ rank: '2' })
+    expect(generated[0]!.paletteId).toBe('vintage')
+    expect(generateVariantsForDeck(pack, 'test-deck', 'poker-card-heart', { rank: '2, 3, 4' }, {
+      sortStart: 10,
+      sortStep: 5,
+      namePattern: '{{template}} {{rank}}',
+      paletteId: 'vintage',
+    })).toBe(0)
+    expect(pack.decks.find(deck => deck.id === 'test-deck')!.variantIds).toHaveLength(3)
   })
 })

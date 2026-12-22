@@ -6,7 +6,7 @@ import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { createDefaultSideConfig } from '@/features/tabletop/engine/chipsDefaults'
 import { ensureReferenceGamepacks } from '@/features/tabletop/engine/referencePacks'
 import { createEmptyGamepack } from '@/features/tabletop/model/packFactory'
-import { getSortedDeckVariants, getTemplateChain, isLocalizedPackValue, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
+import { generateVariantsForDeck, getSortedDeckVariants, getTemplateChain, getTemplateVariables, isLocalizedPackValue, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 
@@ -18,6 +18,13 @@ const selectedPackId = ref('')
 const selection = ref<{ kind: SelectionKind, id?: string }>({ kind: 'pack' })
 const confirmMessage = ref<string | null>(null)
 let confirmCallback: (() => void | Promise<void>) | null = null
+const generatorOpen = ref(false)
+const generatorTemplateId = ref('')
+const generatorAxes = ref<Record<string, string>>({})
+const generatorSortStart = ref(1)
+const generatorSortStep = ref(1)
+const generatorPaletteId = ref('')
+const generatorNamePattern = ref('{{template}} {{values}}')
 
 const selectedTemplate = computed(() => selection.value.kind === 'template' && pack.value
   ? pack.value.templates.find(item => item.id === selection.value.id) ?? null
@@ -91,6 +98,26 @@ const deckVariantRows = computed(() => {
         : '',
     }
   })
+})
+
+const generatorVariables = computed(() => {
+  const current = pack.value
+  if (!current || !generatorTemplateId.value)
+    return []
+  return getTemplateVariables(current, generatorTemplateId.value)
+})
+
+const generatorCombinationCount = computed(() => {
+  let count = 1
+  for (const variable of generatorVariables.value) {
+    const list = (generatorAxes.value[variable.key] ?? '')
+      .split(/[,\n]/)
+      .map(item => item.trim())
+      .filter(Boolean)
+    if (list.length > 0)
+      count *= list.length
+  }
+  return count
 })
 
 const templatePreview = computed(() => {
@@ -370,6 +397,43 @@ function deckPaletteChange(event: Event) {
     delete deck.paletteId
 }
 
+function openGenerator() {
+  if (!pack.value)
+    return
+  generatorOpen.value = true
+  if (!generatorTemplateId.value)
+    generatorTemplateId.value = pack.value.templates[0]?.id ?? ''
+  generatorAxes.value = {}
+  generatorSortStart.value = 1
+  generatorSortStep.value = 1
+  generatorPaletteId.value = selectedDeck.value?.paletteId ?? ''
+  generatorNamePattern.value = '{{template}} {{values}}'
+}
+
+function setGeneratorTemplate(event: Event) {
+  generatorTemplateId.value = (event.target as HTMLSelectElement).value
+  generatorAxes.value = {}
+}
+
+function setGeneratorAxis(key: string, event: Event) {
+  generatorAxes.value = { ...generatorAxes.value, [key]: (event.target as HTMLInputElement).value }
+}
+
+function generateVariants() {
+  const current = pack.value
+  const deck = selectedDeck.value
+  if (!current || !deck || !generatorTemplateId.value)
+    return
+  generateVariantsForDeck(current, deck.id, generatorTemplateId.value, generatorAxes.value, {
+    sortStart: Number(generatorSortStart.value),
+    sortStep: Number(generatorSortStep.value),
+    namePattern: generatorNamePattern.value,
+    paletteId: generatorPaletteId.value || null,
+  })
+  generatorOpen.value = false
+  generatorAxes.value = {}
+}
+
 onMounted(async () => {
   try {
     await ensureReferenceGamepacks()
@@ -444,7 +508,9 @@ onMounted(async () => {
         <div class="explorer__section">
           <div class="explorer__title">
             <span>{{ t('tabletop.pack_decks') }} · {{ pack.decks.length }}</span>
-            <button type="button" class="icon-btn" :title="t('tabletop.pack_deck_add')" @click="addDeck">+</button>
+            <button type="button" class="icon-btn" :title="t('tabletop.pack_deck_add')" @click="addDeck">
+              +
+            </button>
           </div>
           <button
             v-for="deck in pack.decks"
@@ -465,7 +531,9 @@ onMounted(async () => {
         <div class="explorer__section">
           <div class="explorer__title">
             <span>{{ t('tabletop.pack_palettes') }} · {{ pack.palettes.length }}</span>
-            <button type="button" class="icon-btn" :title="t('tabletop.pack_palette_add')" @click="addPalette">+</button>
+            <button type="button" class="icon-btn" :title="t('tabletop.pack_palette_add')" @click="addPalette">
+              +
+            </button>
           </div>
           <button
             v-for="palette in pack.palettes"
@@ -643,6 +711,60 @@ onMounted(async () => {
         <div class="section-block">
           <div class="explorer__title">
             <span>{{ t('tabletop.pack_deck_variants') }} · {{ deckVariantRows.length }}</span>
+            <button type="button" class="ghost-btn" @click="openGenerator">
+              {{ t('tabletop.pack_variants_generate') }}
+            </button>
+          </div>
+          <div v-if="generatorOpen" class="generator">
+            <label class="field">
+              <span>{{ t('tabletop.pack_generator_template') }}</span>
+              <select :value="generatorTemplateId" @change="setGeneratorTemplate">
+                <option value="">{{ t('tabletop.pack_generator_choose_template') }}</option>
+                <option v-for="template in pack.templates" :key="template.id" :value="template.id">{{ template.name }}</option>
+              </select>
+            </label>
+            <p class="hint">
+              {{ t('tabletop.pack_generator_axis_hint') }}
+            </p>
+            <div v-for="variable in generatorVariables" :key="variable.key" class="generator-axis">
+              <code>{{ variable.key }}</code>
+              <input
+                type="text"
+                :value="generatorAxes[variable.key] ?? ''"
+                :placeholder="variableDefaultText(variable.defaultValue)"
+                @input="setGeneratorAxis(variable.key, $event)"
+              >
+            </div>
+            <div class="form-grid">
+              <label class="field">
+                <span>{{ t('tabletop.pack_generator_sort_start') }}</span>
+                <input v-model.number="generatorSortStart" type="number">
+              </label>
+              <label class="field">
+                <span>{{ t('tabletop.pack_generator_sort_step') }}</span>
+                <input v-model.number="generatorSortStep" type="number">
+              </label>
+              <label class="field field--wide">
+                <span>{{ t('tabletop.pack_generator_name') }}</span>
+                <input v-model="generatorNamePattern" type="text">
+              </label>
+              <label class="field">
+                <span>{{ t('tabletop.pack_generator_palette') }}</span>
+                <select v-model="generatorPaletteId">
+                  <option value="">{{ t('tabletop.pack_deck_none') }}</option>
+                  <option v-for="palette in pack.palettes" :key="palette.id" :value="palette.id">{{ palette.name }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="generator-actions">
+              <span class="hint">{{ t('tabletop.pack_generator_count', { count: generatorCombinationCount }) }}</span>
+              <button type="button" class="ghost-btn" @click="generatorOpen = false">
+                {{ t('common.cancel') }}
+              </button>
+              <button type="button" class="primary-btn" @click="generateVariants">
+                {{ t('tabletop.pack_generator_create') }}
+              </button>
+            </div>
           </div>
           <div class="variant-table">
             <div class="variant-row variant-row--head">
@@ -1041,5 +1163,47 @@ onMounted(async () => {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 12px;
+}
+
+.generator {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 760px;
+  margin: 8px 0 14px;
+  padding: 12px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+}
+
+.generator-axis {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.generator-axis input {
+  width: 100%;
+  padding: 4px 6px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: 12px;
+  background: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.generator-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.generator-actions .hint {
+  flex: 1;
+  margin: 0;
 }
 </style>

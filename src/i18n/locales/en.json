@@ -1229,6 +1229,16 @@
     "tabletop.pack_new_deck": "New deck",
     "tabletop.pack_new_palette": "New palette",
     "tabletop.pack_deck_add": "Add deck",
-    "tabletop.pack_palette_add": "Add palette"
+    "tabletop.pack_palette_add": "Add palette",
+    "tabletop.pack_variants_generate": "Generate variants",
+    "tabletop.pack_generator_template": "Template",
+    "tabletop.pack_generator_choose_template": "Choose a template",
+    "tabletop.pack_generator_axis_hint": "Variable values separated by commas. Empty field = default; combinations are the Cartesian product of filled fields.",
+    "tabletop.pack_generator_sort_start": "First sortOrder",
+    "tabletop.pack_generator_sort_step": "sortOrder step",
+    "tabletop.pack_generator_name": "Name pattern ({{template}}, {{values}}, {{key}})",
+    "tabletop.pack_generator_palette": "Variant palette",
+    "tabletop.pack_generator_create": "Create variants",
+    "tabletop.pack_generator_count": "Will create: {count}"
   }
 }
