@@ -27,6 +27,30 @@ export const DEFAULT_FRAME_TEXT_STYLE: TabletopFrameTextStyle = {
   align: 'left',
 }
 
+/**
+ * Квад, в который рисуется baked-текстура фрейма. Размер всегда основан на
+ * FRAME_TEXT_SIZE (8×11), а не на текущем size фрейма: иначе текст
+ * растягивается/сжимается вместе с фреймом. Анимационный scaleX/scaleY
+ * (переворот) при этом учитывается. Квад центрируется во фрейме.
+ */
+export function getFrameTextDrawRect(
+  frameX: number,
+  frameY: number,
+  frameWidth: number,
+  frameHeight: number,
+  scaleX = 1,
+  scaleY = 1,
+): { x: number, y: number, width: number, height: number } {
+  const width = FRAME_TEXT_SIZE.x * scaleX
+  const height = FRAME_TEXT_SIZE.y * scaleY
+  return {
+    x: frameX + (frameWidth - width) * 0.5,
+    y: frameY + (frameHeight - height) * 0.5,
+    width,
+    height,
+  }
+}
+
 export function normalizeFrameTextStyle(
   style: Partial<TabletopFrameTextStyle> | null | undefined,
 ): TabletopFrameTextStyle {

@@ -9,7 +9,7 @@ import { DRAWING_SURFACE_HEIGHT, DRAWING_SURFACE_WIDTH } from '@/features/drawin
 import { bakeSvgToAlphaMask, bakeSvgToBitmap, buildChipSideSvg, buildChipStampMaskSvg } from '@/features/tabletop/engine/chipBaker'
 import { stackSpreadPlacementId } from '@/features/tabletop/engine/gestureMath'
 import { createMaterialDetailTexture } from '@/features/tabletop/engine/materialTextures'
-import { getFrameSide } from '@/features/tabletop/model/frame'
+import { getFrameSide, getFrameTextDrawRect } from '@/features/tabletop/model/frame'
 import { DEFAULT_SHADOW_SAMPLES, getEntityHeight, getLightFlickerMultiplier, getShadowProjection, getShadowWorldResolution, getStackHeight, LIGHT_FLICKER_REFRESH_MS, LIGHTING_EXPOSURE, SHADOW_LENGTH_SCALE, TABLETOP_MAX_LIGHTS } from '@/features/tabletop/model/lighting'
 import { PLAYER_TOKEN_HALF_SIZE, PLAYER_TOKEN_SIZE } from '@/features/tabletop/model/playerSlots'
 import { getStagingRect, isStagingBoxDecorVisible, normalizeStagingConfig } from '@/features/tabletop/model/staging'
@@ -3492,14 +3492,33 @@ export class GraphicsContext {
     if (!cached)
       return
 
+    // Текст запечён в собственном размере FRAME_TEXT_SIZE; его нельзя растягивать
+    // под пропорции фрейма (иначе короткий фрейм сжимает текст в полоску).
+    // Центрируем текстовую квад вокруг фрейма и масштабируем только анимацией
+    // (scaleX/scaleY при перевороте), но не текущим size фрейма.
+    const contentRect = side.contentType === 'text'
+      ? getFrameTextDrawRect(
+          x,
+          y,
+          width,
+          height,
+          scale * (transform?.scaleX ?? 1),
+          scale * (transform?.scaleY ?? 1),
+        )
+      : { x, y, width, height }
+    const contentX = contentRect.x
+    const contentY = contentRect.y
+    const contentWidth = contentRect.width
+    const contentHeight = contentRect.height
+
     if (lit) {
       gl.useProgram(this.surfaceFieldProgram)
       gl.uniform2f(this.surfaceFieldUniforms.u_resolution, cssWidth, cssHeight)
       gl.uniform2f(this.surfaceFieldUniforms.u_camPos, camera.x, camera.y)
       gl.uniform1f(this.surfaceFieldUniforms.u_camZoom, camera.zoom)
       gl.uniform1f(this.surfaceFieldUniforms.u_camRot, camera.rotation)
-      gl.uniform2f(this.surfaceFieldUniforms.u_rectPos, x, y)
-      gl.uniform2f(this.surfaceFieldUniforms.u_rectSize, width, height)
+      gl.uniform2f(this.surfaceFieldUniforms.u_rectPos, contentX, contentY)
+      gl.uniform2f(this.surfaceFieldUniforms.u_rectSize, contentWidth, contentHeight)
       gl.uniform1f(this.surfaceFieldUniforms.u_rectRot, rotation)
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, cached.texture)
@@ -3530,8 +3549,8 @@ export class GraphicsContext {
       gl.uniform2f(this.fieldUniforms.u_camPos, camera.x, camera.y)
       gl.uniform1f(this.fieldUniforms.u_camZoom, camera.zoom)
       gl.uniform1f(this.fieldUniforms.u_camRot, camera.rotation)
-      gl.uniform2f(this.fieldUniforms.u_rectPos, x, y)
-      gl.uniform2f(this.fieldUniforms.u_rectSize, width, height)
+      gl.uniform2f(this.fieldUniforms.u_rectPos, contentX, contentY)
+      gl.uniform2f(this.fieldUniforms.u_rectSize, contentWidth, contentHeight)
       gl.uniform1f(this.fieldUniforms.u_rectRot, rotation)
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, cached.texture)
