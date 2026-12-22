@@ -39,7 +39,7 @@ function segmentsIntersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
     && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
 }
 
-function getChipLight(chip: PlacedChip): ChipLightSettings | null {
+export function getChipLight(chip: PlacedChip): ChipLightSettings | null {
   const configured = chip.config.light
   if (configured?.enabled && configured.radius > 0)
     return configured
@@ -279,4 +279,64 @@ export function clearDungeonVisionCache(): void {
   contextCache.clear()
   visionCache.clear()
   exploredCache.clear()
+}
+
+function raySegmentDistance(origin: Vec2, dir: Vec2, a: Vec2, b: Vec2): number | null {
+  const vx = b.x - a.x
+  const vy = b.y - a.y
+  const denom = dir.x * vy - dir.y * vx
+  if (Math.abs(denom) < 1e-9)
+    return null
+  const t = ((a.x - origin.x) * vy - (a.y - origin.y) * vx) / denom
+  const u = ((a.x - origin.x) * dir.y - (a.y - origin.y) * dir.x) / denom
+  if (t < 0 || u < 0 || u > 1)
+    return null
+  return t
+}
+
+/** Visibility-полигон источника света (raycast к вершинам стен + сэмплы по окружности). */
+export function getChipLightVisibilityPolygon(session: TabletopSession, chip: PlacedChip): Vec2[] {
+  const light = getChipLight(chip)
+  if (!light || light.radius <= 0)
+    return []
+  const dungeon = (session.dungeons ?? []).find(item => isPointInDungeonBounds(item, chip.worldPos))
+  if (!dungeon)
+    return []
+  const edges: Array<[Vec2, Vec2]> = []
+  for (const polygon of dungeon.walls) {
+    for (const ring of [polygon.outer, ...polygon.holes]) {
+      for (let i = 0; i < ring.length; i++)
+        edges.push([ring[i]!, ring[(i + 1) % ring.length]!])
+    }
+  }
+  const origin = chip.worldPos
+  const radius = light.radius
+  const angles: number[] = []
+  for (let i = 0; i < 48; i++)
+    angles.push((i / 48) * Math.PI * 2)
+  for (const [a, b] of edges) {
+    for (const point of [a, b]) {
+      const angle = Math.atan2(point.y - origin.y, point.x - origin.x)
+      angles.push(angle - 1e-4, angle + 1e-4)
+    }
+  }
+  angles.sort((x, y) => x - y)
+  const polygon: Vec2[] = []
+  for (const angle of angles) {
+    const dir = {
+      x: Math.cos(angle),
+      y: Math.sin(angle),
+    }
+    let distance = radius
+    for (const [a, b] of edges) {
+      const t = raySegmentDistance(origin, dir, a, b)
+      if (t !== null && t > 1e-4 && t < distance)
+        distance = t
+    }
+    const point = { x: origin.x + dir.x * distance, y: origin.y + dir.y * distance }
+    const last = polygon[polygon.length - 1]
+    if (!last || Math.hypot(last.x - point.x, last.y - point.y) > 1e-4)
+      polygon.push(point)
+  }
+  return polygon
 }

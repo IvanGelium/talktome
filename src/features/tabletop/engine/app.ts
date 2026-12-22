@@ -1592,6 +1592,10 @@ class TabletopApplication {
     }, options?.faceDown === true
       ? true
       : undefined)
+    if (options?.quick && session.dungeons?.length) {
+      const clamped = this.clampChipTargetToDungeon(spawnedChip, spawnedChip.worldPos.x, spawnedChip.worldPos.y, spawnedChip.rotation)
+      spawnedChip.worldPos = clamped
+    }
     this.state.isHoveringHandZone = false
     this.state.hoveredHandItemId = null
     const accepted = await this.dispatch({
