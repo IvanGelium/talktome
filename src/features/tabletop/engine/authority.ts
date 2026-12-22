@@ -116,6 +116,10 @@ export function validateTabletopCommand(
         return t('tabletop.no_access_to_this_chip')
       if (!isHost && ('gmOnly' in cmd.patch || 'teamId' in cmd.patch))
         return t('tabletop.only_the_gm_can_change_the_rights_and_command_of_a_chip')
+      if (!isHost && 'config' in cmd.patch
+        && JSON.stringify(cmd.patch.config?.light ?? null) !== JSON.stringify(chip.config.light ?? null)) {
+        return t('tabletop.this_action_is_available_only_to_the_gm')
+      }
       return null
     }
 

@@ -14,10 +14,12 @@ import { DRAWING_MAX_LAYERS_LIMIT, MAX_DRAWING_BRUSH_SIZE, MIN_DRAWING_BRUSH_SIZ
 import { TtApp } from '@/features/tabletop/engine/app'
 import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
 import { isTypingTarget } from '@/features/tabletop/engine/hotkeys'
+import { dungeonEditor } from '@/features/tabletop/model/dungeonEditor'
 import { DEFAULT_SHADOW_SAMPLES, LIGHT_FLICKER_OPTIONS, SHADOW_SAMPLES_MAX, SHADOW_SAMPLES_MIN } from '@/features/tabletop/model/lighting'
 import { notifyTabletopSessionReloaded } from '@/features/tabletop/net/session'
 import ChipBattleInspector from '@/features/tabletop/ui/ChipBattleInspector.vue'
 import DicePanel from '@/features/tabletop/ui/DicePanel.vue'
+import { drawDungeonOverlay } from '@/features/tabletop/ui/dungeonOverlay'
 import FrameContentDialog from '@/features/tabletop/ui/FrameContentDialog.vue'
 import FrameEditorDialog from '@/features/tabletop/ui/FrameEditorDialog.vue'
 import HandTray from '@/features/tabletop/ui/HandTray.vue'
@@ -27,6 +29,7 @@ import TabletopBattleHud from '@/features/tabletop/ui/TabletopBattleHud.vue'
 import TabletopBattleTop from '@/features/tabletop/ui/TabletopBattleTop.vue'
 import TabletopChipKitsDialog from '@/features/tabletop/ui/TabletopChipKitsDialog.vue'
 import TabletopContextMenu from '@/features/tabletop/ui/TabletopContextMenu.vue'
+import TabletopDungeonPanel from '@/features/tabletop/ui/TabletopDungeonPanel.vue'
 import TabletopHelpPanel from '@/features/tabletop/ui/TabletopHelpPanel.vue'
 import TabletopHeroChipDialog from '@/features/tabletop/ui/TabletopHeroChipDialog.vue'
 import TabletopModeSwitch from '@/features/tabletop/ui/TabletopModeSwitch.vue'
@@ -40,6 +43,8 @@ import { useUserStore } from '@/store/useUserStore'
 
 const viewportRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
+const dungeonOverlayRef = ref<HTMLCanvasElement | null>(null)
+let dungeonOverlayFrame = 0
 const showSettings = ref(false)
 const showAddEntitiesDialog = ref(false)
 const showKitsDialog = ref(false)
@@ -134,12 +139,33 @@ function openOwnAvatarVoiceChanger() {
   callStore.openVoiceChangerModal()
 }
 
+function drawDungeonOverlayFrame() {
+  const canvas = dungeonOverlayRef.value
+  if (canvas) {
+    const rect = canvas.getBoundingClientRect()
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    const w = Math.max(1, Math.round(rect.width * dpr))
+    const h = Math.max(1, Math.round(rect.height * dpr))
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w
+      canvas.height = h
+    }
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      drawDungeonOverlay(ctx, rect.width, rect.height)
+    }
+  }
+  dungeonOverlayFrame = requestAnimationFrame(drawDungeonOverlayFrame)
+}
+
 onMounted(async () => {
   window.addEventListener('paste', handleFramePaste)
   window.addEventListener('keydown', handleMasterPanelKey)
   document.addEventListener('change', releaseNonTextControlFocus)
   TtApp.onLocalAvatarClick = openOwnAvatarVoiceChanger
   TtApp.setViewportElement(viewportRef.value)
+  dungeonOverlayFrame = requestAnimationFrame(drawDungeonOverlayFrame)
   await ensureDefaultGamepacks()
   if (canvasRef.value) {
     TtApp.mount(canvasRef.value)
@@ -147,6 +173,9 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  if (dungeonOverlayFrame)
+    cancelAnimationFrame(dungeonOverlayFrame)
+  dungeonOverlayFrame = 0
   window.removeEventListener('paste', handleFramePaste)
   window.removeEventListener('keydown', handleMasterPanelKey)
   document.removeEventListener('change', releaseNonTextControlFocus)
@@ -606,6 +635,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
         'tabletop-canvas--frame-create': TtApp.state.frameCreateMode,
       }"
     />
+    <canvas ref="dungeonOverlayRef" class="tabletop-dungeon-overlay" />
     <div v-if="!TtApp.state.session" class="tabletop-waiting">
       {{ t('tabletop.waiting_for_table_status') }}
     </div>
@@ -647,7 +677,8 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <TabletopBattleHud v-if="TtApp.state.session && gameInterfaceVisible && TtApp.state.tabletopMode === 'rpg'" />
     <TabletopBattleDrawer v-if="TtApp.state.session && gameInterfaceVisible && TtApp.state.tabletopMode === 'rpg'" />
 
-    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.activeTool !== 'paint'" />
+    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.activeTool !== 'paint' && !dungeonEditor.active" />
+    <TabletopDungeonPanel v-if="TtApp.state.session && dungeonEditor.active" />
 
     <div
       v-if="TtApp.state.session && artInterfaceVisible"
@@ -1768,6 +1799,15 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 .tabletop-canvas--frame-create,
 .tabletop-canvas--frame-create:active {
   cursor: crosshair;
+}
+
+.tabletop-dungeon-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
 }
 
 .artist-interface {

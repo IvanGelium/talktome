@@ -779,3 +779,44 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   move), рендер стен/тумана, light field + heroVision B, explored memory, GM-вид от фишки,
   коллизия при драге/перемещении чипов, UI света в редакторе фишки/героя, визуальный
   light mesh и интеграция с inputController/undo.
+
+### Этан 2: редактор, стены, туман, свет фишек
+
+- `model/dungeonEditor.ts` — локальное reactive-состояние: active, targetId, tool (rect/circle/polygon/move),
+  mode (carve/fill), snap, cleanThreshold, draft, preview.
+- `engine/app.ts`: `setDungeonEditActive`, `setDungeonTool/Mode`, `selectDungeon`,
+  `snapDungeonPoint`, `applyDungeonBox` (новый данж = bounds; иначе кисть),
+  `addDungeonDraftPoint`/`commitDungeonDraft` (free polygon; замыкание кликом у первой точки),
+  `commitDungeonPreview` (после move/vertex drag: clip walls to bounds → `set_dungeon`),
+  `updateDungeonBaseLight`, `setDungeonCleanThreshold`, `resolveDungeonChipCollisions`
+  (выталкивает чипы/стопки из стен после правки данжа).
+- `inputController.ts`: при `dungeonEditor.active` перехват pointerdown раньше фишек/фреймов;
+  rect/circle драг через `selectionBox`; tool 'move' — вершина bounds по близости (12/zoom)
+  либо перемещение всего данжа clamped по worldSize; right click — снять draft/выйти; Escape.
+  В `commitGhostMove` финальные позиции chip/stack клампятся `clampChipTargetToDungeon`.
+- `ui/dungeonOverlay.ts`: 2D canvas поверх WebGL (`.tabletop-dungeon-overlay`, pointer-events:none,
+  z=4). Рисует заливку стен (EvenOdd), bounds, вершины при активном редакторе, draft-полигон,
+  preview; поверх — туман (offscreen canvas, 8px/юнит, blur 1.5px): visible → чисто,
+  explored → 45% затемнение, unseen → 86%. При `gmViewChipId === null` у мастера тумана нет.
+- `model/dungeonVision.ts`: световое поле и зрение типа B. `getLightLevelAt` вычисляет
+  уровень по принципу: `baseLight` данжа + источники (только внутри своего данжа):
+  `level = sourceLevel - (dist > radius/2 ? 1 : 0)`, по стенам есть LOS-проверка; свет
+  складывается через max. Для точки: `level 2 → heroVisionBright`, `1 → heroVisionDim`,
+  `0 → heroVisionDark`; `heroAllSeeing` — все клетки bounds, `heroBlinded` — 0. Сетка 0.5 юнита;
+  маска кешируется по `session.revision` + позициям/статам зрителей; explored-биты копятся
+  в module-level `exploredCache` по ключу `sessionId:slotId`.
+- `TabletopDungeonPanel.vue` — панель в режиме RPG (кнопка «Данж» в `TabletopRulerToolbar`):
+  выбор/новый данж, 4 инструмента, carve/fill, snap, cleanThreshold, baseLight (0/1/2),
+  «Замкнуть полигон», «Готово». `TabletopRulerToolbar` скрывается на время редактора.
+- Свет фишек: `ChipLightSettings` уже в типах; `ChipEditorPanel.vue` — секция «Свет фишки»
+  (toggle, level bright/dim, radius, intensity, color) в шаблоне пака. `TabletopHeroChipDialog.vue`
+  — те же поля (только мастер), сохраняются через `update_chip { config.light }`; старые
+  `heroFlashlight*` пока остаются в данных для миграции, `getChipLight` в vision использует
+  конфиг, а при его отсутствии — fallback на heroFlashlight. `authority.update_chip` запрещает
+  не-хосту менять `config.light`. `gmViewChipId` в `TabletopAppState` + пункт ПКМ «Смотреть
+  от фишки» у hero-чипа (только хост), сбрасывается при новом snapshot.
+- НЕ сделано / ограничения: explored-память — это только маска затемнения, а не слепок
+  геометрии (новые стены в исследованной зоне видны; фишки в explored видны сквозь 45% тумана);
+  визуальный световой mesh (TRIANGLE_FAN) для 100 источников не рисовался — свет пока
+  геймплейный (карта уровней); нет коллизии для play_from_hand/линейной раскладки; нет
+  отдельного теста на editor-взаимодействие (проверено смоуком в браузере).

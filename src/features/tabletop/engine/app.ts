@@ -24,7 +24,8 @@ import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
 import { createChipKitSpawnChips } from '@/features/tabletop/model/chipKits'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
-import { normalizeDungeons } from '@/features/tabletop/model/dungeon'
+import { applyDungeonShape, clipDungeonWallsToBounds, createDungeonFromBounds, findNearestFloorPosition, getChipFootprint, getStackFootprint, isFootprintPositionValid, makeCirclePolygon, makeRectPolygon, normalizeDungeons } from '@/features/tabletop/model/dungeon'
+import { dungeonEditor, resetDungeonDraft } from '@/features/tabletop/model/dungeonEditor'
 import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_MAX_SIZE, FRAME_MIN_SIZE, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
 import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
@@ -123,6 +124,7 @@ class TabletopApplication {
     activeTool: 'hand',
     tabletopMode: 'party',
     frameCreateMode: false,
+    gmVisionChipId: null,
     drawingTool: 'pencil',
     drawingBrush: { ...DEFAULT_DRAWING_BRUSH },
     activeDrawingLayerId: DRAWING_BASE_LAYER_ID,
@@ -325,6 +327,8 @@ class TabletopApplication {
   setTabletopMode(mode: TabletopAppState['tabletopMode']) {
     this.state.tabletopMode = mode
     this.state.frameCreateMode = false
+    dungeonEditor.active = false
+    resetDungeonDraft()
     this.setActiveTool('hand')
     this.resetRulerState()
   }
@@ -353,6 +357,10 @@ class TabletopApplication {
   }
 
   setActiveTool(tool: TabletopAppState['activeTool']) {
+    if (dungeonEditor.active && tool !== 'hand') {
+      dungeonEditor.active = false
+      resetDungeonDraft()
+    }
     if (this.state.activeTool === 'ruler' && tool !== 'ruler')
       this.resetRulerState()
     if (this.state.frameCreateMode && tool !== 'hand')
@@ -368,6 +376,8 @@ class TabletopApplication {
     if (active && this.state.activeTool === 'paint')
       return
     if (active) {
+      dungeonEditor.active = false
+      resetDungeonDraft()
       if (this.state.activeTool !== 'hand')
         this.setActiveTool('hand')
       this.cancelGhostMove()
@@ -413,6 +423,14 @@ class TabletopApplication {
   }
 
   cancelAction = () => {
+    if (dungeonEditor.draft.length > 0) {
+      resetDungeonDraft()
+      return
+    }
+    if (dungeonEditor.active) {
+      this.setDungeonEditActive(false)
+      return
+    }
     if (this.state.frameCreateMode) {
       this.setFrameCreateMode(false)
       return
@@ -1296,6 +1314,7 @@ class TabletopApplication {
     this.state.ghostMove.animationOriginWorld = null
     this.state.editingHeroChipId = null
     this.state.battleDrawerOpen = false
+    this.state.gmVisionChipId = null
     this.animations.clear()
     this.clearPeekView()
     this.state.session = snapshot
@@ -2853,6 +2872,201 @@ class TabletopApplication {
     return Boolean(applied)
   }
 
+  setDungeonEditActive(active: boolean): void {
+    dungeonEditor.active = active
+    resetDungeonDraft()
+    this.state.contextMenu.visible = false
+    this.state.selectedIds = []
+    if (active) {
+      this.state.frameCreateMode = false
+      this.cancelGhostMove()
+      if (this.state.activeTool !== 'hand')
+        this.setActiveTool('hand')
+      if (!dungeonEditor.targetId)
+        dungeonEditor.targetId = this.state.session?.dungeons?.[0]?.id ?? null
+    }
+  }
+
+  setDungeonTool(tool: typeof dungeonEditor.tool): void {
+    dungeonEditor.tool = tool
+    resetDungeonDraft()
+  }
+
+  setDungeonMode(mode: typeof dungeonEditor.mode): void {
+    dungeonEditor.mode = mode
+  }
+
+  selectDungeon(id: string | null): void {
+    dungeonEditor.targetId = id
+    resetDungeonDraft()
+  }
+
+  snapDungeonPoint(point: Vec2): Vec2 {
+    const session = this.state.session
+    const clamped = session
+      ? {
+          x: Math.max(0, Math.min(session.worldSize.x, point.x)),
+          y: Math.max(0, Math.min(session.worldSize.y, point.y)),
+        }
+      : { ...point }
+    if (!dungeonEditor.snap || !session?.grid.enabled)
+      return clamped
+    const cell = session.grid.cellUnits || 1
+    const offX = session.grid.offset?.x ?? 0
+    const offY = session.grid.offset?.y ?? 0
+    return {
+      x: Math.max(0, Math.min(session.worldSize.x, Math.round((clamped.x - offX) / cell) * cell + offX)),
+      y: Math.max(0, Math.min(session.worldSize.y, Math.round((clamped.y - offY) / cell) * cell + offY)),
+    }
+  }
+
+  private getDungeonForEdit() {
+    const session = this.state.session
+    if (!session || !dungeonEditor.targetId)
+      return null
+    return session.dungeons?.find(item => item.id === dungeonEditor.targetId) ?? null
+  }
+
+  async applyDungeonBox(start: Vec2, end: Vec2, tool: 'rect' | 'circle'): Promise<void> {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return
+    const a = this.snapDungeonPoint(start)
+    const b = this.snapDungeonPoint(end)
+    if (Math.abs(a.x - b.x) < 0.2 || Math.abs(a.y - b.y) < 0.2)
+      return
+    const shape = tool === 'circle'
+      ? makeCirclePolygon({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) / 2, 20)
+      : makeRectPolygon(a, b)
+    if (!dungeonEditor.targetId) {
+      const dungeon = createDungeonFromBounds(makeRectPolygon(a, b), crypto.randomUUID(), 0)
+      dungeon.cleanThreshold = dungeonEditor.cleanThreshold
+      const applied = await this.dispatch({ type: 'set_dungeon', dungeon })
+      if (applied) {
+        dungeonEditor.targetId = dungeon.id
+        this.resolveDungeonChipCollisions()
+      }
+      return
+    }
+    await this.applyDungeonBrushShape(shape)
+  }
+
+  private async applyDungeonBrushShape(shape: Vec2[]): Promise<void> {
+    const dungeon = this.getDungeonForEdit()
+    const session = this.state.session
+    if (!dungeon || !session)
+      return
+    const base = { ...dungeon, cleanThreshold: dungeonEditor.cleanThreshold }
+    const next = await applyDungeonShape(base, shape, dungeonEditor.mode)
+    if (JSON.stringify(next) === JSON.stringify(base))
+      return
+    const applied = await this.dispatch({ type: 'set_dungeon', dungeon: next })
+    if (applied)
+      this.resolveDungeonChipCollisions()
+  }
+
+  addDungeonDraftPoint(point: Vec2): void {
+    dungeonEditor.draft = [
+      ...dungeonEditor.draft,
+      this.snapDungeonPoint(point),
+    ]
+  }
+
+  async commitDungeonDraft(): Promise<void> {
+    if (dungeonEditor.draft.length < 3) {
+      resetDungeonDraft()
+      return
+    }
+    const shape = dungeonEditor.draft
+    resetDungeonDraft()
+    if (!dungeonEditor.targetId) {
+      const dungeon = createDungeonFromBounds(shape, crypto.randomUUID(), 0)
+      dungeon.cleanThreshold = dungeonEditor.cleanThreshold
+      const applied = await this.dispatch({ type: 'set_dungeon', dungeon })
+      if (applied) {
+        dungeonEditor.targetId = dungeon.id
+        this.resolveDungeonChipCollisions()
+      }
+      return
+    }
+    await this.applyDungeonBrushShape(shape)
+  }
+
+  async commitDungeonPreview(): Promise<void> {
+    const preview = dungeonEditor.preview
+    dungeonEditor.preview = null
+    if (!preview)
+      return
+    if (!this.state.session)
+      return
+    const next = await clipDungeonWallsToBounds(preview)
+    const applied = await this.dispatch({ type: 'set_dungeon', dungeon: next })
+    if (applied)
+      this.resolveDungeonChipCollisions()
+  }
+
+  async updateDungeonBaseLight(level: 0 | 1 | 2): Promise<void> {
+    const dungeon = this.getDungeonForEdit()
+    if (!dungeon)
+      return
+    await this.dispatch({
+      type: 'set_dungeon',
+      dungeon: { ...dungeon, baseLight: level },
+    })
+  }
+
+  setDungeonCleanThreshold(value: number): void {
+    dungeonEditor.cleanThreshold = Math.max(0, Math.min(4, Number.isFinite(value)
+      ? value
+      : 0))
+  }
+
+  /** Выталкивает фишки/стопки, оказавшиеся в стенах после правки данжа. */
+  resolveDungeonChipCollisions(): void {
+    const session = this.state.session
+    if (!session?.dungeons?.length)
+      return
+    const updates: Array<{ id: string, kind: 'chip' | 'stack', x: number, y: number }> = []
+    for (const chip of session.chips) {
+      if (isFootprintPositionValid(session.dungeons, getChipFootprint(chip, chip.worldPos, chip.rotation)))
+        continue
+      const pos = findNearestFloorPosition(
+        session.dungeons,
+        center => getChipFootprint(chip, center, chip.rotation),
+        chip.worldPos,
+        session.worldSize,
+      )
+      if (pos) {
+        updates.push({
+          id: chip.instanceId,
+          kind: 'chip',
+          x: pos.x,
+          y: pos.y,
+        })
+      }
+    }
+    for (const stack of session.stacks) {
+      if (isFootprintPositionValid(session.dungeons, getStackFootprint(stack, stack.worldPos, stack.rotation)))
+        continue
+      const pos = findNearestFloorPosition(
+        session.dungeons,
+        center => getStackFootprint(stack, center, stack.rotation),
+        stack.worldPos,
+        session.worldSize,
+      )
+      if (pos) {
+        updates.push({
+          id: stack.instanceId,
+          kind: 'stack',
+          x: pos.x,
+          y: pos.y,
+        })
+      }
+    }
+    if (updates.length > 0)
+      void this.dispatch({ type: 'move_entities', updates })
+  }
+
   removeField(instanceId: string) {
     if (!this.state.session)
       return
@@ -2947,6 +3161,34 @@ class TabletopApplication {
     }
   }
 
+  private clampChipTargetToDungeon(chip: PlacedChip, x: number, y: number, rotation: number): Vec2 {
+    const session = this.state.session
+    if (!session?.dungeons?.length)
+      return { x, y }
+    if (isFootprintPositionValid(session.dungeons, getChipFootprint(chip, { x, y }, rotation)))
+      return { x, y }
+    return findNearestFloorPosition(
+      session.dungeons,
+      center => getChipFootprint(chip, center, rotation),
+      { x, y },
+      session.worldSize,
+    ) ?? { x, y }
+  }
+
+  private clampStackTargetToDungeon(stack: PlacedStack, x: number, y: number): Vec2 {
+    const session = this.state.session
+    if (!session?.dungeons?.length)
+      return { x, y }
+    if (isFootprintPositionValid(session.dungeons, getStackFootprint(stack, { x, y }, stack.rotation)))
+      return { x, y }
+    return findNearestFloorPosition(
+      session.dungeons,
+      center => getStackFootprint(stack, center, stack.rotation),
+      { x, y },
+      session.worldSize,
+    ) ?? { x, y }
+  }
+
   commitGhostMove = async (options?: { forRotation?: boolean }): Promise<{ id: string, center: Vec2, rotation: number } | null> => {
     const session = this.state.session
     const gm = this.state.ghostMove
@@ -2995,11 +3237,12 @@ class TabletopApplication {
       const rotation = c.entityType === 'card'
         ? getCardThrowRotation(c.config.aspectW, c.config.aspectH, dx, dy, cardThrowMinDistance)
         : null
+      const target = this.clampChipTargetToDungeon(c, c.worldPos.x + dx, c.worldPos.y + dy, rotation ?? c.rotation)
       updates.push({
         id: c.instanceId,
         kind: 'chip',
-        x: c.worldPos.x + dx,
-        y: c.worldPos.y + dy,
+        x: target.x,
+        y: target.y,
         zIndex: maxChipZ,
         rotation: rotation ?? undefined,
       })
@@ -3008,11 +3251,12 @@ class TabletopApplication {
     for (const s of selectedStacks) {
       maxStackZ += 1
       // Стопка двигается как фишка: без доворота по направлению броска.
+      const target = this.clampStackTargetToDungeon(s, s.worldPos.x + dx, s.worldPos.y + dy)
       updates.push({
         id: s.instanceId,
         kind: 'stack',
-        x: s.worldPos.x + dx,
-        y: s.worldPos.y + dy,
+        x: target.x,
+        y: target.y,
         zIndex: maxStackZ,
       })
     }

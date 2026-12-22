@@ -6,6 +6,7 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
+import { CHIP_LIGHT_DEFAULT, normalizeChipLight } from '@/features/tabletop/model/dungeon'
 import { getHeroChipValues } from '@/features/tabletop/model/heroChips'
 import { t } from '@/i18n'
 
@@ -22,6 +23,11 @@ interface HeroDraft {
   battleTrackerId: string
   flashlightBrightness: number
   flashlightEnabled: boolean
+  lightEnabled: boolean
+  lightLevel: 'bright' | 'dim'
+  lightRadius: number
+  lightIntensity: number
+  lightColor: string
 }
 
 const targetChip = computed(() => {
@@ -62,6 +68,11 @@ const draft = ref<HeroDraft>({
   battleTrackerId: '',
   flashlightBrightness: 50,
   flashlightEnabled: false,
+  lightEnabled: false,
+  lightLevel: 'bright',
+  lightRadius: CHIP_LIGHT_DEFAULT.radius,
+  lightIntensity: CHIP_LIGHT_DEFAULT.intensity,
+  lightColor: CHIP_LIGHT_DEFAULT.color,
 })
 
 const playerOptions = computed(() => {
@@ -109,6 +120,7 @@ watch(targetChip, (chip) => {
   if (!chip)
     return
   const values = getHeroChipValues(chip)
+  const light = normalizeChipLight(chip.config.light) ?? CHIP_LIGHT_DEFAULT
   draft.value = {
     name: values.name || chip.name,
     speed: values.speed,
@@ -122,6 +134,11 @@ watch(targetChip, (chip) => {
     battleTrackerId: values.battleTrackerId ?? '',
     flashlightBrightness: values.flashlightBrightness,
     flashlightEnabled: values.flashlightEnabled,
+    lightEnabled: light.enabled,
+    lightLevel: light.level,
+    lightRadius: light.radius,
+    lightIntensity: light.intensity,
+    lightColor: light.color,
   }
 }, { immediate: true })
 
@@ -161,6 +178,26 @@ async function save() {
       type: 'set_hero_chip_player',
       id: chip.instanceId,
       slotId: draft.value.playerSlotId || null,
+    })
+  }
+  if (isMaster.value) {
+    await TtApp.dispatch({
+      type: 'update_chip',
+      id: chip.instanceId,
+      patch: {
+        config: {
+          ...chip.config,
+          light: {
+            enabled: draft.value.lightEnabled,
+            level: draft.value.lightLevel,
+            radius: numberOr(Number(draft.value.lightRadius), CHIP_LIGHT_DEFAULT.radius),
+            intensity: numberOr(Number(draft.value.lightIntensity), CHIP_LIGHT_DEFAULT.intensity),
+            color: /^#[0-9a-f]{6}$/i.test(draft.value.lightColor)
+              ? draft.value.lightColor
+              : CHIP_LIGHT_DEFAULT.color,
+          },
+        },
+      },
     })
   }
   TtApp.state.editingHeroChipId = null
@@ -249,19 +286,38 @@ async function save() {
         </label>
       </template>
 
-      <div class="hero-form__row">
-        <span>{{ t('tabletop.hero_flashlight_enabled') }}</span>
-        <UiToggle v-model="draft.flashlightEnabled" theme="tabletop" />
-      </div>
-      <UiSlider
-        v-model="draft.flashlightBrightness"
-        :label="t('tabletop.hero_flashlight_brightness')"
-        theme="tabletop"
-        :min="0"
-        :max="100"
-        :step="1"
-        unit="%"
-      />
+      <template v-if="isMaster">
+        <div class="hero-form__row">
+          <span>{{ t('tabletop.chip_light_enabled') }}</span>
+          <UiToggle v-model="draft.lightEnabled" theme="tabletop" />
+        </div>
+        <div class="hero-form__grid">
+          <label class="hero-form__field">
+            <span>{{ t('tabletop.chip_light_level') }}</span>
+            <select v-model="draft.lightLevel" class="hero-form__input">
+              <option value="bright">{{ t('tabletop.chip_light_bright') }}</option>
+              <option value="dim">{{ t('tabletop.chip_light_dim') }}</option>
+            </select>
+          </label>
+          <label class="hero-form__field">
+            <span>{{ t('tabletop.chip_light_radius') }}</span>
+            <input v-model.number="draft.lightRadius" type="number" min="0" max="200" step="0.5" class="hero-form__input">
+          </label>
+        </div>
+        <UiSlider
+          v-model="draft.lightIntensity"
+          :label="t('tabletop.chip_light_intensity')"
+          theme="tabletop"
+          :min="0"
+          :max="100"
+          :step="1"
+          unit="%"
+        />
+        <label class="hero-form__field">
+          <span>{{ t('tabletop.chip_light_color') }}</span>
+          <input v-model="draft.lightColor" type="color" class="hero-form__input">
+        </label>
+      </template>
 
       <div class="hero-form__actions">
         <UiButton theme="tabletop" @click="open = false">

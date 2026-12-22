@@ -3,6 +3,7 @@ import type { RulerShape } from '@/features/tabletop/model/ruler'
 import { computed } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
+import { dungeonEditor } from '@/features/tabletop/model/dungeonEditor'
 import { RULER_CONE_ANGLES } from '@/features/tabletop/model/ruler'
 import { t } from '@/i18n'
 
@@ -34,6 +35,10 @@ function toggleShape(shape: RulerShape) {
 
 function toggleFrameCreateMode() {
   TtApp.toggleFrameCreateMode()
+}
+
+function toggleDungeonEdit() {
+  TtApp.setDungeonEditActive(!dungeonEditor.active)
 }
 </script>
 
@@ -76,6 +81,16 @@ function toggleFrameCreateMode() {
     <span v-if="TtApp.state.frameCreateMode" class="ruler-toolbar__hint">
       {{ t('tabletop.frame_create_drag_hint') }}
     </span>
+    <button
+      v-if="TtApp.state.tabletopMode === 'rpg'"
+      type="button"
+      class="ruler-toolbar__button ruler-toolbar__frame-button"
+      :class="{ 'is-active': dungeonEditor.active }"
+      :aria-pressed="dungeonEditor.active"
+      @click="toggleDungeonEdit"
+    >
+      {{ t('tabletop.dungeon') }}
+    </button>
   </div>
 </template>
 

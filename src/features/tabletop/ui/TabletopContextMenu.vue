@@ -199,6 +199,13 @@ function openHeroChipSettings(id: string) {
   menu.value.visible = false
 }
 
+function toggleGmVisionFromChip(id: string) {
+  TtApp.state.gmVisionChipId = TtApp.state.gmVisionChipId === id
+    ? null
+    : id
+  menu.value.visible = false
+}
+
 function claimInspectedHero() {
   const target = menu.value.inspectedTarget
   if (target?.kind !== 'chip' || !localSlotId.value)
@@ -412,6 +419,15 @@ function deleteSelectedTargets() {
             @click="openHeroChipSettings(menu.inspectedTarget.id)"
           >
             {{ t('tabletop.hero_chip_settings') }}
+          </UiButton>
+          <UiButton
+            v-if="isHostMenu && menu.inspectedTarget.item.isHeroChip === true"
+            theme="tabletop"
+            class="menu-btn"
+            :class="{ active: TtApp.state.gmVisionChipId === menu.inspectedTarget.id }"
+            @click="toggleGmVisionFromChip(menu.inspectedTarget.id)"
+          >
+            {{ t('tabletop.dungeon_view_from_chip') }}
           </UiButton>
           <UiButton
             v-else-if="menu.inspectedTarget.item.masterId && canControlInspectedChip"

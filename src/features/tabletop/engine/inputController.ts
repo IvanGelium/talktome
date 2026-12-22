@@ -3,13 +3,15 @@ import type { TabletopCommand } from '@/features/tabletop/engine/commands'
 import type { InputModifiers, LineLayout } from '@/features/tabletop/engine/gestureMath'
 import type { KeybindingMap, TabletopActionId } from '@/features/tabletop/engine/hotkeys'
 import type { TabletopAppState } from '@/features/tabletop/model/appState'
-import type { PlacedChip, PlacedStack } from '@/features/tabletop/types/session'
+import type { PlacedChip, PlacedStack, TabletopDungeon } from '@/features/tabletop/types/session'
 import type { Vec2 } from '@/types/basic'
 import { computeLineLayout, getLineLayoutItems, getStackSpreadLayoutItems, readInputModifiers, resolveStackHoldDirection, STACK_HOLD_FULL_FRACTION, STACK_HOLD_RECOMMENDED_FRACTION, STACK_HOLD_START_MS, stackHoldCountByDistance } from '@/features/tabletop/engine/gestureMath'
 import { computeGhostPath } from '@/features/tabletop/engine/ghostMove'
 import { hitTestBox, hitTestTopEntity } from '@/features/tabletop/engine/hitTest'
 import { isTypingTarget, serializeKeyEvent } from '@/features/tabletop/engine/hotkeys'
 import { canInteractWithChip, isGameMaster } from '@/features/tabletop/engine/sessionActions'
+import { translateDungeonClamped } from '@/features/tabletop/model/dungeon'
+import { dungeonEditor, resetDungeonDraft } from '@/features/tabletop/model/dungeonEditor'
 import { recommendedHandSizeOfStack } from '@/features/tabletop/model/handSize'
 import { constrainPlayerTokenPosition, hitTestPlayerToken } from '@/features/tabletop/model/playerSlots'
 import { computeRulerArea } from '@/features/tabletop/model/ruler'
@@ -119,6 +121,22 @@ export interface TabletopInputHost {
   setFrameCreateMode?: (active: boolean) => void
   /** Создать фрейм по прямоугольнику в мировых координатах. */
   createFrameFromWorldRect?: (start: Vec2, end: Vec2) => boolean
+  /** Редактор данжа. */
+  setDungeonEditActive?: (active: boolean) => void
+  snapDungeonPoint?: (point: Vec2) => Vec2
+  applyDungeonBox?: (start: Vec2, end: Vec2, tool: 'rect' | 'circle') => void
+  addDungeonDraftPoint?: (point: Vec2) => void
+  commitDungeonDraft?: () => void
+  commitDungeonPreview?: () => void
+}
+
+interface DungeonDragState {
+  kind: 'move' | 'vertex'
+  dungeonId: string
+  startWorld: Vec2
+  original: TabletopDungeon
+  vertexIndex?: number
+  pointerId: number
 }
 
 const HOVER_HOTKEY_ACTIONS = new Set<TabletopActionId>([
@@ -142,6 +160,7 @@ export class TabletopInputController {
   private isPanning = false
   private lastPointer = { x: 0, y: 0 }
   private stackHoldAction: StackHoldAction | null = null
+  private dungeonDrag: DungeonDragState | null = null
   private pointerDownScreen = { x: 0, y: 0 }
   private paintPointerId: number | null = null
   private canvas: HTMLCanvasElement | null = null
@@ -651,6 +670,64 @@ export class TabletopInputController {
     if (this.tryEmptyTablePing(e, world))
       return
 
+    // 0.4. Редактор данжа: перехватывает указатель раньше фишек/фреймов.
+    if (dungeonEditor.active) {
+      if (e.button === 2) {
+        if (dungeonEditor.draft.length > 0)
+          resetDungeonDraft()
+        else
+          this.host.setDungeonEditActive?.(false)
+        return
+      }
+      if (e.button === 0) {
+        if (dungeonEditor.tool === 'polygon') {
+          const snapped = this.host.snapDungeonPoint?.(world) ?? world
+          const draft = dungeonEditor.draft
+          if (draft.length >= 3) {
+            const first = draft[0]!
+            if (Math.hypot(snapped.x - first.x, snapped.y - first.y) <= Math.max(0.5, 12 / Math.max(1, this.host.camera.zoom))) {
+              void this.host.commitDungeonDraft?.()
+              return
+            }
+          }
+          this.host.addDungeonDraftPoint?.(snapped)
+          return
+        }
+        if (dungeonEditor.tool === 'move') {
+          const target = this.host.state.session?.dungeons?.find(item => item.id === dungeonEditor.targetId)
+          if (!target)
+            return
+          const threshold = Math.max(0.35, 12 / Math.max(1, this.host.camera.zoom))
+          let vertexIndex = -1
+          target.bounds.forEach((point, index) => {
+            if (vertexIndex < 0 && Math.hypot(point.x - world.x, point.y - world.y) <= threshold)
+              vertexIndex = index
+          })
+          this.dungeonDrag = {
+            kind: vertexIndex >= 0
+              ? 'vertex'
+              : 'move',
+            dungeonId: target.id,
+            startWorld: { ...world },
+            original: JSON.parse(JSON.stringify(target)) as TabletopDungeon,
+            ...(vertexIndex >= 0
+              ? { vertexIndex }
+              : {}),
+            pointerId: e.pointerId,
+          }
+          this.canvas.setPointerCapture(e.pointerId)
+          return
+        }
+        this.selectionBox = {
+          start: { ...world },
+          end: { ...world },
+        }
+        this.canvas.setPointerCapture(e.pointerId)
+        return
+      }
+      return
+    }
+
     // 0.5. Режим создания фрейма: драг по столу рисует рамку будущего фрейма.
     if (this.host.state.frameCreateMode && e.button === 2) {
       this.host.setFrameCreateMode?.(false)
@@ -1108,6 +1185,35 @@ export class TabletopInputController {
       return
     }
 
+    if (this.dungeonDrag && this.host.state.session && this.canvas) {
+      const drag = this.dungeonDrag
+      const session = this.host.state.session
+      const rect = this.canvas.getBoundingClientRect()
+      const world = this.host.camera.screenToWorld(
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        rect.width,
+        rect.height,
+      )
+      if (drag.kind === 'vertex' && drag.vertexIndex !== undefined) {
+        const point = this.host.snapDungeonPoint
+          ? this.host.snapDungeonPoint(world)
+          : { ...world }
+        const bounds = drag.original.bounds.map((p, i) => i === drag.vertexIndex
+          ? { ...point }
+          : { ...p })
+        drag.original = { ...drag.original, bounds }
+        dungeonEditor.preview = drag.original
+      }
+      else if (drag.kind === 'move') {
+        const dx = world.x - drag.startWorld.x
+        const dy = world.y - drag.startWorld.y
+        dungeonEditor.preview = translateDungeonClamped(drag.original, dx, dy, session.worldSize)
+      }
+      this.host.invalidateRender()
+      return
+    }
+
     if (this.selectionBox) {
       const rect = this.canvas.getBoundingClientRect()
       this.selectionBox.end = this.host.camera.screenToWorld(
@@ -1221,6 +1327,12 @@ export class TabletopInputController {
   }
 
   private onPointerUp = (e: PointerEvent) => {
+    if (this.dungeonDrag) {
+      this.dungeonDrag = null
+      this.canvas?.releasePointerCapture(e.pointerId)
+      void this.host.commitDungeonPreview?.()
+      return
+    }
     if (this.paintPointerId === e.pointerId) {
       this.paintPointerId = null
       this.host.endDrawingStroke()
@@ -1420,6 +1532,17 @@ export class TabletopInputController {
     }
 
     if (this.selectionBox && this.host.state.session) {
+      if (dungeonEditor.active) {
+        const box = this.selectionBox
+        this.selectionBox = null
+        this.canvas?.releasePointerCapture(e.pointerId)
+        const tool = dungeonEditor.tool === 'circle'
+          ? 'circle'
+          : 'rect'
+        this.host.applyDungeonBox?.(box.start, box.end, tool)
+        this.host.invalidateRender()
+        return
+      }
       if (this.host.state.frameCreateMode) {
         const box = this.selectionBox
         this.selectionBox = null

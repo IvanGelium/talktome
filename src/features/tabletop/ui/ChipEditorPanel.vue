@@ -18,6 +18,7 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiToggle from '@/components/ui/UiToggle.vue'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { getAllShapes } from '@/features/tabletop/engine/shapesRegistry'
+import { CHIP_LIGHT_DEFAULT } from '@/features/tabletop/model/dungeon'
 import { DEFAULT_RECOMMENDED_HAND_SIZE, normalizeRecommendedHandSize } from '@/features/tabletop/model/handSize'
 import { t } from '@/i18n'
 
@@ -36,6 +37,15 @@ function setRecommendedHandSize(event: Event) {
     chip.value.recommendedHandSize = value
   input.value = String(value)
 }
+
+const chipLight = computed(() => {
+  const config = chip.value?.config
+  if (!config)
+    return null
+  if (!config.light)
+    config.light = { ...CHIP_LIGHT_DEFAULT }
+  return config.light
+})
 
 const showGuide = ref(true)
 const selectedStampId = ref<string | null>(null)
@@ -307,6 +317,37 @@ function removeStamp(id: string) {
               <span class="control-label">{{ t('tabletop.stack_group_kind') }}</span>
               <input v-model="chip.kind" type="text" class="text-input" placeholder="poker-deck">
             </label>
+          </div>
+
+          <div class="section">
+            <span class="section-title">{{ t('tabletop.chip_light') }}</span>
+            <div v-if="chipLight" class="light-settings">
+              <div class="row-between">
+                <span class="control-label">{{ t('tabletop.chip_light_enabled') }}</span>
+                <UiToggle v-model="chipLight.enabled" theme="tabletop" />
+              </div>
+              <div class="grid-2">
+                <label class="control-group">
+                  <span class="control-label">{{ t('tabletop.chip_light_level') }}</span>
+                  <select v-model="chipLight.level" class="num-input">
+                    <option value="bright">{{ t('tabletop.chip_light_bright') }}</option>
+                    <option value="dim">{{ t('tabletop.chip_light_dim') }}</option>
+                  </select>
+                </label>
+                <label class="control-group">
+                  <span class="control-label">{{ t('tabletop.chip_light_radius') }}</span>
+                  <input v-model.number="chipLight.radius" type="number" min="0" max="200" step="0.5" class="num-input">
+                </label>
+              </div>
+              <label class="control-group">
+                <span class="control-label">{{ t('tabletop.chip_light_intensity') }}</span>
+                <UiSlider v-model="chipLight.intensity" theme="tabletop" :min="0" :max="100" :step="1" unit="%" />
+              </label>
+              <label class="control-group">
+                <span class="control-label">{{ t('tabletop.chip_light_color') }}</span>
+                <input v-model="chipLight.color" type="color" class="color-input">
+              </label>
+            </div>
           </div>
 
           <div class="row-between">

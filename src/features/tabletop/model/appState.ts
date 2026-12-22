@@ -77,6 +77,8 @@ export interface TabletopAppState {
   tabletopMode: 'party' | 'rpg'
   /** Режим создания фрейма: следующий драг по столу задаёт его размер и место. */
   frameCreateMode: boolean
+  /** Мастер смотрит туман с позиции этой hero-фишки (null — обычный вид мастера). */
+  gmVisionChipId?: string | null
   drawingTool: 'pencil' | 'eraser' | 'smudge' | 'lasso' | 'fill' | 'eyedropper'
   drawingBrush: TabletopDrawingBrushSettings
   activeDrawingLayerId: string
