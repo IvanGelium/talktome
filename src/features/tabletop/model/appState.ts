@@ -75,6 +75,8 @@ export interface TabletopAppState {
   activeTool: 'hand' | 'paint' | 'ruler'
   /** Высокоуровневый режим стола: 1 — пати-гейм, 3 — НРИ. */
   tabletopMode: 'party' | 'rpg'
+  /** Режим создания фрейма: следующий драг по столу задаёт его размер и место. */
+  frameCreateMode: boolean
   drawingTool: 'pencil' | 'eraser' | 'smudge' | 'lasso' | 'fill' | 'eyedropper'
   drawingBrush: TabletopDrawingBrushSettings
   activeDrawingLayerId: string

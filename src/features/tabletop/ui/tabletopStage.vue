@@ -601,7 +601,10 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <canvas
       ref="canvasRef"
       class="tabletop-canvas"
-      :class="{ 'tabletop-canvas--paint': TtApp.state.activeTool === 'paint' }"
+      :class="{
+        'tabletop-canvas--paint': TtApp.state.activeTool === 'paint',
+        'tabletop-canvas--frame-create': TtApp.state.frameCreateMode,
+      }"
     />
     <div v-if="!TtApp.state.session" class="tabletop-waiting">
       {{ t('tabletop.waiting_for_table_status') }}
@@ -644,7 +647,7 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
     <TabletopBattleHud v-if="TtApp.state.session && gameInterfaceVisible && TtApp.state.tabletopMode === 'rpg'" />
     <TabletopBattleDrawer v-if="TtApp.state.session && gameInterfaceVisible && TtApp.state.tabletopMode === 'rpg'" />
 
-    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.tabletopMode === 'rpg' && TtApp.state.activeTool !== 'paint'" />
+    <TabletopRulerToolbar v-if="TtApp.state.session && TtApp.state.activeTool !== 'paint'" />
 
     <div
       v-if="TtApp.state.session && artInterfaceVisible"
@@ -1759,6 +1762,11 @@ function setFieldNumber(field: 'rotation' | 'zIndex', event: Event) {
 
 .tabletop-canvas--paint,
 .tabletop-canvas--paint:active {
+  cursor: crosshair;
+}
+
+.tabletop-canvas--frame-create,
+.tabletop-canvas--frame-create:active {
   cursor: crosshair;
 }
 

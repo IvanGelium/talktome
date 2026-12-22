@@ -527,6 +527,36 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   Клик по чужому аватару по-прежнему делает `requestTabletopPeek(slotId, 'all')`.
   Тест: `tests/app/tabletop/appAvatarClick.test.ts` (мокает net/session и IndexedDB).
 
+### Удаление сущностей и создание фреймов рамкой (сессия 22.12, продолжение)
+
+- Кольцо речи уменьшено: диаметр `radius * 2 * 1.24` (было 1.4), `opacity: 0.55`, почти
+  вплотную к аватару/локальному цветному кольцу.
+- `remove_entities { ids }` в `commands.ts`: удаляет chip/stack/field/frame по id; если
+  удалён боец, `battle.combatantChipIds` чистится через `setBattleCombatants`.
+  Inverse — `restore_entities` (снимки сущностей + опциональный снимок боя для точного
+  undo). Обе команды разрешены только хосту в `authority.ts`; `restore_entities` нужен для
+  undo через `dispatch`.
+- `TtApp.deleteEntities(ids)` скрывает меню, после успеха чистит `selectedIds`, `hoveredId`
+  и `battleHovered*`. `deleteSelected()` берёт selection, если он не пуст, иначе
+  `hoveredId`; hotkey `Delete`/`Backspace` → `delete_selected` в DEFAULT и ARTIST
+  keybindings. В `TabletopContextMenu` кнопка «Удалить» (`.menu-btn--danger`) добавлена
+  в inspect- и selection-режимы только при `isHostMenu`.
+- Режим фрейма: `TabletopAppState.frameCreateMode`, методы
+  `TtApp.setFrameCreateMode()/toggleFrameCreateMode()`. Сбрасывается при смене
+  tabletopMode/activeTool (кроме hand), по Escape и правому клику. `TabletopRulerToolbar`
+  теперь видна и в party, и в rpg (пока activeTool !== paint); в ней кнопка «+ Фрейм»
+  (`tabletop.frame_create_tool`, подсказка `tabletop.frame_create_drag_hint`).
+  `inputController` при frameCreateMode по ЛКМ рисует `selectionBox`, на pointerup зовёт
+  `TtApp.createFrameFromWorldRect(start, end)`: size = round(|dx|), round(|dy|)
+  (1..200), top-left округляется до 0.5 и клампится по worldSize; после создания режим
+  выключается. Курсор — `.tabletop-canvas--frame-create` (crosshair).
+  `TtApp.createFrame()` из мастер-панели остался и использует общий `addFrameAt`.
+- Тесты: `commands.test.ts` (remove+undo, battle), `authority.test.ts` (guest rejected),
+  `inputController.test.ts` (драг-бокс), `hotkeysRedo.test.ts`, `appAvatarClick.test.ts`
+  (delete selection/hover/guest, createFrameFromWorldRect). Проверено в Chrome:
+  «+ Фрейм» → драг 14×12 → фрейм создан и режим выключен; ПКМ по фишке → «Удалить» →
+  фишка исчезла; Delete над hovered-фишкой удаляет её.
+
 ### Штампы, формы и дефолтные паки (`b4331bb`, `f1e7052`)
 
 - `engine/shapesRegistry.ts` — 132 встроенных SVG-формы/штампа (circle/square/diamond/...,

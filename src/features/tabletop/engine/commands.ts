@@ -8,6 +8,7 @@ import type {
   PlacedField,
   PlacedStack,
   SpawnedPack,
+  TabletopBattle,
   TabletopDrawingFill,
   TabletopDrawingLayer,
   TabletopDrawingMove,
@@ -93,6 +94,19 @@ export type TabletopCommand
   | {
     type: 'remove_frame'
     instanceId: string
+  }
+  | {
+    type: 'remove_entities'
+    ids: string[]
+  }
+  | {
+    type: 'restore_entities'
+    chips?: PlacedChip[]
+    stacks?: PlacedStack[]
+    fields?: PlacedField[]
+    frames?: TabletopFrame[]
+    /** Снимок боя до удаления его участника (для точного undo). */
+    battle?: TabletopBattle | null
   }
   | {
     type: 'take_to_hand'
@@ -615,6 +629,51 @@ export function buildInverseCommand(session: TabletopSession, cmd: TabletopComma
         : null
     }
 
+    case 'remove_entities': {
+      const ids = new Set(cmd.ids)
+      const chips = session.chips
+        .filter(item => ids.has(item.instanceId))
+        .map(item => JSON.parse(JSON.stringify(item)) as PlacedChip)
+      const stacks = session.stacks
+        .filter(item => ids.has(item.instanceId))
+        .map(item => JSON.parse(JSON.stringify(item)) as PlacedStack)
+      const fields = session.fields
+        .filter(item => ids.has(item.instanceId))
+        .map(item => JSON.parse(JSON.stringify(item)) as PlacedField)
+      const frames = session.frames
+        .filter(item => ids.has(item.instanceId))
+        .map(item => JSON.parse(JSON.stringify(item)) as TabletopFrame)
+      if (chips.length === 0 && stacks.length === 0 && fields.length === 0 && frames.length === 0)
+        return null
+      const removedChipIds = new Set(chips.map(item => item.instanceId))
+      const battle = session.battle
+        && session.battle.combatantChipIds.some(id => removedChipIds.has(id))
+        ? JSON.parse(JSON.stringify(session.battle)) as TabletopBattle
+        : undefined
+      return {
+        type: 'restore_entities',
+        chips,
+        stacks,
+        fields,
+        frames,
+        ...(battle
+          ? { battle }
+          : {}),
+      }
+    }
+
+    case 'restore_entities': {
+      const ids = [
+        ...(cmd.chips ?? []).map(item => item.instanceId),
+        ...(cmd.stacks ?? []).map(item => item.instanceId),
+        ...(cmd.fields ?? []).map(item => item.instanceId),
+        ...(cmd.frames ?? []).map(item => item.instanceId),
+      ]
+      return ids.length > 0
+        ? { type: 'remove_entities', ids }
+        : null
+    }
+
     case 'merge_into_stack': {
       const target = session.stacks.find(s => s.instanceId === cmd.targetStackId)
       if (!target)
@@ -831,6 +890,44 @@ export function applyCommandToSession(
     }
     case 'remove_frame': {
       session.frames = session.frames.filter(frame => frame.instanceId !== cmd.instanceId)
+      break
+    }
+    case 'remove_entities': {
+      const ids = new Set(cmd.ids)
+      session.chips = session.chips.filter(item => !ids.has(item.instanceId))
+      session.stacks = session.stacks.filter(item => !ids.has(item.instanceId))
+      session.fields = session.fields.filter(item => !ids.has(item.instanceId))
+      session.frames = session.frames.filter(item => !ids.has(item.instanceId))
+      if (session.battle && session.battle.combatantChipIds.some(id => ids.has(id))) {
+        session.battle = setBattleCombatants(
+          session.battle,
+          session.battle.combatantChipIds.filter(id => !ids.has(id)),
+        )
+      }
+      break
+    }
+    case 'restore_entities': {
+      for (const chip of cmd.chips ?? []) {
+        if (!session.chips.some(item => item.instanceId === chip.instanceId))
+          session.chips.push(JSON.parse(JSON.stringify(chip)) as PlacedChip)
+      }
+      for (const stack of cmd.stacks ?? []) {
+        if (!session.stacks.some(item => item.instanceId === stack.instanceId))
+          session.stacks.push(JSON.parse(JSON.stringify(stack)) as PlacedStack)
+      }
+      for (const field of cmd.fields ?? []) {
+        if (!session.fields.some(item => item.instanceId === field.instanceId))
+          session.fields.push(JSON.parse(JSON.stringify(field)) as PlacedField)
+      }
+      for (const frame of cmd.frames ?? []) {
+        if (!session.frames.some(item => item.instanceId === frame.instanceId))
+          session.frames.push(JSON.parse(JSON.stringify(frame)) as TabletopFrame)
+      }
+      if (cmd.battle !== undefined) {
+        session.battle = cmd.battle
+          ? JSON.parse(JSON.stringify(cmd.battle)) as TabletopBattle
+          : null
+      }
       break
     }
     case 'take_to_hand': {

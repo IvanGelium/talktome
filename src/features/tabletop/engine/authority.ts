@@ -193,6 +193,32 @@ export function validateTabletopCommand(
       return null
     }
 
+    case 'remove_entities': {
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_delete_entities')
+      if (!Array.isArray(cmd.ids) || cmd.ids.length === 0)
+        return t('tabletop.invalid_command')
+      const knownIds = new Set<string>([
+        ...session.chips.map(item => item.instanceId),
+        ...session.stacks.map(item => item.instanceId),
+        ...session.fields.map(item => item.instanceId),
+        ...session.frames.map(item => item.instanceId),
+      ])
+      if (cmd.ids.some(id => typeof id !== 'string' || !knownIds.has(id)))
+        return t('tabletop.entity_not_found')
+      return null
+    }
+
+    case 'restore_entities': {
+      if (!isHost)
+        return t('tabletop.only_the_gm_can_delete_entities')
+      const hasEntities = (cmd.chips?.length ?? 0) + (cmd.stacks?.length ?? 0)
+        + (cmd.fields?.length ?? 0) + (cmd.frames?.length ?? 0) > 0
+      if (!hasEntities)
+        return t('tabletop.invalid_command')
+      return null
+    }
+
     case 'update_field':
     case 'remove_field':
     case 'remove_pack_instance':

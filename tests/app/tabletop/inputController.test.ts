@@ -16,6 +16,7 @@ function makeState(): TabletopAppState {
     localPeerId: 'host',
     activeTool: 'hand',
     tabletopMode: 'party',
+    frameCreateMode: false,
     drawingTool: 'pencil',
     drawingBrush: {
       color: '#1f2937',
@@ -309,6 +310,36 @@ describe('tabletop input controller', () => {
     canvas.dispatch('pointerup', createPointerEvent(0, 70, 70))
     expect(controller.selectionBox).toBeNull()
     expect(host.state.selectedIds).toEqual([])
+  })
+
+  it('creates a frame from a dragged rectangle in frame-create mode and turns the mode off', () => {
+    const windowTarget = createEventTarget()
+    vi.stubGlobal('window', windowTarget)
+    vi.stubGlobal('HTMLElement', class {})
+    const createFrameFromWorldRect = vi.fn(() => true)
+    const setFrameCreateMode = vi.fn()
+    const host = makeHost({ createFrameFromWorldRect, setFrameCreateMode })
+    host.state.frameCreateMode = true
+    const controller = new TabletopInputController(host)
+    const canvas = createCanvas()
+
+    controller.bind(canvas as unknown as HTMLCanvasElement)
+    canvas.dispatch('pointerdown', createPointerEvent(0, 50, 50))
+    expect(controller.selectionBox).toEqual({
+      start: { x: 0, y: 0 },
+      end: { x: 0, y: 0 },
+    })
+    canvas.dispatch('pointermove', createPointerEvent(0, 70, 70))
+    expect(controller.selectionBox?.end).toEqual({ x: 1, y: 1 })
+
+    canvas.dispatch('pointerup', createPointerEvent(0, 70, 70))
+    expect(createFrameFromWorldRect).toHaveBeenCalledWith(
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    )
+    expect(setFrameCreateMode).toHaveBeenCalledWith(false)
+    expect(controller.selectionBox).toBeNull()
+    controller.unbind()
   })
 
   it('tracks a carried card while the pointer is over the hand drop-zone overlay', () => {

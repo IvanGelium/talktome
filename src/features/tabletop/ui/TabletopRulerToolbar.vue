@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import type { RulerShape } from '@/features/tabletop/model/ruler'
 import { computed } from 'vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { RULER_CONE_ANGLES } from '@/features/tabletop/model/ruler'
 import { t } from '@/i18n'
@@ -30,6 +31,10 @@ function isShapeActive(shape: RulerShape): boolean {
 function toggleShape(shape: RulerShape) {
   TtApp.setRulerShape(shape)
 }
+
+function toggleFrameCreateMode() {
+  TtApp.toggleFrameCreateMode()
+}
 </script>
 
 <template>
@@ -40,21 +45,37 @@ function toggleShape(shape: RulerShape) {
     :class="{ 'has-battle': Boolean(TtApp.state.session?.battle) }"
     @pointerdown.stop
   >
-    <span class="ruler-toolbar__title">{{ t('tabletop.ruler') }}</span>
-    <div class="ruler-toolbar__group" role="radiogroup" :aria-label="t('tabletop.ruler')">
-      <button
-        v-for="option in shapeOptions"
-        :key="option.shape"
-        type="button"
-        role="radio"
-        class="ruler-toolbar__button"
-        :class="{ 'is-active': isShapeActive(option.shape), 'ruler-toolbar__angle': option.isAngle }"
-        :aria-checked="isShapeActive(option.shape)"
-        @click="toggleShape(option.shape)"
-      >
-        {{ option.label }}
-      </button>
-    </div>
+    <template v-if="TtApp.state.tabletopMode === 'rpg'">
+      <span class="ruler-toolbar__title">{{ t('tabletop.ruler') }}</span>
+      <div class="ruler-toolbar__group" role="radiogroup" :aria-label="t('tabletop.ruler')">
+        <button
+          v-for="option in shapeOptions"
+          :key="option.shape"
+          type="button"
+          role="radio"
+          class="ruler-toolbar__button"
+          :class="{ 'is-active': isShapeActive(option.shape), 'ruler-toolbar__angle': option.isAngle }"
+          :aria-checked="isShapeActive(option.shape)"
+          @click="toggleShape(option.shape)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+    </template>
+    <button
+      type="button"
+      class="ruler-toolbar__button ruler-toolbar__frame-button"
+      :class="{ 'is-active': TtApp.state.frameCreateMode }"
+      :aria-pressed="TtApp.state.frameCreateMode"
+      :title="t('tabletop.frame_create_drag_hint')"
+      @click="toggleFrameCreateMode"
+    >
+      <AppIcon name="plus" :size="13" />
+      {{ t('tabletop.frame_create_tool') }}
+    </button>
+    <span v-if="TtApp.state.frameCreateMode" class="ruler-toolbar__hint">
+      {{ t('tabletop.frame_create_drag_hint') }}
+    </span>
   </div>
 </template>
 
@@ -140,5 +161,18 @@ function toggleShape(shape: RulerShape) {
   min-width: 34px;
   padding: 3px 5px;
   font-variant-numeric: tabular-nums;
+}
+
+.ruler-toolbar__frame-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.ruler-toolbar__hint {
+  color: var(--tt-text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
 }
 </style>

@@ -173,4 +173,22 @@ describe('authoritative tabletop validation', () => {
     outsider.teamId = null
     expect(canInteractWithChip(session, 'outsider', chip)).toBe(false)
   })
+
+  it('only lets the GM delete tabletop entities', () => {
+    const { session } = sessionWithGuest()
+    session.chips.push(makeChip('chip-1'))
+
+    expect(validateTabletopCommand(session, 'guest', {
+      type: 'remove_entities',
+      ids: ['chip-1'],
+    })).toContain('мастер')
+    expect(validateTabletopCommand(session, 'host', {
+      type: 'remove_entities',
+      ids: ['chip-1'],
+    })).toBeNull()
+    expect(validateTabletopCommand(session, 'host', {
+      type: 'remove_entities',
+      ids: ['missing'],
+    })).toContain('не найдена')
+  })
 })

@@ -242,6 +242,22 @@ function toggleInspectedFieldLock(val: boolean) {
     patch: { locked: val },
   })
 }
+
+function deleteInspectedTarget() {
+  const target = menu.value.inspectedTarget
+  if (!target)
+    return
+  menu.value.visible = false
+  TtApp.deleteEntities([target.id])
+}
+
+function deleteSelectedTargets() {
+  const ids = [...TtApp.state.selectedIds]
+  if (ids.length === 0)
+    return
+  menu.value.visible = false
+  TtApp.deleteEntities(ids)
+}
 </script>
 
 <template>
@@ -346,6 +362,12 @@ function toggleInspectedFieldLock(val: boolean) {
         <UiButton v-if="TtApp.canGroupSelectedIntoStack()" theme="tabletop" class="menu-btn" @click="TtApp.groupSelectedIntoStack()">
           {{ t('tabletop.stack_g') }}
         </UiButton>
+        <template v-if="isHostMenu">
+          <div class="menu-divider" />
+          <UiButton theme="tabletop" class="menu-btn menu-btn--danger" @click="deleteSelectedTargets">
+            {{ t('tabletop.delete') }}
+          </UiButton>
+        </template>
       </template>
 
       <!-- Режим 2: Одиночная цель -->
@@ -501,6 +523,12 @@ function toggleInspectedFieldLock(val: boolean) {
           </UiButton>
           <UiButton theme="tabletop" class="menu-btn" @click="TtApp.rotateSelected(-45)">
             {{ t('tabletop.rotate_45_q') }}
+          </UiButton>
+        </template>
+        <template v-if="isHostMenu">
+          <div class="menu-divider" />
+          <UiButton theme="tabletop" class="menu-btn menu-btn--danger" @click="deleteInspectedTarget">
+            {{ t('tabletop.delete') }}
           </UiButton>
         </template>
       </template>
@@ -752,6 +780,14 @@ function toggleInspectedFieldLock(val: boolean) {
   background-color: var(--tt-accent-soft);
   color: var(--tt-accent);
   font-weight: 600;
+}
+
+.menu-btn--danger {
+  color: var(--tt-danger);
+}
+
+.menu-btn--danger:hover {
+  background-color: color-mix(in srgb, var(--tt-danger) 14%, transparent);
 }
 
 .menu-row {

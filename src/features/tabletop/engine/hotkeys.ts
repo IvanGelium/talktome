@@ -9,6 +9,7 @@ export type TabletopActionId
     | 'take_to_hand'
     | 'group_stack'
     | 'select_all'
+    | 'delete_selected'
     | 'undo'
     | 'redo'
     | 'tool_pencil'
@@ -38,6 +39,8 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   'KeyS': 'group_stack',
   'Ctrl+KeyA': 'select_all',
   'Meta+KeyA': 'select_all',
+  'Delete': 'delete_selected',
+  'Backspace': 'delete_selected',
   'Ctrl+KeyZ': 'undo',
   'Meta+KeyZ': 'undo', // Cmd+Z для macOS
   'Ctrl+Shift+KeyZ': 'redo',
@@ -110,6 +113,8 @@ export const ARTIST_KEYBINDINGS: KeybindingMap = {
   'Meta+KeyZ': 'undo',
   'Ctrl+Shift+KeyZ': 'redo',
   'Meta+Shift+KeyZ': 'redo',
+  'Delete': 'delete_selected',
+  'Backspace': 'delete_selected',
   'F11': 'toggle_fullscreen',
   'Escape': 'cancel_action',
 }

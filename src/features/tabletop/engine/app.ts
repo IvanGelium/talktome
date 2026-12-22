@@ -24,7 +24,7 @@ import { getCardThrowRotation } from '@/features/tabletop/model/cardMotion'
 import { createChipKitSpawnChips } from '@/features/tabletop/model/chipKits'
 import { createDefaultSession } from '@/features/tabletop/model/defaultSession'
 import { createDicePreset, withoutDicePreset } from '@/features/tabletop/model/diceActions'
-import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
+import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FRAME_MAX_SIZE, FRAME_MIN_SIZE, FRAME_TEXT_MAX_LENGTH, FRAME_TEXT_SIZE, isFrameSize, normalizeFrame, normalizeFrameSide, normalizeFrameTextStyle, renderFrameTextCanvas } from '@/features/tabletop/model/frame'
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
 import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
 import { hasAnimatedLighting, LIGHT_FLICKER_REFRESH_MS, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
@@ -116,6 +116,7 @@ class TabletopApplication {
     localNickname: '',
     activeTool: 'hand',
     tabletopMode: 'party',
+    frameCreateMode: false,
     drawingTool: 'pencil',
     drawingBrush: { ...DEFAULT_DRAWING_BRUSH },
     activeDrawingLayerId: DRAWING_BASE_LAYER_ID,
@@ -229,6 +230,7 @@ class TabletopApplication {
     take_to_hand: () => this.takeCarriedChipsToHand(),
     group_stack: () => this.groupSelectedIntoStack(),
     select_all: () => this.selectAll(),
+    delete_selected: () => this.deleteSelected(),
     undo: () => this.undo(),
     redo: () => this.redo(),
     tool_pencil: () => this.setDrawingTool('pencil'),
@@ -316,6 +318,7 @@ class TabletopApplication {
 
   setTabletopMode(mode: TabletopAppState['tabletopMode']) {
     this.state.tabletopMode = mode
+    this.state.frameCreateMode = false
     this.setActiveTool('hand')
     this.resetRulerState()
   }
@@ -346,11 +349,33 @@ class TabletopApplication {
   setActiveTool(tool: TabletopAppState['activeTool']) {
     if (this.state.activeTool === 'ruler' && tool !== 'ruler')
       this.resetRulerState()
+    if (this.state.frameCreateMode && tool !== 'hand')
+      this.state.frameCreateMode = false
     this.state.activeTool = tool
     this.state.contextMenu.visible = false
     if (tool !== 'paint')
       this.clearLassoSelection()
     this.syncKeybindingsForTool()
+  }
+
+  setFrameCreateMode(active: boolean): void {
+    if (active && this.state.activeTool === 'paint')
+      return
+    if (active) {
+      if (this.state.activeTool !== 'hand')
+        this.setActiveTool('hand')
+      this.cancelGhostMove()
+      this.state.contextMenu.visible = false
+      this.state.stackPopup.visible = false
+    }
+    this.state.frameCreateMode = active
+    if (!active)
+      this.input.selectionBox = null
+    this.invalidateRender()
+  }
+
+  toggleFrameCreateMode(): void {
+    this.setFrameCreateMode(!this.state.frameCreateMode)
   }
 
   adjustBrushSize(direction: -1 | 1): void {
@@ -382,6 +407,10 @@ class TabletopApplication {
   }
 
   cancelAction = () => {
+    if (this.state.frameCreateMode) {
+      this.setFrameCreateMode(false)
+      return
+    }
     if (this.lassoDraft || this.lassoSelection || this.lassoDrag) {
       this.clearLassoSelection()
       return
@@ -2437,21 +2466,18 @@ class TabletopApplication {
     return Boolean(applied)
   }
 
-  createFrame(): void {
+  private addFrameAt(x: number, y: number, size: Vec2): void {
     const session = this.state.session
     if (!session || session.hostPeerId !== this.state.localPeerId)
       return
     if (session.frames.length >= 200)
       return
-    const size = { ...FRAME_TEXT_SIZE }
-    const x = Math.max(0, Math.min(session.worldSize.x - size.x, Math.round((this.camera.x - size.x * 0.5) * 2) / 2))
-    const y = Math.max(0, Math.min(session.worldSize.y - size.y, Math.round((this.camera.y - size.y * 0.5) * 2) / 2))
     const frame: TabletopFrame = {
       instanceId: crypto.randomUUID(),
       entityType: 'frame',
       name: t('tabletop.frame_number', { number: (session.frames.length + 1) }),
       worldPos: { x, y },
-      size,
+      size: { ...size },
       rotation: 0,
       zIndex: session.frames.reduce((max, item) => Math.max(max, item.zIndex), -1) + 1,
       color: FRAME_DEFAULT_COLOR,
@@ -2470,6 +2496,33 @@ class TabletopApplication {
       if (applied)
         this.state.selectedIds = [frame.instanceId]
     })
+  }
+
+  createFrame(): void {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return
+    const size = { ...FRAME_TEXT_SIZE }
+    const x = Math.max(0, Math.min(session.worldSize.x - size.x, Math.round((this.camera.x - size.x * 0.5) * 2) / 2))
+    const y = Math.max(0, Math.min(session.worldSize.y - size.y, Math.round((this.camera.y - size.y * 0.5) * 2) / 2))
+    this.addFrameAt(x, y, size)
+  }
+
+  /** Создаёт фрейм по нарисованному на столе прямоугольнику (мировые координаты). */
+  createFrameFromWorldRect(start: Vec2, end: Vec2): boolean {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return false
+    const rawWidth = Math.abs(end.x - start.x)
+    const rawHeight = Math.abs(end.y - start.y)
+    if (rawWidth < 0.5 || rawHeight < 0.5)
+      return false
+    const width = Math.max(FRAME_MIN_SIZE, Math.min(FRAME_MAX_SIZE, Math.round(rawWidth)))
+    const height = Math.max(FRAME_MIN_SIZE, Math.min(FRAME_MAX_SIZE, Math.round(rawHeight)))
+    const x = Math.max(0, Math.min(session.worldSize.x - width, Math.round(Math.min(start.x, end.x) * 2) / 2))
+    const y = Math.max(0, Math.min(session.worldSize.y - height, Math.round(Math.min(start.y, end.y) * 2) / 2))
+    this.addFrameAt(x, y, { x: width, y: height })
+    return true
   }
 
   canControlFrame(frame: TabletopFrame): boolean {
@@ -2550,6 +2603,50 @@ class TabletopApplication {
       if (applied && this.state.selectedIds.includes(instanceId))
         this.state.selectedIds = this.state.selectedIds.filter(id => id !== instanceId)
     })
+  }
+
+  deleteEntities(ids: string[]): void {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return
+    const existing = new Set<string>([
+      ...session.chips.map(item => item.instanceId),
+      ...session.stacks.map(item => item.instanceId),
+      ...session.fields.map(item => item.instanceId),
+      ...session.frames.map(item => item.instanceId),
+    ])
+    const targets = [
+      ...new Set(ids),
+    ].filter(id => existing.has(id))
+    if (targets.length === 0)
+      return
+    this.state.contextMenu.visible = false
+    void this.dispatch({ type: 'remove_entities', ids: targets }).then((applied) => {
+      if (!applied)
+        return
+      const removed = new Set(targets)
+      this.state.selectedIds = this.state.selectedIds.filter(id => !removed.has(id))
+      if (this.state.hoveredId && removed.has(this.state.hoveredId))
+        this.state.hoveredId = null
+      if (this.state.battleHoveredChipId && removed.has(this.state.battleHoveredChipId))
+        this.state.battleHoveredChipId = null
+      if (this.state.battleHoveredStageChipId && removed.has(this.state.battleHoveredStageChipId))
+        this.state.battleHoveredStageChipId = null
+    })
+  }
+
+  /** Delete: выделение, а если его нет — сущность под курсором. Только мастер. */
+  deleteSelected = () => {
+    const session = this.state.session
+    if (!session || session.hostPeerId !== this.state.localPeerId)
+      return
+    const ids = this.state.selectedIds.length > 0
+      ? [...this.state.selectedIds]
+      : this.state.hoveredId
+        ? [this.state.hoveredId]
+        : []
+    if (ids.length > 0)
+      this.deleteEntities(ids)
   }
 
   async pasteFrameText(frameId: string, value: string, sideKey: TabletopFrameSideKey = 'front'): Promise<boolean> {

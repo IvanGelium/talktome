@@ -30,6 +30,13 @@ describe('redo hotkeys', () => {
     expect(ARTIST_KEYBINDINGS.BracketLeft).toBe('brush_size_down')
     expect(ARTIST_KEYBINDINGS.BracketRight).toBe('brush_size_up')
   })
+
+  it('maps Delete/Backspace to delete_selected in game and artist modes', () => {
+    for (const bindings of [DEFAULT_KEYBINDINGS, ARTIST_KEYBINDINGS]) {
+      expect(bindings.Delete).toBe('delete_selected')
+      expect(bindings.Backspace).toBe('delete_selected')
+    }
+  })
 })
 
 afterEach(() => {

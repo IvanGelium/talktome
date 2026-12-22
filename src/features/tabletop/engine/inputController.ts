@@ -115,6 +115,10 @@ export interface TabletopInputHost {
   openFrameContentEditor?: (frameId: string) => void
   /** Клик по пустому месту: закрыть открытую руку игрока. */
   closePlayerHand?: () => void
+  /** Режим создания фрейма: включение/выключение. */
+  setFrameCreateMode?: (active: boolean) => void
+  /** Создать фрейм по прямоугольнику в мировых координатах. */
+  createFrameFromWorldRect?: (start: Vec2, end: Vec2) => boolean
 }
 
 const HOVER_HOTKEY_ACTIONS = new Set<TabletopActionId>([
@@ -218,7 +222,7 @@ export class TabletopInputController {
   }
 
   private updateHoverFromEvent(e: PointerEvent): void {
-    if (!this.canvas || !this.host.state.session || this.host.state.activeTool !== 'hand') {
+    if (!this.canvas || !this.host.state.session || this.host.state.activeTool !== 'hand' || this.host.state.frameCreateMode) {
       this.setHoveredId(null)
       this.setBattleHoveredStageChipId(null)
       return
@@ -646,6 +650,22 @@ export class TabletopInputController {
       return
     if (this.tryEmptyTablePing(e, world))
       return
+
+    // 0.5. Режим создания фрейма: драг по столу рисует рамку будущего фрейма.
+    if (this.host.state.frameCreateMode && e.button === 2) {
+      this.host.setFrameCreateMode?.(false)
+      return
+    }
+    if (e.button === 0 && this.host.state.frameCreateMode) {
+      this.host.state.selectedIds = []
+      this.selectionBox = {
+        start: { ...world },
+        end: { ...world },
+      }
+      this.host.invalidateRender()
+      this.canvas.setPointerCapture(e.pointerId)
+      return
+    }
 
     // 0. Линейка
     if (e.button === 0 && this.host.state.activeTool === 'ruler') {
@@ -1396,6 +1416,16 @@ export class TabletopInputController {
     }
 
     if (this.selectionBox && this.host.state.session) {
+      if (this.host.state.frameCreateMode) {
+        const box = this.selectionBox
+        this.selectionBox = null
+        this.canvas?.releasePointerCapture(e.pointerId)
+        const created = this.host.createFrameFromWorldRect?.(box.start, box.end) === true
+        if (created)
+          this.host.setFrameCreateMode?.(false)
+        this.host.invalidateRender()
+        return
+      }
       const hits = hitTestBox(this.host.state.session, this.selectionBox.start, this.selectionBox.end)
       const allowedIds = hits
         .filter((h) => {

@@ -189,7 +189,7 @@ function tickSpeechRings() {
       slotId: slot.slotId,
       x: anchor.x,
       y: anchor.y,
-      size: Math.round(anchor.radius * 2 * 1.4),
+      size: Math.round(anchor.radius * 2 * 1.24),
     })
   }
   const signature = rings
@@ -300,6 +300,7 @@ function onPeekItemClick(entry: PeekDisplayItem) {
   box-sizing: border-box;
   border: 2px solid var(--status-success);
   border-radius: 50%;
+  opacity: 0.55;
   pointer-events: none;
   transform: translate(-50%, -50%);
   box-shadow:

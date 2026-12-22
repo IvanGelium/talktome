@@ -333,6 +333,94 @@ describe('tabletop commands', () => {
     expect(targetSession.hands.thief).toBeUndefined()
   })
 
+  it('removes mixed entities and restores them with undo, including battle state', () => {
+    const session = makeSession()
+    session.chips.push(makeChip('chip-1'), makeChip('chip-2'))
+    session.stacks.push(makeStack('stack-1'))
+    session.fields.push({
+      packInstanceId: 'pack',
+      instanceId: 'field-1',
+      name: 'field',
+      fieldAssetKey: 'field-asset',
+      patternType: 'cover',
+      worldPos: { x: 1, y: 1 },
+      size: { x: 4, y: 4 },
+      rotation: 0,
+      zIndex: 0,
+      locked: false,
+    })
+    session.frames.push({
+      instanceId: 'frame-1',
+      entityType: 'frame',
+      name: 'frame',
+      worldPos: { x: 2, y: 2 },
+      size: { x: 3, y: 3 },
+      rotation: 0,
+      zIndex: 0,
+      color: '#f2ead8',
+      front: {
+        contentType: 'empty',
+        text: '',
+        textStyle: {
+          fontFamily: 'sans',
+          fontSize: 20,
+          color: '#000000',
+          align: 'left',
+        },
+      },
+      back: {
+        contentType: 'empty',
+        text: '',
+        textStyle: {
+          fontFamily: 'sans',
+          fontSize: 20,
+          color: '#000000',
+          align: 'left',
+        },
+      },
+      isFlipped: false,
+      playersCanControl: false,
+      playersCanEdit: false,
+    })
+    session.battle = {
+      combatantChipIds: ['chip-1', 'chip-2'],
+      currentIndex: 1,
+      roundSeconds: 6,
+      completedRounds: 2,
+      elapsedSeconds: 12,
+    }
+    const command: TabletopCommand = {
+      type: 'remove_entities',
+      ids: [
+        'chip-1',
+        'stack-1',
+        'field-1',
+        'frame-1',
+      ],
+    }
+    const inverse = buildInverseCommand(session, command)!
+
+    applyCommandToSession(session, command)
+    expect(session.chips.map(item => item.instanceId)).toEqual(['chip-2'])
+    expect(session.stacks).toHaveLength(0)
+    expect(session.fields).toHaveLength(0)
+    expect(session.frames).toHaveLength(0)
+    expect(session.battle?.combatantChipIds).toEqual(['chip-2'])
+
+    applyCommandToSession(session, inverse)
+    expect(session.chips.map(item => item.instanceId).sort()).toEqual(['chip-1', 'chip-2'])
+    expect(session.stacks.map(item => item.instanceId)).toEqual(['stack-1'])
+    expect(session.fields.map(item => item.instanceId)).toEqual(['field-1'])
+    expect(session.frames.map(item => item.instanceId)).toEqual(['frame-1'])
+    expect(session.battle).toEqual({
+      combatantChipIds: ['chip-1', 'chip-2'],
+      currentIndex: 1,
+      roundSeconds: 6,
+      completedRounds: 2,
+      elapsedSeconds: 12,
+    })
+  })
+
   it('draws one top card straight into hand and undoes both the hand item and stack change', () => {
     const session = makeSession()
     const items: ChipStackItem[] = ['a', 'b', 'c'].map(name => ({
