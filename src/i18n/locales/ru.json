@@ -1243,6 +1243,15 @@
     "tabletop.pack_generator_name": "Шаблон имени ({{template}}, {{values}}, {{key}})",
     "tabletop.pack_generator_palette": "Палитра вариантов",
     "tabletop.pack_generator_create": "Создать варианты",
-    "tabletop.pack_generator_count": "Будет создано: {count}"
+    "tabletop.pack_generator_count": "Будет создано: {count}",
+    "tabletop.pack_template_appearance": "Внешний вид",
+    "tabletop.pack_side_front": "Лицо",
+    "tabletop.pack_side_back": "Оборот",
+    "tabletop.pack_side_hint": "Правки стороны применяются к шаблону через diff: унаследованные поля и переменные сохраняются, перезаписывается только изменённое.",
+    "tabletop.pack_side_dirty": "Есть неприменённые правки стороны.",
+    "tabletop.pack_side_reset": "Сбросить черновик",
+    "tabletop.pack_side_apply": "Применить вид",
+    "tabletop.pack_palette_new_key": "Новая переменная",
+    "tabletop.pack_palette_add_value": "Добавить"
   }
 }

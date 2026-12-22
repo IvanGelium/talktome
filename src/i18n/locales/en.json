@@ -1239,6 +1239,15 @@
     "tabletop.pack_generator_name": "Name pattern ({{template}}, {{values}}, {{key}})",
     "tabletop.pack_generator_palette": "Variant palette",
     "tabletop.pack_generator_create": "Create variants",
-    "tabletop.pack_generator_count": "Will create: {count}"
+    "tabletop.pack_generator_count": "Will create: {count}",
+    "tabletop.pack_template_appearance": "Appearance",
+    "tabletop.pack_side_front": "Front",
+    "tabletop.pack_side_back": "Back",
+    "tabletop.pack_side_hint": "Side changes are applied to the template as a diff: inherited fields and variables are preserved; only changed values are overridden.",
+    "tabletop.pack_side_dirty": "There are unapplied side changes.",
+    "tabletop.pack_side_reset": "Reset draft",
+    "tabletop.pack_side_apply": "Apply look",
+    "tabletop.pack_palette_new_key": "New variable",
+    "tabletop.pack_palette_add_value": "Add"
   }
 }

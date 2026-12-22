@@ -907,3 +907,26 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   (placeholder = default), start/step sortOrder, шаблон имени, палитра, счётчик комбинаций.
 - ROADMAP: на будущее — обложка пака из выбранной фишки/карты, селекторы палитры и локали
   в explorer пака (дефолт — первая палитра и локаль приложения), общий enum локалей.
+
+## 13. Редактор сторон V2-шаблона (завершение редактора)
+
+- `ui/TemplateSideEditor.vue` — восстановлен из старого ChipEditorPanel (адаптирован):
+  редактирует одну `ChipSideConfig` (base shape/pattern/color/stroke, doubleStroke, anchorBox,
+  stamps: slot/shape/text/font/colors/scale/rotation add/remove, cardLayout). Пропсы
+  `side`, `aspectW`, `aspectH`; без metadata/back-полей/выбора рубашки.
+- В `GamepackEditor.vue`: при выборе шаблона строится `sideDraft` = resolved-template с
+  палитрой первого палитра пака; вкладки «Лицо»/«Оборот» (вторая только при isTwoSided),
+  поля aspectW/H/scale, правка света (`sideDraft.config.light`) и side-editor.
+  «Применить вид» → `diffTemplatePatch(sideDraftBaseView, draftView)` → `mergeTemplateConfig`
+  в `template.config`. Unchanged fields/переменные (включая `$suitColor`, `{{rank}}` и
+  наследуемые штампы) остаются нетронутыми. Удалённый штамп кодируется `{id,$delete:true}`;
+  `mergeTemplateConfig` его применяет (в т.ч. к унаследованному массиву).
+- Авто-применение черновика при смене шаблона (к предыдущему шаблону) и перед сохранением
+  пака; сброс черновика; индикатор несохранённых правок. Diff покрыт тестами.
+- Палитра: добавление/удаление переменных (ввод ключа + значение). Шаблон: переменные
+  key/type/default уже были.
+- Проверено смоуком в браузере: side-editor показывает 2♥, «Оборот» показывает рубашку;
+  ширина 2→2.5 применяется, сохраняется и остаётся после перезагрузки.
+- Остается: UI локализованных значений по локалям (модель есть), выбор палитры/локали
+  в explorer пака (future), обложка пака (future), сцена/дайсы в V2-редакторе, кросс-паковые
+  ассеты; общий enum локалей.

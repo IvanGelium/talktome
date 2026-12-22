@@ -1,14 +1,16 @@
 <script setup vapor lang="ts">
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
-import type { ChipTemplateDef, GamepackDeck, GamepackPalette, TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import { computed, onMounted, ref } from 'vue'
+import type { ChipTemplateConfigPatch, ChipTemplateDef, GamepackChipTemplate, GamepackDeck, GamepackPalette, TabletopGamepack } from '@/features/tabletop/types/gamepack'
+import { computed, onMounted, ref, watch } from 'vue'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { createDefaultSideConfig } from '@/features/tabletop/engine/chipsDefaults'
 import { ensureReferenceGamepacks } from '@/features/tabletop/engine/referencePacks'
+import { CHIP_LIGHT_DEFAULT } from '@/features/tabletop/model/dungeon'
 import { createEmptyGamepack } from '@/features/tabletop/model/packFactory'
-import { generateVariantsForDeck, getSortedDeckVariants, getTemplateChain, getTemplateVariables, isLocalizedPackValue, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
+import { diffTemplatePatch, generateVariantsForDeck, getSortedDeckVariants, getTemplateChain, getTemplateVariables, isLocalizedPackValue, mergeTemplateConfig, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
+import TemplateSideEditor from './TemplateSideEditor.vue'
 
 type SelectionKind = 'pack' | 'template' | 'deck' | 'palette'
 
@@ -25,6 +27,7 @@ const generatorSortStart = ref(1)
 const generatorSortStep = ref(1)
 const generatorPaletteId = ref('')
 const generatorNamePattern = ref('{{template}} {{values}}')
+const newPaletteKey = ref('')
 
 const selectedTemplate = computed(() => selection.value.kind === 'template' && pack.value
   ? pack.value.templates.find(item => item.id === selection.value.id) ?? null
@@ -140,6 +143,98 @@ const parentOptions = computed(() => {
   })
 })
 
+const sideTab = ref<'front' | 'back'>('front')
+const sideDraft = ref<GamepackChipTemplate | null>(null)
+const sideDraftBase = ref('')
+
+function templateConfigView(resolved: GamepackChipTemplate) {
+  return {
+    aspectW: resolved.config.aspectW,
+    aspectH: resolved.config.aspectH,
+    scale: resolved.config.scale,
+    ...(resolved.config.light
+      ? { light: resolved.config.light }
+      : {}),
+    front: resolved.config.front,
+    ...(resolved.backConfig
+      ? { back: resolved.backConfig }
+      : {}),
+  }
+}
+
+function resetSideDraft() {
+  const current = pack.value
+  const template = selectedTemplate.value
+  if (!current || !template) {
+    sideDraft.value = null
+    sideDraftBase.value = ''
+    return
+  }
+  const resolved = resolveTemplate(current, template.id, { paletteId: current.palettes[0]?.id })
+  if (!resolved) {
+    sideDraft.value = null
+    sideDraftBase.value = ''
+    return
+  }
+  const draft = JSON.parse(JSON.stringify(resolved)) as GamepackChipTemplate
+  sideDraft.value = draft
+  sideDraftBase.value = JSON.stringify(templateConfigView(draft))
+  sideTab.value = 'front'
+}
+
+watch(selectedTemplate, (next, previous) => {
+  if (previous && sideDraft.value && sideDraftBase.value && pack.value?.templates.includes(previous))
+    applySideDraftFor(previous)
+  resetSideDraft()
+})
+
+watch(() => selectedTemplate.value?.isTwoSided, (isTwoSided) => {
+  if (isTwoSided && sideDraft.value && !sideDraft.value.backConfig)
+    sideDraft.value.backConfig = createDefaultSideConfig('card_rect')
+})
+
+const sideDraftDirty = computed(() => {
+  const draft = sideDraft.value
+  if (!draft)
+    return false
+  return JSON.stringify(templateConfigView(draft)) !== sideDraftBase.value
+})
+
+function selectSideTab(tab: 'front' | 'back') {
+  if (tab === 'back' && sideDraft.value && !sideDraft.value.backConfig)
+    sideDraft.value.backConfig = createDefaultSideConfig('card_rect')
+  sideTab.value = tab
+}
+
+function applySideDraftFor(template: ChipTemplateDef) {
+  const draft = sideDraft.value
+  if (!draft || !sideDraftBase.value)
+    return
+  const baseView = JSON.parse(sideDraftBase.value) as ReturnType<typeof templateConfigView>
+  const diff = diffTemplatePatch(baseView, templateConfigView(draft)) as ChipTemplateConfigPatch | undefined
+  if (diff)
+    template.config = mergeTemplateConfig(template.config, diff) as ChipTemplateConfigPatch
+}
+
+function applySideDraft() {
+  const template = selectedTemplate.value
+  if (!template)
+    return
+  applySideDraftFor(template)
+  resetSideDraft()
+}
+
+function toggleDraftLight(event: Event) {
+  const draft = sideDraft.value
+  if (!draft)
+    return
+  const checked = (event.target as HTMLInputElement).checked
+  if (checked)
+    draft.config.light = draft.config.light ?? { ...CHIP_LIGHT_DEFAULT, enabled: true }
+  else if (draft.config.light)
+    draft.config.light.enabled = false
+}
+
 function renderError(error: unknown) {
   console.error('[PackEditorV2]', error)
 }
@@ -185,6 +280,8 @@ async function savePack() {
   const current = pack.value
   if (!current)
     return
+  if (selectedTemplate.value && sideDraftDirty.value)
+    applySideDraft()
   try {
     current.updatedAt = Date.now()
     await tabletopDbService.savePack(current)
@@ -290,6 +387,23 @@ function addPalette() {
   }
   current.palettes.push(palette)
   select('palette', palette.id)
+}
+
+function addPaletteValue() {
+  const palette = selectedPalette.value
+  if (!palette)
+    return
+  const key = newPaletteKey.value.trim()
+  if (!key || key in palette.values)
+    return
+  palette.values[key] = '#ffffff'
+  newPaletteKey.value = ''
+}
+
+function removePaletteValue(key: string) {
+  const palette = selectedPalette.value
+  if (palette)
+    delete palette.values[key]
 }
 
 function removeTemplate() {
@@ -684,6 +798,100 @@ onMounted(async () => {
           </p>
         </div>
 
+        <div class="section-block">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_template_appearance') }}</span>
+            <div class="side-tabs">
+              <button
+                type="button"
+                class="ghost-btn"
+                :class="{ 'primary-btn': sideTab === 'front' }"
+                @click="selectSideTab('front')"
+              >
+                {{ t('tabletop.pack_side_front') }}
+              </button>
+              <button
+                v-if="selectedTemplate.isTwoSided"
+                type="button"
+                class="ghost-btn"
+                :class="{ 'primary-btn': sideTab === 'back' }"
+                @click="selectSideTab('back')"
+              >
+                {{ t('tabletop.pack_side_back') }}
+              </button>
+            </div>
+          </div>
+          <p class="hint">
+            {{ t('tabletop.pack_side_hint') }}
+          </p>
+          <div v-if="sideDraft" class="side-draft">
+            <div class="form-grid side-size-grid">
+              <label class="field">
+                <span>{{ t('tabletop.width_w') }}</span>
+                <input v-model.number="sideDraft.config.aspectW" type="number" min="1" max="10">
+              </label>
+              <label class="field">
+                <span>{{ t('tabletop.height_h') }}</span>
+                <input v-model.number="sideDraft.config.aspectH" type="number" min="1" max="10">
+              </label>
+              <label class="field">
+                <span>{{ t('tabletop.scale_multiplier') }}</span>
+                <input v-model.number="sideDraft.config.scale" type="number" min="1" max="8">
+              </label>
+            </div>
+            <TemplateSideEditor
+              v-if="sideTab === 'front'"
+              :side="sideDraft.config.front"
+              :aspect-w="sideDraft.config.aspectW"
+              :aspect-h="sideDraft.config.aspectH"
+            />
+            <TemplateSideEditor
+              v-else-if="sideDraft.backConfig"
+              :side="sideDraft.backConfig"
+              :aspect-w="sideDraft.config.aspectW"
+              :aspect-h="sideDraft.config.aspectH"
+            />
+            <div class="side-light">
+              <label class="check-row">
+                <input type="checkbox" :checked="sideDraft.config.light?.enabled === true" @change="toggleDraftLight">
+                {{ t('tabletop.chip_light_enabled') }}
+              </label>
+              <template v-if="sideDraft.config.light">
+                <div class="form-grid">
+                  <label class="field">
+                    <span>{{ t('tabletop.chip_light_level') }}</span>
+                    <select v-model="sideDraft.config.light.level">
+                      <option value="bright">{{ t('tabletop.chip_light_bright') }}</option>
+                      <option value="dim">{{ t('tabletop.chip_light_dim') }}</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>{{ t('tabletop.chip_light_radius') }}</span>
+                    <input v-model.number="sideDraft.config.light.radius" type="number" min="0" max="200" step="0.5">
+                  </label>
+                  <label class="field">
+                    <span>{{ t('tabletop.chip_light_intensity') }}</span>
+                    <input v-model.number="sideDraft.config.light.intensity" type="number" min="0" max="100" step="1">
+                  </label>
+                  <label class="field">
+                    <span>{{ t('tabletop.chip_light_color') }}</span>
+                    <input v-model="sideDraft.config.light.color" type="color">
+                  </label>
+                </div>
+              </template>
+            </div>
+          </div>
+          <div class="side-actions">
+            <span v-if="sideDraftDirty" class="hint">{{ t('tabletop.pack_side_dirty') }}</span>
+            <button type="button" class="ghost-btn" @click="resetSideDraft">
+              {{ t('tabletop.pack_side_reset') }}
+            </button>
+            <button type="button" class="primary-btn" :disabled="!sideDraftDirty" @click="applySideDraft">
+              {{ t('tabletop.pack_side_apply') }}
+            </button>
+          </div>
+        </div>
+
         <div class="danger-row">
           <button type="button" class="ghost-btn" @click="removeTemplate">
             {{ t('tabletop.pack_template_delete') }}
@@ -801,7 +1009,16 @@ onMounted(async () => {
             <div v-for="(value, key) in selectedPalette.values" :key="key" class="palette-row">
               <code>{{ key }}</code>
               <input v-model="selectedPalette.values[key]" type="text">
+              <button type="button" class="icon-btn" @click="removePaletteValue(key)">
+                ×
+              </button>
             </div>
+          </div>
+          <div class="palette-add">
+            <input v-model="newPaletteKey" type="text" maxlength="60" :placeholder="t('tabletop.pack_palette_new_key')" @keydown.enter="addPaletteValue">
+            <button type="button" class="ghost-btn" @click="addPaletteValue">
+              {{ t('tabletop.pack_palette_add_value') }}
+            </button>
           </div>
           <p class="hint">
             {{ t('tabletop.pack_palette_hint') }}
@@ -1110,7 +1327,7 @@ onMounted(async () => {
 
 .palette-row {
   display: grid;
-  grid-template-columns: 140px 1fr;
+  grid-template-columns: 140px 1fr 28px;
   align-items: center;
   gap: 8px;
 }
@@ -1205,5 +1422,60 @@ onMounted(async () => {
 .generator-actions .hint {
   flex: 1;
   margin: 0;
+}
+
+.side-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.side-draft {
+  margin-top: 8px;
+}
+
+.side-size-grid {
+  max-width: 540px;
+}
+
+.side-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.side-actions .hint {
+  flex: 1;
+  margin: 0;
+}
+
+.side-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.side-light {
+  max-width: 760px;
+  margin-top: 12px;
+  padding: 10px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+}
+
+.side-light .check-row {
+  margin-bottom: 8px;
+}
+
+.palette-add {
+  display: flex;
+  gap: 6px;
+  max-width: 420px;
+  margin-top: 10px;
+}
+
+.palette-add input {
+  flex: 1;
 }
 </style>

@@ -60,6 +60,12 @@ export function mergeTemplateConfig(base: unknown, patch: unknown): unknown {
     if (Array.isArray(base) && isIdArray(base) && isIdArray(patch)) {
       const result = base.map(item => cloneJson(item))
       for (const item of patch) {
+        if (item.$delete === true) {
+          const index = result.findIndex(entry => entry.id === item.id)
+          if (index >= 0)
+            result.splice(index, 1)
+          continue
+        }
         const index = result.findIndex(entry => entry.id === item.id)
         if (index >= 0)
           result[index] = mergeTemplateConfig(result[index], item) as Record<string, unknown>
@@ -431,4 +437,57 @@ export function generateVariantsForDeck(
       deck.variantIds.push(variant.id)
   }
   return added
+}
+
+function isDeepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b))
+    return true
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((item, index) => isDeepEqual(item, b[index]))
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keys = Object.keys(a)
+    return keys.length === Object.keys(b).length && keys.every(key => key in b && isDeepEqual(a[key], b[key]))
+  }
+  return false
+}
+
+/**
+ * Минимальный патч для template.config: изменённые скаляры/объекты и штампы по id.
+ * Удалённые элементы массивов с id кодируются как { id, $delete: true }.
+ */
+export function diffTemplatePatch(base: unknown, next: unknown): unknown | undefined {
+  if (isDeepEqual(base, next))
+    return undefined
+  if (Array.isArray(base) && Array.isArray(next) && isIdArray(base) && (isIdArray(next) || next.length === 0)) {
+    const patch: unknown[] = []
+    for (const old of base) {
+      if (!next.some(item => item.id === old.id))
+        patch.push({ id: old.id, $delete: true })
+    }
+    for (const item of next) {
+      const old = base.find(entry => entry.id === item.id)
+      if (!old) {
+        patch.push(cloneJson(item))
+        continue
+      }
+      const diff = diffTemplatePatch(old, item)
+      if (diff !== undefined)
+        patch.push({ ...(diff as Record<string, unknown>), id: item.id })
+    }
+    return patch.length > 0
+      ? patch
+      : undefined
+  }
+  if (isPlainObject(base) && isPlainObject(next)) {
+    const result: Record<string, unknown> = {}
+    for (const key of Object.keys(next)) {
+      const diff = diffTemplatePatch(base[key], next[key])
+      if (diff !== undefined)
+        result[key] = diff
+    }
+    return Object.keys(result).length > 0
+      ? result
+      : undefined
+  }
+  return cloneJson(next)
 }

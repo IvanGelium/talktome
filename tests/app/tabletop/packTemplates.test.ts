@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  diffTemplatePatch,
   generateVariantsForDeck,
   getPackSpawnableTemplates,
+  mergeTemplateConfig,
   resolveDeck,
   resolvePackTemplateForSpawn,
+  resolveTemplate,
   resolveVariant,
 } from '@/features/tabletop/model/packTemplates'
 import { buildReferencePokerPack, REFERENCE_POKER_PACK_ID } from '@/features/tabletop/model/referencePoker'
@@ -103,5 +106,53 @@ describe('pack V2 templates and variants', () => {
       paletteId: 'vintage',
     })).toBe(0)
     expect(pack.decks.find(deck => deck.id === 'test-deck')!.variantIds).toHaveLength(3)
+  })
+
+  it('builds a minimal diff for a side edit and keeps inherited variables intact', () => {
+    const pack = buildReferencePokerPack()
+    const base = resolveTemplate(pack, 'poker-card-heart', { paletteId: 'classic' })!
+    const draft = JSON.parse(JSON.stringify(base)) as typeof base
+    draft.config.front.stamps.find(stamp => stamp.id === 'center-suit')!.scale = 0.7
+    draft.config.front.stamps.find(stamp => stamp.id === 'center-suit')!.rotation = 5
+    const view = (resolved: typeof base) => ({
+      aspectW: resolved.config.aspectW,
+      aspectH: resolved.config.aspectH,
+      scale: resolved.config.scale,
+      front: resolved.config.front,
+      ...(resolved.backConfig
+        ? { back: resolved.backConfig }
+        : {}),
+    })
+    const diff = diffTemplatePatch(view(base), view(draft)) as Record<string, unknown>
+    expect(diff).toEqual({
+      front: {
+        stamps: [
+          { id: 'center-suit', scale: 0.7, rotation: 5 },
+        ],
+      },
+    })
+
+    const template = pack.templates.find(item => item.id === 'poker-card-heart')!
+    template.config = mergeTemplateConfig(template.config, diff) as typeof template.config
+    const after = resolveTemplate(pack, 'poker-card-heart', { paletteId: 'classic' })!
+    expect(after.config.front.stamps.find(stamp => stamp.id === 'center-suit')!.scale).toBe(0.7)
+    expect(after.config.front.stamps.find(stamp => stamp.id === 'center-suit')!.shapeId).toBe('heart')
+    // Переменная цвета и наследование рубашки не были затёрты диффом.
+    const vintage = resolveTemplate(pack, 'poker-card-heart', { paletteId: 'vintage' })!
+    expect(vintage.config.front.base.primaryColor).toBe('#f4ead5')
+  })
+
+  it('encodes stamp deletion in a diff without replacing the whole staged list', () => {
+    const pack = buildReferencePokerPack()
+    const base = resolveTemplate(pack, 'poker-card-heart', { paletteId: 'classic' })!
+    const draft = JSON.parse(JSON.stringify(base)) as typeof base
+    draft.config.front.stamps = draft.config.front.stamps.filter(stamp => stamp.id !== 'corner-bottom-right')
+    const diff = diffTemplatePatch({ front: base.config.front }, { front: draft.config.front }) as Record<string, unknown>
+    expect(JSON.stringify(diff)).toContain('$delete')
+    const template = pack.templates.find(item => item.id === 'poker-card-heart')!
+    template.config = mergeTemplateConfig(template.config, diff) as typeof template.config
+    const after = resolveTemplate(pack, 'poker-card-heart', { paletteId: 'classic' })!
+    expect(after.config.front.stamps.some(stamp => stamp.id === 'corner-bottom-right')).toBe(false)
+    expect(after.config.front.stamps.find(stamp => stamp.id === 'center-suit')!.shapeId).toBe('heart')
   })
 })
