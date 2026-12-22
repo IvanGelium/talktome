@@ -3,25 +3,32 @@ import { describe, expect, it } from 'vitest'
 import { buildAddableEntities, filterAddableEntities } from '@/features/tabletop/model/addEntitiesCatalog'
 
 const pack = {
+  schemaVersion: 2,
   id: 'pack-1',
   name: 'Pack One',
+  meta: { locale: null, tags: [] },
   fieldTemplates: [
     { id: 'field-a', name: 'Steppe', patternType: 'tile' },
   ],
-  chips: [
+  templates: [
     {
       id: 'card-a',
       name: 'Ace',
       entityType: 'card',
       kind: 'coin',
+      config: {},
     },
     {
       id: 'chip-a',
       name: 'Token',
       entityType: 'chip',
       kind: 'token',
+      config: {},
     },
   ],
+  variants: [],
+  decks: [],
+  palettes: [],
 } as unknown as TabletopGamepack
 
 describe('addable entities catalog', () => {

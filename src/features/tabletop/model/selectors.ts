@@ -18,25 +18,18 @@ export function canGroupSelectedIntoStack(
 ): boolean {
   if (!session || selectedIds.length < 2)
     return false
-
-  const counts = new Map<string, number>()
   const seen = new Set<string>()
+  let count = 0
   for (const id of selectedIds) {
     if (seen.has(id))
       continue
     seen.add(id)
-    const chip = session.chips.find(item => item.instanceId === id)
-    const stack = chip
-      ? undefined
-      : session.stacks.find(item => item.instanceId === id)
-    const kind = chip?.kind ?? stack?.kind
-    if (!kind)
-      continue
-    counts.set(kind, (counts.get(kind) ?? 0) + 1)
+    const exists = session.chips.some(item => item.instanceId === id)
+      || session.stacks.some(item => item.instanceId === id)
+    if (exists)
+      count++
   }
-  return [
-    ...counts.values(),
-  ].some(count => count >= 2)
+  return count >= 2
 }
 
 export function canMergeSelectedWithChip(
@@ -44,10 +37,9 @@ export function canMergeSelectedWithChip(
   selectedIds: readonly string[],
   targetChip: PlacedChip,
 ): boolean {
-  if (!session || !targetChip.kind || selectedIds.length === 0)
+  if (!session || selectedIds.length === 0)
     return false
-
-  return hasSelectedKindMatch(session, selectedIds, targetChip.kind, targetChip.instanceId)
+  return hasSelectedMergeTarget(session, selectedIds, targetChip.instanceId)
 }
 
 export function canMergeSelectedIntoStack(
@@ -55,30 +47,21 @@ export function canMergeSelectedIntoStack(
   selectedIds: readonly string[],
   targetStack: PlacedStack,
 ): boolean {
-  if (!session || !targetStack.kind || selectedIds.length === 0)
+  if (!session || selectedIds.length === 0)
     return false
-
-  return hasSelectedKindMatch(session, selectedIds, targetStack.kind, targetStack.instanceId)
+  return hasSelectedMergeTarget(session, selectedIds, targetStack.instanceId)
 }
 
-function hasSelectedKindMatch(
+function hasSelectedMergeTarget(
   session: TabletopSession,
   selectedIds: readonly string[],
-  kind: string,
   targetId: string,
 ): boolean {
   for (const id of selectedIds) {
     if (id === targetId)
       continue
-
-    const chip = session.chips.find(item => item.instanceId === id)
-    if (chip && chip.kind === kind)
-      return true
-
-    const stack = session.stacks.find(item => item.instanceId === id)
-    if (stack && stack.kind === kind)
+    if (session.chips.some(item => item.instanceId === id) || session.stacks.some(item => item.instanceId === id))
       return true
   }
-
   return false
 }

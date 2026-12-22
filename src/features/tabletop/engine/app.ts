@@ -30,6 +30,7 @@ import { createEmptyFrameSide, DEFAULT_FRAME_TEXT_STYLE, FRAME_DEFAULT_COLOR, FR
 import { createPlacedChipFromHand, getCarriedChipIds, getHandItem } from '@/features/tabletop/model/handActions'
 import { pickHeroChipFields } from '@/features/tabletop/model/heroChips'
 import { hasAnimatedLighting, LIGHT_FLICKER_REFRESH_MS, normalizeLightingConfig } from '@/features/tabletop/model/lighting'
+import { resolvePackTemplateForSpawn } from '@/features/tabletop/model/packTemplates'
 import { getPlayerSlot, getPlayerSlotById, normalizePlayerTokenLayout, PLAYER_TOKEN_HALF_SIZE } from '@/features/tabletop/model/playerSlots'
 import {
   canGroupSelectedIntoStack,
@@ -2179,7 +2180,7 @@ class TabletopApplication {
     }
 
     for (const pc of pack.sceneChips ?? []) {
-      const tpl = pack.chips.find(c => c.id === pc.templateId)
+      const tpl = resolvePackTemplateForSpawn(pack, pc.templateId)
       const hw = tpl
         ? (tpl.config.aspectW * tpl.config.scale) * 0.5
         : 0.5
@@ -2266,13 +2267,10 @@ class TabletopApplication {
     let maxStackZ = session.stacks.reduce((max, s) => Math.max(max, s.zIndex), -1)
 
     for (const pc of pack.sceneChips ?? []) {
-      const tpl = pack.chips.find(c => c.id === pc.templateId)
+      const tpl = resolvePackTemplateForSpawn(pack, pc.templateId)
       if (!tpl)
         continue
       maxChipZ += 1
-      const backTpl = tpl.flippable && tpl.backId
-        ? pack.chipBacks.find(b => b.id === tpl.backId)
-        : undefined
       const chipObj: PlacedChip = {
         instanceId: crypto.randomUUID(),
         packInstanceId,
@@ -2280,10 +2278,10 @@ class TabletopApplication {
         entityType: tpl.entityType ?? 'chip',
         kind: tpl.kind,
         config: JSON.parse(JSON.stringify(tpl.config)),
-        backConfig: backTpl
-          ? JSON.parse(JSON.stringify(backTpl.visual))
+        backConfig: tpl.backConfig
+          ? JSON.parse(JSON.stringify(tpl.backConfig))
           : undefined,
-        flippable: tpl.flippable,
+        flippable: tpl.isTwoSided,
         canTakeToHand: tpl.canTakeToHand,
         recommendedHandSize: tpl.recommendedHandSize,
         isFlipped: pc.isFlipped ?? false,
@@ -2424,13 +2422,10 @@ class TabletopApplication {
 
   async spawnSingleChipFromPack(pack: TabletopGamepack, templateId: string): Promise<boolean> {
     const session = this.state.session
-    const template = pack.chips.find(item => item.id === templateId)
+    const template = resolvePackTemplateForSpawn(pack, templateId)
     if (!session || !template)
       return false
     const packInstanceId = crypto.randomUUID()
-    const backTpl = template.flippable && template.backId
-      ? pack.chipBacks.find(item => item.id === template.backId)
-      : undefined
     const chip: PlacedChip = {
       instanceId: crypto.randomUUID(),
       packInstanceId,
@@ -2438,10 +2433,10 @@ class TabletopApplication {
       entityType: template.entityType ?? 'chip',
       kind: template.kind,
       config: JSON.parse(JSON.stringify(template.config)),
-      backConfig: backTpl
-        ? JSON.parse(JSON.stringify(backTpl.visual))
+      backConfig: template.backConfig
+        ? JSON.parse(JSON.stringify(template.backConfig))
         : undefined,
-      flippable: template.flippable,
+      flippable: template.isTwoSided,
       isFlipped: false,
       worldPos: { x: this.camera.x, y: this.camera.y },
       rotation: 0,

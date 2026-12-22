@@ -1,5 +1,6 @@
 import type { GamepackChipTemplate, TabletopGamepack, Vec2 } from '@/features/tabletop/types/gamepack'
 import type { ChipStackItem, PlacedChip, PlacedStack, TabletopSession } from '@/features/tabletop/types/session'
+import { resolvePackTemplateForSpawn } from '@/features/tabletop/model/packTemplates'
 import { getPlayerSlot } from '@/features/tabletop/model/playerSlots'
 
 function cloneJson<T>(obj: T): T {
@@ -91,16 +92,11 @@ export function joinTeam(session: TabletopSession, peerId: string, targetTeamId:
 
 export function spawnChipFromTemplate(
   session: TabletopSession,
-  pack: TabletopGamepack,
   template: GamepackChipTemplate,
   worldPos: Vec2,
   options?: { teamId?: string | null, gmOnly?: boolean, isFlipped?: boolean, rotation?: number, packInstanceId?: string },
 ): PlacedChip {
   const maxZ = session.chips.reduce((max, c) => Math.max(max, c.zIndex), -1)
-  const backTemplate = template.flippable && template.backId
-    ? pack.chipBacks.find(b => b.id === template.backId)
-    : undefined
-
   const chip: PlacedChip = {
     instanceId: crypto.randomUUID(),
     packInstanceId: options?.packInstanceId ?? '',
@@ -108,10 +104,10 @@ export function spawnChipFromTemplate(
     entityType: template.entityType ?? 'chip',
     kind: template.kind,
     config: cloneJson(template.config),
-    backConfig: backTemplate
-      ? cloneJson(backTemplate.visual)
+    backConfig: template.backConfig
+      ? cloneJson(template.backConfig)
       : undefined,
-    flippable: template.flippable,
+    flippable: template.isTwoSided,
     canTakeToHand: template.canTakeToHand,
     recommendedHandSize: template.recommendedHandSize,
     isFlipped: options?.isFlipped ?? false,
@@ -180,7 +176,7 @@ export function spawnPackScene(
 
   // 3. Выкладываем фишки с привязкой к созданным командам
   for (const pc of pack.sceneChips ?? []) {
-    const cTpl = pack.chips.find(c => c.id === pc.templateId)
+    const cTpl = resolvePackTemplateForSpawn(pack, pc.templateId)
     if (!cTpl)
       continue
     const assignedTeamId = pc.teamId
@@ -188,7 +184,6 @@ export function spawnPackScene(
       : null
     spawnChipFromTemplate(
       session,
-      pack,
       cTpl,
       {
         x: anchorWorldPos.x + pc.worldPos.x,

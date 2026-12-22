@@ -303,7 +303,7 @@ export interface PlacedStack {
   instanceId: string
   name: string
   entityType: EntityCategory
-  kind: string // общий идентификатор группы, по которому сущности объединяются в стопку
+  kind: string // семантический тип стопки; не ограничивает смешивание разных kind
   worldPos: Vec2 // координаты центра стопки на столе
   aspectW: number // ширина в юнитах (наследуется от элементов стопки)
   aspectH: number // высота в юнитах

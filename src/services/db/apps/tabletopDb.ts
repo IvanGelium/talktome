@@ -5,7 +5,7 @@ import { openDB } from 'idb'
 import { toRaw } from 'vue'
 
 const DB_NAME = 'tabletop-db-v1'
-const DB_VERSION = 1
+const DB_VERSION = 2
 
 interface TabletopDb extends DBSchema {
   gamepacks: {
@@ -29,7 +29,10 @@ class TabletopDbService {
 
   private initTabletopDb(): Promise<IDBPDatabase<TabletopDb>> {
     return openDB<TabletopDb>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
+      upgrade(db, oldVersion) {
+        // V2 паков несовместим с прежней плоской схемой: старые паки удаляем без миграции.
+        if (oldVersion < 2 && db.objectStoreNames.contains('gamepacks'))
+          db.deleteObjectStore('gamepacks')
         if (!db.objectStoreNames.contains('gamepacks')) {
           const packStore = db.createObjectStore('gamepacks', { keyPath: 'id' })
           packStore.createIndex('by-updated', 'updatedAt')

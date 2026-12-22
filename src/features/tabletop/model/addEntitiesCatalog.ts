@@ -1,5 +1,6 @@
 import type { TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import type { AddedEntityKind } from '@/features/tabletop/types/session'
+import { getPackSpawnableTemplates } from '@/features/tabletop/model/packTemplates'
 
 export interface AddableEntity {
   key: string
@@ -45,8 +46,8 @@ export function buildAddableEntities(packs: readonly TabletopGamepack[]): Addabl
         searchText: searchable(template.name, template.patternType, pack.name),
       })
     }
-    for (const template of pack.chips ?? []) {
-      const kind = template.entityType ?? 'chip'
+    for (const template of getPackSpawnableTemplates(pack)) {
+      const kind = template.entityType
       result.push({
         key: `item:${pack.id}:${template.id}`,
         kind,

@@ -12,8 +12,8 @@ import { useToast } from '@/composables/useToast'
 import { useCallStore } from '@/features/call/store'
 import { DRAWING_MAX_LAYERS_LIMIT, MAX_DRAWING_BRUSH_SIZE, MIN_DRAWING_BRUSH_SIZE } from '@/features/drawing/model/drawing'
 import { TtApp } from '@/features/tabletop/engine/app'
-import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
 import { isTypingTarget } from '@/features/tabletop/engine/hotkeys'
+import { ensureReferenceGamepacks } from '@/features/tabletop/engine/referencePacks'
 import { dungeonEditor } from '@/features/tabletop/model/dungeonEditor'
 import { DEFAULT_SHADOW_SAMPLES, LIGHT_FLICKER_OPTIONS, SHADOW_SAMPLES_MAX, SHADOW_SAMPLES_MIN } from '@/features/tabletop/model/lighting'
 import { notifyTabletopSessionReloaded } from '@/features/tabletop/net/session'
@@ -166,7 +166,7 @@ onMounted(async () => {
   TtApp.onLocalAvatarClick = openOwnAvatarVoiceChanger
   TtApp.setViewportElement(viewportRef.value)
   dungeonOverlayFrame = requestAnimationFrame(drawDungeonOverlayFrame)
-  await ensureDefaultGamepacks()
+  await ensureReferenceGamepacks()
   if (canvasRef.value) {
     TtApp.mount(canvasRef.value)
   }

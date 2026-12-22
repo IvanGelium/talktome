@@ -1,1020 +1,1045 @@
 <script setup vapor lang="ts">
-import type { DiceDieType, DiceGroup, DiceRollPreset } from '@/features/tabletop/types/dice'
-import type { FieldPatternType, TabletopGamepack } from '@/features/tabletop/types/gamepack'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import AppIcon from '@/components/ui/AppIcon.vue'
-import UiButton from '@/components/ui/UiButton.vue'
-import UiDialog from '@/components/ui/UiDialog.vue'
-import UiSelect from '@/components/ui/UiSelect.vue'
-import UiSlider from '@/components/ui/UiSlider.vue'
-import UiToggle from '@/components/ui/UiToggle.vue'
-import { createDefaultBackTemplate, createDefaultChipTemplate } from '@/features/tabletop/engine/chipsDefaults.ts'
-import { ensureDefaultGamepacks } from '@/features/tabletop/engine/defaultPacks'
-import { PackEditorApp } from '@/features/tabletop/engine/packEditor'
-import { createDicePreset } from '@/features/tabletop/model/diceActions'
-import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
+import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
+import type { ChipTemplateDef, GamepackDeck, GamepackPalette, TabletopGamepack } from '@/features/tabletop/types/gamepack'
+import { computed, onMounted, ref } from 'vue'
+import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
+import { createDefaultSideConfig } from '@/features/tabletop/engine/chipsDefaults'
+import { ensureReferenceGamepacks } from '@/features/tabletop/engine/referencePacks'
+import { createEmptyGamepack } from '@/features/tabletop/model/packFactory'
+import { getSortedDeckVariants, getTemplateChain, isLocalizedPackValue, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
-import { mediaDbService } from '@/services/db/mediaDb'
-import ChipEditorPanel from './ChipEditorPanel.vue'
 
-type EditorTab = 'scene' | 'chips' | 'backs' | 'dice'
+type SelectionKind = 'pack' | 'template' | 'deck' | 'palette'
 
-const activeTab = ref<EditorTab>('scene')
-const selectedChipTplId = ref<string | null>(null)
-const selectedBackTplId = ref<string | null>(null)
-const chipToSpawnId = ref<string>('')
-const selectedDicePresetId = ref<string | null>(null)
 const packs = ref<TabletopGamepack[]>([])
-const selectedPackId = ref<string>('')
-const deleteConfirmOpen = ref(false)
-const pendingDeletePackId = ref('')
+const pack = ref<TabletopGamepack | null>(null)
+const selectedPackId = ref('')
+const selection = ref<{ kind: SelectionKind, id?: string }>({ kind: 'pack' })
+const confirmMessage = ref<string | null>(null)
+let confirmCallback: (() => void | Promise<void>) | null = null
 
-const canvasRef = ref<HTMLCanvasElement | null>(null)
-const fileInputRef = ref<HTMLInputElement | null>(null)
+const selectedTemplate = computed(() => selection.value.kind === 'template' && pack.value
+  ? pack.value.templates.find(item => item.id === selection.value.id) ?? null
+  : null)
+const selectedDeck = computed(() => selection.value.kind === 'deck' && pack.value
+  ? pack.value.decks.find(item => item.id === selection.value.id) ?? null
+  : null)
+const selectedPalette = computed(() => selection.value.kind === 'palette' && pack.value
+  ? pack.value.palettes.find(item => item.id === selection.value.id) ?? null
+  : null)
 
-const patternOptions = computed(() => [
-  {
-    label: t('tabletop.stretch'),
-    value: 'stretch',
-  },
-  {
-    label: t('tabletop.tile'),
-    value: 'tile',
-  },
-  {
-    label: t('tabletop.cover'),
-    value: 'cover',
-  },
-])
+const localeOptions = computed(() => localeState.locales.map(item => ({ value: item.locale, label: item.name })))
 
-// Выбранное поле на сцене + его шаблон из библиотеки пака
-const selectedSceneField = computed(() => {
-  const { pack, selectedSceneFieldId } = PackEditorApp.state
-  if (!pack || !selectedSceneFieldId)
-    return null
-  return pack.sceneFields.find(f => f.instanceId === selectedSceneFieldId) ?? null
-})
-
-const selectedFieldTemplate = computed(() => {
-  const { pack } = PackEditorApp.state
-  if (!pack || !selectedSceneField.value)
-    return null
-  return pack.fieldTemplates.find(t => t.id === selectedSceneField.value!.templateId) ?? null
-})
-
-// Выбранная фишка на сцене
-const selectedSceneChip = computed(() => {
-  const { pack, selectedSceneChipId } = PackEditorApp.state
-  if (!pack || !selectedSceneChipId)
-    return null
-  return pack.sceneChips.find(c => c.instanceId === selectedSceneChipId) ?? null
-})
-
-const teamOptions = computed(() => {
-  const teams = PackEditorApp.state.pack?.teams ?? []
-  return [
-    {
-      label: t('tabletop.general_without_command'),
-      value: '',
-    },
-    ...teams.map(t => ({ label: t.name, value: t.id })),
-  ]
-})
-
-const chipTemplateOptions = computed(() => {
-  const chips = PackEditorApp.state.pack?.chips ?? []
-  return chips.map(c => ({ label: c.name, value: c.id }))
-})
-
-const packOptions = computed(() => packs.value.map(pack => ({
-  label: `${pack.name || t('tabletop.untitled')}${pack.updatedAt
-    ? ` · ${new Date(pack.updatedAt).toLocaleDateString(localeState.current)}`
-    : ''}`,
-  value: pack.id,
-})))
-
-const dicePresets = computed(() => PackEditorApp.state.pack?.dicePresets ?? [])
-
-const selectedDicePreset = computed(() => dicePresets.value
-  .find(preset => preset.id === selectedDicePresetId.value) ?? null)
-
-const selectedChipTpl = computed({
-  get: () => PackEditorApp.state.pack?.chips.find(c => c.id === selectedChipTplId.value) ?? null,
-  set: () => {},
-})
-
-const selectedBackTpl = computed({
-  get: () => PackEditorApp.state.pack?.chipBacks.find(b => b.id === selectedBackTplId.value) ?? null,
-  set: () => {},
-})
-
-watch(activeTab, (tab) => {
-  if (tab === 'scene') {
-    setTimeout(() => {
-      if (canvasRef.value)
-        PackEditorApp.mount(canvasRef.value)
-    }, 0)
+interface TemplateRow { template: ChipTemplateDef, depth: number }
+const templateRows = computed<TemplateRow[]>(() => {
+  const list = pack.value?.templates ?? []
+  const rows: TemplateRow[] = []
+  const seen = new Set<string>()
+  const walk = (parentId: string | null, depth: number) => {
+    for (const template of list.filter(item => (item.parentId ?? null) === parentId)) {
+      if (seen.has(template.id))
+        continue
+      seen.add(template.id)
+      rows.push({ template, depth })
+      walk(template.id, depth + 1)
+    }
   }
-  else {
-    PackEditorApp.unmount()
+  walk(null, 0)
+  for (const template of list) {
+    if (!seen.has(template.id))
+      rows.push({ template, depth: 0 })
   }
+  return rows
 })
+
+function svgFor(config: ChipSideConfig, aspectW: number, aspectH: number): string {
+  try {
+    return buildChipSideSvg(config, aspectW, aspectH, false)
+  }
+  catch {
+    return ''
+  }
+}
+
+const templatePreviews = computed<Record<string, string>>(() => {
+  const current = pack.value
+  if (!current)
+    return {}
+  const result: Record<string, string> = {}
+  for (const template of current.templates) {
+    const resolved = resolveTemplate(current, template.id, { paletteId: current.palettes[0]?.id })
+    if (resolved)
+      result[template.id] = svgFor(resolved.config.front, resolved.config.aspectW, resolved.config.aspectH)
+  }
+  return result
+})
+
+const deckVariantRows = computed(() => {
+  const current = pack.value
+  const deck = selectedDeck.value
+  if (!current || !deck)
+    return []
+  const sorted = getSortedDeckVariants(current, deck.id)
+  return sorted.map((variant) => {
+    const resolved = resolveVariant(current, variant.id, { paletteId: deck.paletteId })
+    return {
+      variant,
+      valuesText: Object.entries(variant.values).map(([key, value]) => `${key}: ${selectLocalizedText(value, current.meta.locale ?? undefined)}`).join(', '),
+      preview: resolved
+        ? svgFor(resolved.config.front, resolved.config.aspectW, resolved.config.aspectH)
+        : '',
+    }
+  })
+})
+
+const templatePreview = computed(() => {
+  const current = pack.value
+  const template = selectedTemplate.value
+  if (!current || !template)
+    return ''
+  return templatePreviews.value[template.id] ?? ''
+})
+
+const parentOptions = computed(() => {
+  const current = pack.value
+  const template = selectedTemplate.value
+  if (!current || !template)
+    return []
+  return current.templates.filter((candidate) => {
+    if (candidate.id === template.id)
+      return false
+    return !getTemplateChain(current, candidate.id).some(item => item.id === template.id)
+  })
+})
+
+function renderError(error: unknown) {
+  console.error('[PackEditorV2]', error)
+}
 
 async function refreshPackList() {
   packs.value = (await tabletopDbService.getAllPacks())
+    .filter(item => item.schemaVersion === 2)
     .sort((a, b) => b.updatedAt - a.updatedAt)
-  selectedPackId.value = PackEditorApp.state.pack?.id ?? ''
 }
 
-function resetEditorSelection() {
-  selectedChipTplId.value = null
-  selectedBackTplId.value = null
-  selectedDicePresetId.value = null
-  chipToSpawnId.value = ''
-}
-
-function handleNewPack() {
-  PackEditorApp.openNew()
-  selectedPackId.value = PackEditorApp.state.pack?.id ?? ''
-  resetEditorSelection()
-  activeTab.value = 'scene'
-}
-
-function openPackById(id: string) {
-  const pack = packs.value.find(item => item.id === id)
-  if (!pack)
+function loadPackById(id: string) {
+  const found = packs.value.find(item => item.id === id)
+  if (!found)
     return
-  PackEditorApp.openExisting(pack)
-  selectedPackId.value = pack.id
-  resetEditorSelection()
-  activeTab.value = 'scene'
+  pack.value = JSON.parse(JSON.stringify(found)) as TabletopGamepack
+  selectedPackId.value = found.id
+  selection.value = { kind: 'pack' }
 }
 
-async function handleSavePack() {
-  await PackEditorApp.saveCurrentPack()
-  await refreshPackList()
+function newPack() {
+  const created = createEmptyGamepack()
+  created.name = t('tabletop.new_game_pack')
+  pack.value = created
+  selectedPackId.value = ''
+  selection.value = { kind: 'pack' }
 }
 
-function requestDeletePack() {
-  const pack = PackEditorApp.state.pack
-  if (!pack)
+function select(kind: SelectionKind, id?: string) {
+  selection.value = {
+    kind,
+    ...(id
+      ? { id }
+      : {}),
+  }
+}
+
+function selectPackById() {
+  if (selectedPackId.value)
+    loadPackById(selectedPackId.value)
+}
+
+async function savePack() {
+  const current = pack.value
+  if (!current)
     return
-  pendingDeletePackId.value = pack.id
-  deleteConfirmOpen.value = true
+  try {
+    current.updatedAt = Date.now()
+    await tabletopDbService.savePack(current)
+    await refreshPackList()
+    const saved = packs.value.find(item => item.id === current.id)
+    if (saved)
+      pack.value = JSON.parse(JSON.stringify(saved)) as TabletopGamepack
+    selectedPackId.value = current.id
+  }
+  catch (error) {
+    renderError(error)
+  }
 }
 
-async function confirmDeletePack() {
-  const id = pendingDeletePackId.value
-  deleteConfirmOpen.value = false
-  pendingDeletePackId.value = ''
-  if (!id)
+function requestConfirmation(message: string, callback: () => void | Promise<void>) {
+  confirmMessage.value = message
+  confirmCallback = callback
+}
+
+function cancelConfirmation() {
+  confirmMessage.value = null
+  confirmCallback = null
+}
+
+async function acceptConfirmation() {
+  const callback = confirmCallback
+  confirmMessage.value = null
+  confirmCallback = null
+  if (callback)
+    await callback()
+}
+
+function deletePack() {
+  const current = pack.value
+  if (!current)
     return
-  await tabletopDbService.deletePack(id)
-  await refreshPackList()
-  resetEditorSelection()
-  if (packs.value[0])
-    openPackById(packs.value[0].id)
+  requestConfirmation(`${t('tabletop.delete_the_game_set')} ${current.name || t('tabletop.untitled')}?`, async () => {
+    try {
+      await tabletopDbService.deletePack(current.id)
+      await refreshPackList()
+      if (packs.value[0])
+        loadPackById(packs.value[0].id)
+      else
+        newPack()
+    }
+    catch (error) {
+      renderError(error)
+    }
+  })
+}
+
+function addTemplate(parentId?: string) {
+  const current = pack.value
+  if (!current)
+    return
+  const front = createDefaultSideConfig('circle')
+  const template: ChipTemplateDef = {
+    id: crypto.randomUUID(),
+    name: t('tabletop.pack_template_new_name'),
+    entityType: 'chip',
+    kind: 'chip',
+    isTwoSided: false,
+    canTakeToHand: true,
+    recommendedHandSize: 6,
+    config: parentId
+      ? {}
+      : {
+          aspectW: 1,
+          aspectH: 1,
+          scale: 1,
+          front,
+        },
+    ...(parentId
+      ? { parentId }
+      : {}),
+    variables: [],
+  }
+  current.templates.push(template)
+  select('template', template.id)
+}
+
+function addDeck() {
+  const current = pack.value
+  if (!current)
+    return
+  const deck: GamepackDeck = {
+    id: crypto.randomUUID(),
+    name: t('tabletop.pack_new_deck'),
+    variantIds: [],
+  }
+  current.decks.push(deck)
+  select('deck', deck.id)
+}
+
+function addPalette() {
+  const current = pack.value
+  if (!current)
+    return
+  const palette: GamepackPalette = {
+    id: crypto.randomUUID(),
+    name: t('tabletop.pack_new_palette'),
+    values: { paper: '#ffffff', ink: '#1e293b', primary: '#dc2626' },
+  }
+  current.palettes.push(palette)
+  select('palette', palette.id)
+}
+
+function removeTemplate() {
+  const current = pack.value
+  const template = selectedTemplate.value
+  if (!current || !template)
+    return
+  requestConfirmation(`${t('tabletop.delete')} «${template.name}»?`, () => {
+    const childIds = current.templates.filter(item => item.parentId === template.id).map(item => item.id)
+    current.templates = current.templates.filter(item => item.id !== template.id)
+    for (const child of current.templates) {
+      if (childIds.includes(child.id))
+        child.parentId = template.parentId
+    }
+    const removedVariants = new Set(current.variants.filter(item => item.templateId === template.id).map(item => item.id))
+    current.variants = current.variants.filter(item => !removedVariants.has(item.id))
+    for (const deck of current.decks)
+      deck.variantIds = deck.variantIds.filter(id => !removedVariants.has(id))
+    select('pack')
+  })
+}
+
+function onParentChange(event: Event) {
+  const template = selectedTemplate.value
+  if (!template)
+    return
+  const value = (event.target as HTMLSelectElement).value
+  if (value)
+    template.parentId = value
   else
-    handleNewPack()
+    delete template.parentId
+}
+
+function onLocaleChange(event: Event) {
+  if (!pack.value)
+    return
+  const value = (event.target as HTMLSelectElement).value
+  pack.value.meta.locale = value || null
+}
+
+function onPlayersChange(field: 'min' | 'max', event: Event) {
+  if (!pack.value)
+    return
+  const value = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(value))
+    return
+  const players = pack.value.meta.players ?? { min: 1, max: 4 }
+  pack.value.meta.players = {
+    ...players,
+    [field]: Math.max(0, Math.min(100, Math.round(value))),
+  }
+}
+
+function onTagsChange(event: Event) {
+  if (!pack.value)
+    return
+  pack.value.meta.tags = (event.target as HTMLInputElement).value.split(',').map(tag => tag.trim()).filter(Boolean)
+}
+
+function addVariable() {
+  const template = selectedTemplate.value
+  if (!template)
+    return
+  template.variables ??= []
+  template.variables.push({ key: `var${template.variables.length + 1}`, type: 'text', defaultValue: '' })
+}
+
+function removeVariable(index: number) {
+  const template = selectedTemplate.value
+  if (!template?.variables)
+    return
+  template.variables.splice(index, 1)
+}
+
+function variableDefaultText(value: unknown): string {
+  if (isLocalizedPackValue(value))
+    return selectLocalizedText(value, localeState.current)
+  return value === undefined || value === null
+    ? ''
+    : String(value)
+}
+
+function setVariableDefault(variable: ChipTemplateDef['variables'] extends Array<infer T> | undefined ? T : never, event: Event) {
+  const text = (event.target as HTMLInputElement).value
+  if (variable.type === 'number') {
+    variable.defaultValue = Number.isFinite(Number(text))
+      ? Number(text)
+      : 0
+    return
+  }
+  if (isLocalizedPackValue(variable.defaultValue))
+    variable.defaultValue = { ...variable.defaultValue, universal: text }
+  else
+    variable.defaultValue = text
+}
+
+function deckPaletteChange(event: Event) {
+  const deck = selectedDeck.value
+  if (!deck)
+    return
+  const value = (event.target as HTMLSelectElement).value
+  if (value)
+    deck.paletteId = value
+  else
+    delete deck.paletteId
 }
 
 onMounted(async () => {
-  await ensureDefaultGamepacks()
-  await refreshPackList()
-  if (!PackEditorApp.state.pack) {
+  try {
+    await ensureReferenceGamepacks()
+    await refreshPackList()
     if (packs.value[0])
-      openPackById(packs.value[0].id)
+      loadPackById(packs.value[0]!.id)
     else
-      handleNewPack()
+      newPack()
   }
-  else {
-    selectedPackId.value = PackEditorApp.state.pack.id
-  }
-  if (canvasRef.value && activeTab.value === 'scene') {
-    PackEditorApp.mount(canvasRef.value)
+  catch (error) {
+    renderError(error)
   }
 })
-
-onUnmounted(() => {
-  PackEditorApp.unmount()
-})
-
-function triggerFileUpload() {
-  fileInputRef.value?.click()
-}
-
-async function onFileSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file || !PackEditorApp.state.pack)
-    return
-
-  const bitmap = await createImageBitmap(file)
-  const aspect = bitmap.width / bitmap.height
-  bitmap.close()
-
-  const assetKey = `pack-field-${crypto.randomUUID()}`
-  const cleanName = file.name.replace(/\.[^/.]+$/, '')
-  await mediaDbService.saveAsset(assetKey, cleanName, 'app', file)
-
-  const baseWidth = 20
-  PackEditorApp.addFieldToScene(assetKey, cleanName, {
-    x: baseWidth,
-    y: Math.max(1, Math.round(baseWidth / aspect)),
-  })
-  input.value = ''
-}
-
-function updateFieldPattern(val: string) {
-  if (selectedFieldTemplate.value) {
-    selectedFieldTemplate.value.patternType = val as FieldPatternType
-  }
-}
-
-function removeSceneField(instanceId: string) {
-  if (!PackEditorApp.state.pack)
-    return
-  PackEditorApp.state.pack.sceneFields = PackEditorApp.state.pack.sceneFields.filter(
-    f => f.instanceId !== instanceId,
-  )
-  if (PackEditorApp.state.selectedSceneFieldId === instanceId) {
-    PackEditorApp.state.selectedSceneFieldId = null
-  }
-}
-
-function handleSpawnChipToScene() {
-  const targetId = chipToSpawnId.value || PackEditorApp.state.pack?.chips[0]?.id
-  if (!targetId)
-    return
-  PackEditorApp.addChipToScene(targetId)
-}
-
-function removeSceneChip(instanceId: string) {
-  if (!PackEditorApp.state.pack)
-    return
-  PackEditorApp.state.pack.sceneChips = PackEditorApp.state.pack.sceneChips.filter(
-    c => c.instanceId !== instanceId,
-  )
-  if (PackEditorApp.state.selectedSceneChipId === instanceId) {
-    PackEditorApp.state.selectedSceneChipId = null
-  }
-}
-
-function getChipNameByTplId(tplId: string): string {
-  return PackEditorApp.state.pack?.chips.find(c => c.id === tplId)?.name ?? t('tabletop.chip')
-}
-
-function getFieldNameByTplId(tplId: string): string {
-  return PackEditorApp.state.pack?.fieldTemplates.find(f => f.id === tplId)?.name ?? t('tabletop.field')
-}
-
-function removeTeam(teamId: string) {
-  if (!PackEditorApp.state.pack)
-    return
-  PackEditorApp.state.pack.teams = PackEditorApp.state.pack.teams.filter(t => t.id !== teamId)
-}
-
-function handleAddChipTpl() {
-  if (!PackEditorApp.state.pack)
-    return
-  const chip = createDefaultChipTemplate(t('tabletop.chip_number', { number: (PackEditorApp.state.pack.chips.length + 1) }))
-  PackEditorApp.state.pack.chips.push(chip)
-  selectedChipTplId.value = chip.id
-}
-
-function handleRemoveChipTpl(id: string) {
-  if (!PackEditorApp.state.pack)
-    return
-  PackEditorApp.state.pack.chips = PackEditorApp.state.pack.chips.filter(c => c.id !== id)
-  if (selectedChipTplId.value === id)
-    selectedChipTplId.value = null
-}
-
-function handleAddBackTpl() {
-  if (!PackEditorApp.state.pack)
-    return
-  const back = createDefaultBackTemplate(t('tabletop.back_number', { number: (PackEditorApp.state.pack.chipBacks.length + 1) }))
-  PackEditorApp.state.pack.chipBacks.push(back)
-  selectedBackTplId.value = back.id
-}
-
-function handleRemoveBackTpl(id: string) {
-  if (!PackEditorApp.state.pack)
-    return
-  PackEditorApp.state.pack.chipBacks = PackEditorApp.state.pack.chipBacks.filter(b => b.id !== id)
-  if (selectedBackTplId.value === id)
-    selectedBackTplId.value = null
-}
-
-function setRestrictToTeams(value: boolean) {
-  if (PackEditorApp.state.pack)
-    PackEditorApp.state.pack.restrictToTeams = value
-}
-
-function formatDiceFormula(groups: DiceGroup[], modifier = 0): string {
-  const base = groups.map(group => `${group.count}d${group.die}`).join(' + ') || '0'
-  if (!modifier)
-    return base
-  return modifier > 0
-    ? `${base} + ${modifier}`
-    : `${base} - ${Math.abs(modifier)}`
-}
-
-function handleAddDicePreset() {
-  const pack = PackEditorApp.state.pack
-  if (!pack)
-    return
-  pack.dicePresets ??= []
-  const preset = createDicePreset(t('tabletop.preset_number', { number: (pack.dicePresets.length + 1) }), [
-    { count: 1, die: 6 },
-  ], 0)
-  pack.dicePresets.push(preset)
-  selectedDicePresetId.value = preset.id
-}
-
-function removeDicePreset(id: string) {
-  const pack = PackEditorApp.state.pack
-  if (!pack)
-    return
-  pack.dicePresets = (pack.dicePresets ?? []).filter(preset => preset.id !== id)
-  if (selectedDicePresetId.value === id)
-    selectedDicePresetId.value = null
-}
-
-function addDieToPreset(preset: DiceRollPreset, die: DiceDieType) {
-  const group = preset.groups.find(item => item.die === die)
-  if (group)
-    group.count += 1
-  else
-    preset.groups.push({ count: 1, die })
-}
-
-function removeDiceGroup(preset: DiceRollPreset, index: number) {
-  preset.groups.splice(index, 1)
-}
-
-function selectDicePreset(preset: DiceRollPreset) {
-  selectedDicePresetId.value = preset.id
-  if (activeTab.value !== 'dice')
-    activeTab.value = 'dice'
-}
 </script>
 
 <template>
-  <div class="editor-layout">
-    <aside v-if="PackEditorApp.state.pack" class="editor-sidebar">
-      <!-- Библиотека сохранённых паков -->
-      <div class="sidebar-section">
-        <div class="section-header">
-          <span class="section-title">{{ t('tabletop.my_packs') }}</span>
-          <UiButton theme="tabletop" class="icon-button" :title="t('tabletop.new_pack')" @click="handleNewPack">
-            <AppIcon name="plus" />
-          </UiButton>
-        </div>
-        <div class="pack-picker-row">
-          <UiSelect
-            :model-value="selectedPackId"
-            theme="tabletop"
-            :options="packOptions"
-            :placeholder="t('tabletop.select_pack')"
-            @update:model-value="(value: string | number) => openPackById(String(value))"
-          />
-          <UiButton theme="tabletop" :title="t('tabletop.delete_selected_pack')" @click="requestDeletePack">
-            ×
-          </UiButton>
-        </div>
+  <div class="pack-editor">
+    <aside class="pack-sidebar">
+      <div class="pack-sidebar__head">
+        <span class="section-title">{{ t('tabletop.gamepack') }}</span>
+        <button type="button" class="icon-btn" :title="t('tabletop.new_pack')" @click="newPack">
+          +
+        </button>
       </div>
-
-      <!-- Шапка: название и сохранение -->
-      <div class="sidebar-section">
-        <div class="section-header">
-          <span class="section-title">{{ t('tabletop.gamepack') }}</span>
-          <UiButton theme="tabletop" @click="handleSavePack">
-            {{ t('tabletop.save') }}
-          </UiButton>
-        </div>
-        <input
-          v-model="PackEditorApp.state.pack.name"
-          type="text"
-          class="text-input"
-          :placeholder="t('tabletop.pack_name')"
-        >
-        <input
-          v-model="PackEditorApp.state.pack.description"
-          type="text"
-          class="text-input"
-          :placeholder="t('tabletop.brief_description')"
-        >
-        <UiToggle
-          theme="tabletop"
-          :label="t('tabletop.only_for_pack_commands')"
-          :description="t('tabletop.players_outside_of_teams_will_not_be_able_to_interact_with_the')"
-          :model-value="Boolean(PackEditorApp.state.pack.restrictToTeams)"
-          @update:model-value="setRestrictToTeams"
-        />
-      </div>
-
-      <!-- Вкладки редактора -->
-      <div class="tabs-bar">
-        <button class="tab-btn" :class="{ active: activeTab === 'scene' }" @click="activeTab = 'scene'">
-          {{ t('tabletop.scene') }}
+      <select class="pack-select" :value="selectedPackId" @change="selectedPackId = ($event.target as HTMLSelectElement).value; selectPackById()">
+        <option value="">
+          {{ t('tabletop.select_pack') }}
+        </option>
+        <option v-for="item in packs" :key="item.id" :value="item.id">
+          {{ item.name || t('tabletop.untitled') }}
+        </option>
+      </select>
+      <div v-if="pack" class="pack-actions">
+        <button type="button" class="primary-btn" @click="savePack">
+          {{ t('tabletop.save') }}
         </button>
-        <button class="tab-btn" :class="{ active: activeTab === 'chips' }" @click="activeTab = 'chips'">
-          {{ t('tabletop.chips') }}{{ PackEditorApp.state.pack.chips.length }})
-        </button>
-        <button class="tab-btn" :class="{ active: activeTab === 'backs' }" @click="activeTab = 'backs'">
-          {{ t('tabletop.card_backs') }}{{ PackEditorApp.state.pack.chipBacks.length }})
-        </button>
-        <button class="tab-btn" :class="{ active: activeTab === 'dice' }" @click="activeTab = 'dice'">
-          {{ t('tabletop.dice_2') }}{{ dicePresets.length }})
+        <button type="button" class="ghost-btn" @click="deletePack">
+          {{ t('tabletop.delete') }}
         </button>
       </div>
 
-      <!-- ВКЛАДКА 1: СЦЕНА ПАКА (Команды, поля, расстановка фишек) -->
-      <template v-if="activeTab === 'scene'">
-        <!-- Команды пака -->
-        <div class="sidebar-section">
-          <div class="section-header">
-            <span class="section-title">{{ t('tabletop.teams') }}{{ PackEditorApp.state.pack.teams.length }})</span>
-            <UiButton theme="tabletop" class="icon-button" @click="PackEditorApp.addTeam()">
-              <AppIcon name="plus" />
-            </UiButton>
-          </div>
+      <nav v-if="pack" class="explorer">
+        <button type="button" class="explorer__node" :class="{ active: selection.kind === 'pack' }" @click="select('pack')">
+          {{ t('tabletop.pack_overview') }}
+        </button>
 
-          <div v-if="PackEditorApp.state.pack.teams.length > 0" class="items-list">
-            <div v-for="team in PackEditorApp.state.pack.teams" :key="team.id" class="team-row">
-              <input v-model="team.color" type="color" class="color-picker">
-              <input v-model="team.name" type="text" class="text-input">
-              <UiToggle v-model="team.canDraw" theme="tabletop" :title="t('tabletop.the_team_can_draw')" />
-              <button class="delete-btn" @click="removeTeam(team.id)">
-                ×
-              </button>
-            </div>
+        <div class="explorer__section">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_templates') }} · {{ pack.templates.length }}</span>
+            <button type="button" class="icon-btn" :title="t('tabletop.pack_template_add')" @click="addTemplate()">
+              +
+            </button>
           </div>
+          <button
+            v-for="row in templateRows"
+            :key="row.template.id"
+            type="button"
+            class="explorer__node explorer__template"
+            :class="{ active: selection.kind === 'template' && selection.id === row.template.id }"
+            :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
+            @click="select('template', row.template.id)"
+          >
+            <span class="micro-preview" v-html="templatePreviews[row.template.id]" />
+            <span class="explorer__name">{{ row.template.name || '—' }}</span>
+            <span v-if="row.template.isTwoSided" class="badge">2</span>
+          </button>
+          <p v-if="pack.templates.length === 0" class="explorer__empty">
+            {{ t('tabletop.pack_templates_empty') }}
+          </p>
         </div>
 
-        <!-- Поля на сцене -->
-        <div class="sidebar-section">
-          <div class="section-header">
-            <span class="section-title">{{ t('tabletop.stage_fields') }}{{ PackEditorApp.state.pack.sceneFields.length }})</span>
-            <UiButton theme="tabletop" class="icon-button" @click="triggerFileUpload">
-              <AppIcon name="plus" />
-            </UiButton>
-            <input ref="fileInputRef" type="file" accept="image/*" class="hidden-input" @change="onFileSelected">
+        <div class="explorer__section">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_decks') }} · {{ pack.decks.length }}</span>
+            <button type="button" class="icon-btn" :title="t('tabletop.pack_deck_add')" @click="addDeck">+</button>
           </div>
-
-          <div class="items-list">
-            <div
-              v-for="pf in PackEditorApp.state.pack.sceneFields"
-              :key="pf.instanceId"
-              class="list-item-row"
-              :class="{ active: pf.instanceId === PackEditorApp.state.selectedSceneFieldId }"
-              @click="PackEditorApp.state.selectedSceneFieldId = pf.instanceId; PackEditorApp.state.selectedSceneChipId = null"
-            >
-              <span class="item-name">{{ getFieldNameByTplId(pf.templateId) }}</span>
-              <button class="delete-btn" @click.stop="removeSceneField(pf.instanceId)">
-                ×
-              </button>
-            </div>
-          </div>
-
-          <!-- Настройки выбранного поля -->
-          <div v-if="selectedSceneField && selectedFieldTemplate" class="sub-box">
-            <UiSelect
-              theme="tabletop"
-              :model-value="selectedFieldTemplate.patternType"
-              :options="patternOptions"
-              @update:model-value="updateFieldPattern"
-            />
-            <div class="grid-2">
-              <label class="control-group">
-                <span class="control-label">X: {{ selectedSceneField.worldPos.x }}</span>
-                <input v-model.number="selectedSceneField.worldPos.x" type="number" step="0.5" class="num-input">
-              </label>
-              <label class="control-group">
-                <span class="control-label">Y: {{ selectedSceneField.worldPos.y }}</span>
-                <input v-model.number="selectedSceneField.worldPos.y" type="number" step="0.5" class="num-input">
-              </label>
-            </div>
-            <div class="grid-2">
-              <label class="control-group">
-                <span class="control-label">{{ t('tabletop.width') }}</span>
-                <input v-model.number="selectedSceneField.size.x" type="number" min="1" class="num-input">
-              </label>
-              <label class="control-group">
-                <span class="control-label">{{ t('tabletop.height') }}</span>
-                <input v-model.number="selectedSceneField.size.y" type="number" min="1" class="num-input">
-              </label>
-            </div>
-
-            <div class="grid-2">
-              <label class="control-group">
-                <span class="control-label">{{ t('tabletop.rotation') }}</span>
-                <input v-model.number="selectedSceneField.rotation" type="number" step="15" class="num-input">
-              </label>
-              <label class="control-group">
-                <span class="control-label">{{ t('tabletop.z_layer') }}</span>
-                <input v-model.number="selectedSceneField.zIndex" type="number" class="num-input">
-              </label>
-            </div>
-          </div>
+          <button
+            v-for="deck in pack.decks"
+            :key="deck.id"
+            type="button"
+            class="explorer__node"
+            :class="{ active: selection.kind === 'deck' && selection.id === deck.id }"
+            @click="select('deck', deck.id)"
+          >
+            <span class="explorer__name">{{ deck.name }}</span>
+            <span class="badge">{{ deck.variantIds.length }}</span>
+          </button>
+          <p v-if="pack.decks.length === 0" class="explorer__empty">
+            {{ t('tabletop.pack_decks_empty') }}
+          </p>
         </div>
 
-        <!-- Фишки на сцене -->
-        <div class="sidebar-section">
-          <span class="section-title">{{ t('tabletop.chips_on_stage') }}{{ PackEditorApp.state.pack.sceneChips.length }})</span>
-
-          <div v-if="chipTemplateOptions.length > 0" class="spawn-row">
-            <UiSelect v-model="chipToSpawnId" theme="tabletop" :options="chipTemplateOptions" :placeholder="t('tabletop.select_a_chip')" />
-            <UiButton theme="tabletop" class="icon-button" @click="handleSpawnChipToScene">
-              <AppIcon name="plus" />
-            </UiButton>
+        <div class="explorer__section">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_palettes') }} · {{ pack.palettes.length }}</span>
+            <button type="button" class="icon-btn" :title="t('tabletop.pack_palette_add')" @click="addPalette">+</button>
           </div>
-
-          <!-- Настройки выбранной на сцене фишки -->
-          <div v-if="selectedSceneChip" class="sub-box">
-            <div class="section-header">
-              <span class="control-label">{{ getChipNameByTplId(selectedSceneChip.templateId) }}</span>
-              <button class="delete-btn" @click="removeSceneChip(selectedSceneChip.instanceId)">
-                ×
-              </button>
-            </div>
-
-            <div class="grid-2">
-              <label class="control-group">
-                <span class="control-label">{{ t('tabletop.x_units') }}</span>
-                <input v-model.number="selectedSceneChip.worldPos.x" type="number" step="0.5" class="num-input">
-              </label>
-              <label class="control-group">
-                <span class="control-label">{{ t('tabletop.y_units') }}</span>
-                <input v-model.number="selectedSceneChip.worldPos.y" type="number" step="0.5" class="num-input">
-              </label>
-            </div>
-
-            <div class="control-group">
-              <span class="control-label">{{ t('tabletop.rotation_2') }} {{ selectedSceneChip.rotation }}°</span>
-              <UiSlider v-model="selectedSceneChip.rotation" theme="tabletop" :min="0" :max="360" :step="15" />
-            </div>
-
-            <div class="control-group">
-              <span class="control-label">{{ t('tabletop.owner_s_team') }}</span>
-              <UiSelect
-                theme="tabletop"
-                :model-value="selectedSceneChip.teamId ?? ''"
-                :options="teamOptions"
-                @update:model-value="(v: string) => (selectedSceneChip!.teamId = v || undefined)"
-              />
-            </div>
-
-            <div class="row-between">
-              <span class="control-label">{{ t('tabletop.starting_upside_down') }}</span>
-              <UiToggle v-model="selectedSceneChip.isFlipped" theme="tabletop" />
-            </div>
-
-            <div class="row-between">
-              <span class="control-label">{{ t('tabletop.gm_only_2') }}</span>
-              <UiToggle v-model="selectedSceneChip.gmOnly" theme="tabletop" />
-            </div>
-          </div>
+          <button
+            v-for="palette in pack.palettes"
+            :key="palette.id"
+            type="button"
+            class="explorer__node"
+            :class="{ active: selection.kind === 'palette' && selection.id === palette.id }"
+            @click="select('palette', palette.id)"
+          >
+            <span class="explorer__name">{{ palette.name }}</span>
+          </button>
         </div>
-      </template>
-
-      <!-- ВКЛАДКА 2: БИБЛИОТЕКА ФИШЕК -->
-      <template v-else-if="activeTab === 'chips'">
-        <div class="sidebar-section">
-          <div class="section-header">
-            <span class="section-title">{{ t('tabletop.chip_templates') }}</span>
-            <UiButton theme="tabletop" class="icon-button" @click="handleAddChipTpl">
-              <AppIcon name="plus" />
-            </UiButton>
-          </div>
-
-          <div class="items-list">
-            <div
-              v-for="ch in PackEditorApp.state.pack.chips"
-              :key="ch.id"
-              class="list-item-row"
-              :class="{ active: ch.id === selectedChipTplId }"
-              @click="selectedChipTplId = ch.id"
-            >
-              <span class="item-name">{{ ch.name }}</span>
-              <button class="delete-btn" @click.stop="handleRemoveChipTpl(ch.id)">
-                ×
-              </button>
-            </div>
-          </div>
-        </div>
-      </template>
-
-      <!-- ВКЛАДКА 3: БИБЛИОТЕКА РУБАШЕК -->
-      <template v-else-if="activeTab === 'backs'">
-        <div class="sidebar-section">
-          <div class="section-header">
-            <span class="section-title">{{ t('tabletop.card_back_templates') }}</span>
-            <UiButton theme="tabletop" class="icon-button" @click="handleAddBackTpl">
-              <AppIcon name="plus" />
-            </UiButton>
-          </div>
-
-          <div class="items-list">
-            <div
-              v-for="bk in PackEditorApp.state.pack.chipBacks"
-              :key="bk.id"
-              class="list-item-row"
-              :class="{ active: bk.id === selectedBackTplId }"
-              @click="selectedBackTplId = bk.id"
-            >
-              <span class="item-name">{{ bk.name }} ({{ bk.aspectW }}×{{ bk.aspectH }})</span>
-              <button class="delete-btn" @click.stop="handleRemoveBackTpl(bk.id)">
-                ×
-              </button>
-            </div>
-          </div>
-        </div>
-      </template>
-
-      <!-- ВКЛАДКА 4: ПРЕСЕТЫ КУБИКОВ -->
-      <template v-else-if="activeTab === 'dice'">
-        <div class="sidebar-section">
-          <div class="section-header">
-            <span class="section-title">{{ t('tabletop.dice_presets') }}{{ dicePresets.length }})</span>
-            <UiButton theme="tabletop" class="icon-button" :title="t('tabletop.new_preset')" @click="handleAddDicePreset">
-              <AppIcon name="plus" />
-            </UiButton>
-          </div>
-          <div v-if="dicePresets.length > 0" class="items-list">
-            <div
-              v-for="preset in dicePresets"
-              :key="preset.id"
-              class="list-item-row"
-              :class="{ active: preset.id === selectedDicePresetId }"
-              @click="selectDicePreset(preset)"
-            >
-              <span class="item-name">{{ preset.name }}</span>
-              <button class="delete-btn" @click.stop="removeDicePreset(preset.id)">
-                ×
-              </button>
-            </div>
-          </div>
-          <div v-else class="empty-stage dice-empty">
-            {{ t('tabletop.add_a_preset_so_players_can_roll_it_on_the_table') }}
-          </div>
-
-          <div v-if="selectedDicePreset" class="sub-box">
-            <label class="control-group">
-              <span class="control-label">{{ t('tabletop.title') }}</span>
-              <input v-model="selectedDicePreset.name" type="text" class="text-input">
-            </label>
-            <label class="control-group">
-              <span class="control-label">{{ t('tabletop.modifier') }}</span>
-              <input v-model.number="selectedDicePreset.modifier" type="number" class="num-input">
-            </label>
-            <div v-if="selectedDicePreset.groups.length > 0" class="dice-groups">
-              <div v-for="(group, index) in selectedDicePreset.groups" :key="`${group.die}:${index}`" class="dice-group-row">
-                <input v-model.number="group.count" type="number" min="1" max="20" class="num-input">
-                <span>d{{ group.die }}</span>
-                <button class="delete-btn" :title="t('tabletop.remove_die')" @click="removeDiceGroup(selectedDicePreset, index)">
-                  ×
-                </button>
-              </div>
-            </div>
-            <div class="dice-add-grid">
-              <button
-                v-for="die in STANDARD_DICE_TYPES"
-                :key="String(die)"
-                type="button"
-                class="die-btn"
-                @click="addDieToPreset(selectedDicePreset, die)"
-              >
-                +d{{ die }}
-              </button>
-            </div>
-            <div class="control-label">
-              {{ t('tabletop.formula') }} {{ formatDiceFormula(selectedDicePreset.groups, selectedDicePreset.modifier ?? 0) }}
-            </div>
-          </div>
-        </div>
-      </template>
+      </nav>
     </aside>
 
-    <!-- Правая рабочая область -->
-    <main class="editor-viewport">
-      <canvas v-if="activeTab === 'scene'" ref="canvasRef" class="editor-canvas" />
-
-      <ChipEditorPanel
-        v-else-if="activeTab === 'chips' && selectedChipTpl"
-        v-model:chip="selectedChipTpl"
-        mode="chip"
-        :available-backs="PackEditorApp.state.pack?.chipBacks"
-      />
-
-      <ChipEditorPanel
-        v-else-if="activeTab === 'backs' && selectedBackTpl"
-        v-model:back="selectedBackTpl"
-        mode="back"
-      />
-
-      <div v-else-if="activeTab === 'dice'" class="dice-preview-stage">
-        <div v-if="dicePresets.length === 0" class="empty-stage">
-          {{ t('tabletop.no_dice_presets') }}
-        </div>
-        <template v-else>
-          <div v-for="preset in dicePresets" :key="preset.id" class="dice-preview-card">
-            <strong>{{ preset.name }}</strong>
-            <span>{{ formatDiceFormula(preset.groups, preset.modifier ?? 0) }}</span>
+    <main v-if="pack" class="pack-content">
+      <template v-if="selection.kind === 'pack'">
+        <h1 class="content-title">
+          {{ t('tabletop.pack_overview') }}
+        </h1>
+        <div class="form-grid">
+          <label class="field">
+            <span>{{ t('tabletop.pack_name') }}</span>
+            <input v-model="pack.name" type="text" maxlength="120">
+          </label>
+          <label class="field">
+            <span>{{ t('tabletop.pack_version') }}</span>
+            <input v-model="pack.version" type="text" maxlength="40">
+          </label>
+          <label class="field field--wide">
+            <span>{{ t('tabletop.description') }}</span>
+            <textarea v-model="pack.description" rows="3" />
+          </label>
+          <label class="field">
+            <span>{{ t('tabletop.pack_locale') }}</span>
+            <select :value="pack.meta.locale ?? ''" @change="onLocaleChange">
+              <option value="">{{ t('tabletop.pack_locale_none') }}</option>
+              <option v-for="option in localeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </label>
+          <div class="field-pair">
+            <label class="field">
+              <span>{{ t('tabletop.pack_players_min') }}</span>
+              <input type="number" min="0" max="100" :value="pack.meta.players?.min ?? ''" @change="onPlayersChange('min', $event)">
+            </label>
+            <label class="field">
+              <span>{{ t('tabletop.pack_players_max') }}</span>
+              <input type="number" min="0" max="100" :value="pack.meta.players?.max ?? ''" @change="onPlayersChange('max', $event)">
+            </label>
           </div>
-        </template>
-      </div>
-      <div v-else class="empty-stage">
-        {{ t('tabletop.select_or_create_an_element_on_the_left') }}
-      </div>
-    </main>
-    <UiDialog
-      v-model="deleteConfirmOpen"
-      theme="tabletop"
-      :title="t('tabletop.delete_the_game_set')"
-    >
-      <div class="delete-pack-confirm">
-        <p>
-          {{ t('tabletop.delete_2') }}{{ PackEditorApp.state.pack?.name || t('tabletop.untitled') }}{{ t('tabletop.this_action_cannot_be_undone') }}
+          <label class="field">
+            <span>{{ t('tabletop.pack_tags') }}</span>
+            <input type="text" :value="pack.meta.tags.join(', ')" @change="onTagsChange">
+          </label>
+          <label class="field">
+            <span>{{ t('tabletop.pack_max_active_players') }}</span>
+            <input v-model.number="pack.maxActivePlayers" type="number" min="1" max="100">
+          </label>
+        </div>
+        <div class="stat-row">
+          <span>{{ t('tabletop.pack_templates') }}: {{ pack.templates.length }}</span>
+          <span>{{ t('tabletop.pack_variants') }}: {{ pack.variants.length }}</span>
+          <span>{{ t('tabletop.pack_decks') }}: {{ pack.decks.length }}</span>
+          <span>{{ t('tabletop.pack_palettes') }}: {{ pack.palettes.length }}</span>
+        </div>
+        <p class="hint">
+          {{ t('tabletop.pack_unsaved_hint') }}
         </p>
-        <div class="delete-pack-confirm__actions">
-          <UiButton theme="tabletop" @click="deleteConfirmOpen = false">
-            {{ t('settings.footer.cancel') }}
-          </UiButton>
-          <UiButton theme="tabletop" variant="primary" @click="confirmDeletePack">
+      </template>
+
+      <template v-else-if="selection.kind === 'template' && selectedTemplate">
+        <div class="node-head">
+          <div class="big-preview" v-html="templatePreview" />
+          <div class="node-head__text">
+            <h1 class="content-title">
+              {{ selectedTemplate.name || '—' }}
+            </h1>
+            <p class="hint">
+              {{ t('tabletop.pack_template_hint') }}
+            </p>
+          </div>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span>{{ t('tabletop.title') }}</span>
+            <input v-model="selectedTemplate.name" type="text" maxlength="120">
+          </label>
+          <label class="field">
+            <span>{{ t('tabletop.pack_template_kind') }}</span>
+            <input v-model="selectedTemplate.kind" type="text" maxlength="80">
+          </label>
+          <label class="field">
+            <span>{{ t('tabletop.pack_template_parent') }}</span>
+            <select :value="selectedTemplate.parentId ?? ''" @change="onParentChange">
+              <option value="">{{ t('tabletop.pack_template_no_parent') }}</option>
+              <option v-for="candidate in parentOptions" :key="candidate.id" :value="candidate.id">{{ candidate.name }}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>{{ t('tabletop.pack_template_entity_type') }}</span>
+            <select v-model="selectedTemplate.entityType">
+              <option value="chip">{{ t('tabletop.chip') }}</option>
+              <option value="card">{{ t('tabletop.card') }}</option>
+            </select>
+          </label>
+          <div class="check-row">
+            <label><input v-model="selectedTemplate.abstract" type="checkbox"> {{ t('tabletop.pack_template_abstract') }}</label>
+            <label><input v-model="selectedTemplate.isTwoSided" type="checkbox"> {{ t('tabletop.pack_template_two_sided') }}</label>
+            <label><input v-model="selectedTemplate.canTakeToHand" type="checkbox"> {{ t('tabletop.pack_template_can_take') }}</label>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_template_variables') }}</span>
+            <button type="button" class="ghost-btn" @click="addVariable">
+              + {{ t('tabletop.pack_variable_add') }}
+            </button>
+          </div>
+          <div v-if="selectedTemplate.variables?.length" class="variable-table">
+            <div class="variable-row variable-row--head">
+              <span>{{ t('tabletop.pack_variable_key') }}</span>
+              <span>{{ t('tabletop.pack_variable_type') }}</span>
+              <span>{{ t('tabletop.pack_variable_default') }}</span>
+              <span />
+            </div>
+            <div v-for="(variable, index) in selectedTemplate.variables" :key="index" class="variable-row">
+              <input v-model="variable.key" type="text" maxlength="60">
+              <select v-model="variable.type">
+                <option value="text">
+                  {{ t('tabletop.pack_variable_text') }}
+                </option>
+                <option value="color">
+                  {{ t('tabletop.pack_variable_color') }}
+                </option>
+                <option value="number">
+                  {{ t('tabletop.pack_variable_number') }}
+                </option>
+              </select>
+              <input type="text" :value="variableDefaultText(variable.defaultValue)" @change="setVariableDefault(variable, $event)">
+              <button type="button" class="icon-btn" @click="removeVariable(index)">
+                ×
+              </button>
+            </div>
+          </div>
+          <p v-else class="hint">
+            {{ t('tabletop.pack_template_variables_empty') }}
+          </p>
+        </div>
+
+        <div class="danger-row">
+          <button type="button" class="ghost-btn" @click="removeTemplate">
+            {{ t('tabletop.pack_template_delete') }}
+          </button>
+        </div>
+      </template>
+
+      <template v-else-if="selection.kind === 'deck' && selectedDeck">
+        <h1 class="content-title">
+          {{ selectedDeck.name }}
+        </h1>
+        <div class="form-grid">
+          <label class="field">
+            <span>{{ t('tabletop.title') }}</span>
+            <input v-model="selectedDeck.name" type="text" maxlength="120">
+          </label>
+          <label class="field">
+            <span>{{ t('tabletop.pack_deck_palette') }}</span>
+            <select :value="selectedDeck.paletteId ?? ''" @change="deckPaletteChange">
+              <option value="">{{ t('tabletop.pack_deck_none') }}</option>
+              <option v-for="palette in pack.palettes" :key="palette.id" :value="palette.id">{{ palette.name }}</option>
+            </select>
+          </label>
+        </div>
+        <div class="section-block">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_deck_variants') }} · {{ deckVariantRows.length }}</span>
+          </div>
+          <div class="variant-table">
+            <div class="variant-row variant-row--head">
+              <span>{{ t('tabletop.pack_variant_preview') }}</span>
+              <span>{{ t('tabletop.pack_deck_sort') }}</span>
+              <span>{{ t('tabletop.title') }}</span>
+              <span>{{ t('tabletop.pack_deck_values') }}</span>
+            </div>
+            <div v-for="row in deckVariantRows" :key="row.variant.id" class="variant-row">
+              <span class="micro-preview micro-preview--row" v-html="row.preview" />
+              <input v-model.number="row.variant.sortOrder" type="number" step="1">
+              <input v-model="row.variant.name" type="text" maxlength="120">
+              <span class="variant-values">{{ row.valuesText }}</span>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="selection.kind === 'palette' && selectedPalette">
+        <h1 class="content-title">
+          {{ selectedPalette.name }}
+        </h1>
+        <div class="form-grid">
+          <label class="field">
+            <span>{{ t('tabletop.title') }}</span>
+            <input v-model="selectedPalette.name" type="text" maxlength="120">
+          </label>
+        </div>
+        <div class="section-block">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_palette_values') }}</span>
+          </div>
+          <div class="palette-table">
+            <div v-for="(value, key) in selectedPalette.values" :key="key" class="palette-row">
+              <code>{{ key }}</code>
+              <input v-model="selectedPalette.values[key]" type="text">
+            </div>
+          </div>
+          <p class="hint">
+            {{ t('tabletop.pack_palette_hint') }}
+          </p>
+        </div>
+      </template>
+
+      <template v-else>
+        <p class="hint">
+          {{ t('tabletop.pack_select_node_hint') }}
+        </p>
+      </template>
+    </main>
+    <div v-if="confirmMessage" class="confirm-backdrop" @click.self="cancelConfirmation">
+      <div class="confirm-card">
+        <p>{{ confirmMessage }}</p>
+        <div class="confirm-actions">
+          <button type="button" class="ghost-btn" @click="cancelConfirmation">
+            {{ t('common.cancel') }}
+          </button>
+          <button type="button" class="primary-btn" @click="acceptConfirmation">
             {{ t('tabletop.delete') }}
-          </UiButton>
+          </button>
         </div>
       </div>
-    </UiDialog>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.editor-layout {
-  display: flex;
-  width: 100%;
+.pack-editor {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
   height: 100%;
-  background-color: var(--tt-bg);
+  min-height: 0;
   color: var(--tt-text);
+  background: var(--tt-bg);
 }
 
-.editor-sidebar {
-  width: 300px;
-  flex-shrink: 0;
-  background-color: var(--tt-surface);
-  border-right: 1px solid var(--tt-border);
-  padding: var(--space-md);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
+.pack-sidebar {
   overflow-y: auto;
+  padding: 16px;
+  border-right: 1px solid var(--tt-border);
 }
 
-.sidebar-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  padding-bottom: var(--space-sm);
-  border-bottom: 1px solid var(--tt-border);
-}
-
-.section-header,
-.row-between {
+.pack-sidebar__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: 8px;
 }
 
 .section-title {
-  font-size: var(--text-xs);
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--tt-text-secondary);
 }
 
-.tabs-bar {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-xs);
-  padding: var(--space-xs);
-  background-color: var(--tt-bg);
-  border-radius: var(--tt-radius-sm);
-  border: 1px solid var(--tt-border);
-}
-
-.tab-btn {
-  padding: var(--space-xs);
-  font-size: var(--text-xs);
-  color: var(--tt-text-secondary);
-  background: transparent;
-  border: none;
-  border-radius: var(--tt-radius-sm);
-  cursor: pointer;
-}
-
-.tab-btn.active {
-  background-color: var(--tt-surface);
-  color: var(--tt-accent);
-  font-weight: 600;
-  box-shadow: var(--tt-shadow-sm);
-}
-
-.text-input,
-.num-input {
+.pack-select {
   width: 100%;
-  padding: var(--space-xs) var(--space-sm);
-  font-size: var(--text-xs);
+  margin-bottom: 8px;
+}
+
+.pack-actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.icon-btn,
+.ghost-btn,
+.primary-btn {
+  padding: 3px 8px;
   color: var(--tt-text);
-  background-color: var(--tt-input);
+  font: inherit;
+  font-size: 12px;
+  background: transparent;
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-sm);
-}
-
-.items-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.pack-picker-row,
-.team-row,
-.spawn-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.color-picker {
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
-  padding: 0;
-  border: 1px solid var(--tt-border);
-  border-radius: var(--tt-radius-sm);
-  background: var(--tt-input);
   cursor: pointer;
 }
 
-.list-item-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-xs) var(--space-sm);
-  font-size: var(--text-xs);
-  border-radius: var(--tt-radius-sm);
-  border: 1px solid transparent;
-  cursor: pointer;
-}
-
-.list-item-row:hover {
-  background-color: var(--tt-surface-hover);
-}
-
-.list-item-row.active {
-  background-color: var(--tt-accent-soft);
-  color: var(--tt-accent);
+.primary-btn {
+  color: var(--tt-on-accent);
+  background: var(--tt-accent);
   border-color: var(--tt-accent);
 }
 
-.item-name {
+.explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.explorer__section {
+  margin-top: 12px;
+}
+
+.explorer__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: var(--tt-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.explorer__node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  color: var(--tt-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--tt-radius-sm);
+  cursor: pointer;
+}
+
+.explorer__node:hover,
+.explorer__node.active {
+  background: var(--tt-surface);
+  border-color: var(--tt-border);
+}
+
+.explorer__node.active {
+  border-color: var(--tt-accent);
+}
+
+.explorer__name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.delete-btn {
-  background: transparent;
-  border: none;
-  color: var(--tt-danger);
-  font-size: var(--text-md);
-  cursor: pointer;
+.explorer__empty {
+  margin: 4px 0;
+  color: var(--tt-text-muted);
+  font-size: 11px;
 }
 
-.sub-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  padding: var(--space-sm);
-  background-color: var(--tt-bg);
-  border-radius: var(--tt-radius-sm);
+.badge {
+  min-width: 16px;
+  padding: 0 4px;
+  color: var(--tt-text-muted);
+  font-size: 10px;
+  text-align: center;
+  background: var(--tt-bg);
   border: 1px solid var(--tt-border);
+  border-radius: 8px;
 }
 
-.grid-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-sm);
-}
-
-.control-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.control-label {
-  font-size: var(--text-xs);
-  color: var(--tt-text-secondary);
-}
-
-.hidden-input {
-  display: none;
-}
-
-.editor-viewport {
-  flex: 1;
-  position: relative;
+.micro-preview {
+  display: inline-flex;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
   overflow: hidden;
-  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.editor-canvas {
-  display: block;
+.micro-preview :deep(svg) {
   width: 100%;
   height: 100%;
-  cursor: grab;
 }
 
-.dice-groups {
+.pack-content {
+  overflow: auto;
+  padding: 24px 28px 48px;
+}
+
+.content-title {
+  margin: 0 0 12px;
+  font-size: 22px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 260px));
+  gap: 10px 18px;
+  margin-bottom: 16px;
+}
+
+.field {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: 4px;
+  font-size: 12px;
 }
 
-.dice-group-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  font-size: var(--text-sm);
+.field--wide {
+  grid-column: 1 / -1;
+  max-width: 538px;
 }
 
-.dice-add-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-xs);
-}
-
-.die-btn {
-  padding: var(--space-xs);
-  font-size: var(--text-xs);
+.field input,
+.field textarea,
+.field select,
+.variable-row input,
+.variable-row select,
+.variant-row input,
+.palette-row input {
+  width: 100%;
+  padding: 4px 6px;
   color: var(--tt-text);
-  background-color: var(--tt-input);
+  font: inherit;
+  font-size: 12px;
+  background: var(--tt-surface);
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-sm);
-  cursor: pointer;
 }
 
-.die-btn:hover {
-  border-color: var(--tt-accent);
-}
-
-.dice-empty {
-  min-height: 0;
-  padding: var(--space-sm);
-  text-align: center;
-}
-
-.dice-preview-stage {
+.field-pair {
   display: flex;
+  gap: 10px;
+}
+
+.field-pair .field {
   flex: 1;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: var(--space-md);
-  padding: var(--space-lg);
 }
 
-.dice-preview-card {
+.check-row {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-  min-width: 150px;
-  padding: var(--space-md);
-  background-color: var(--tt-surface);
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+
+.node-head {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 16px;
+}
+
+.big-preview {
+  display: flex;
+  width: 130px;
+  height: 130px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 130px;
+  padding: 8px;
+  background: var(--tt-surface);
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-md);
 }
 
-.delete-pack-confirm {
+.big-preview :deep(svg) {
+  width: 100%;
+  height: 100%;
+}
+
+.section-block {
+  max-width: 760px;
+  margin-top: 18px;
+}
+
+.variable-table,
+.variant-table,
+.palette-table {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: 4px;
 }
 
-.delete-pack-confirm__actions {
+.variable-row {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr 1.4fr 28px;
+  align-items: center;
+  gap: 6px;
+}
+
+.variant-row {
+  display: grid;
+  grid-template-columns: 58px 64px 1.2fr 1.6fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.variant-row--head,
+.variable-row--head {
+  color: var(--tt-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.micro-preview--row {
+  width: 24px;
+  height: 24px;
+}
+
+.variant-values {
+  color: var(--tt-text-muted);
+}
+
+.palette-row {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.palette-row code {
+  font-size: 12px;
+}
+
+.stat-row {
   display: flex;
-  justify-content: flex-end;
-  gap: var(--space-sm);
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 18px 0 8px;
+  color: var(--tt-text-secondary);
+  font-size: 13px;
 }
 
-.empty-stage {
-  flex: 1;
+.hint {
+  max-width: 700px;
+  margin: 8px 0;
+  color: var(--tt-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.danger-row {
+  margin-top: 24px;
+}
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: var(--text-sm);
-  color: var(--tt-text-muted);
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.confirm-card {
+  width: min(360px, 90vw);
+  padding: 16px;
+  background: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
 }
 </style>

@@ -840,3 +840,60 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   едва светлее тумана; тёмные стены памяти — 0.12.
 - Инструмент «Круг»: `TtApp.getDungeonDragBox()` + `drawDungeonCirclePreview` в overlay —
   пунктирная окружность по факту снапа, заливка по режиму, центр и подпись радиуса.
+
+## 12. Редактор паков V2: шаблоны → варианты → колоды
+
+### Модель (`types/gamepack.ts`, `model/packTemplates.ts`)
+- `TabletopGamepack.schemaVersion = 2`, без миграции: `DB_VERSION = 2` в `tabletopDb.ts`,
+  upgrade удаляет старый `gamepacks` store (сессии остаются), после чего сидинг создаёт новый эталон.
+- Новые поля пака: `meta { locale: string|null; players?: {min,max}|null; tags: string[] }`,
+  `templates: ChipTemplateDef[]`, `variants: CardVariant[]`, `decks: GamepackDeck[]`,
+  `palettes: GamepackPalette[]`. Старые `chips`/`chipBacks`/`flippable` в шаблоне удалены.
+- `ChipTemplateDef`: `parentId?`, обязательный `kind`, `entityType`, `isTwoSided`, `canTakeToHand`,
+  `recommendedHandSize`, `abstract`, `config: ChipTemplateConfigPatch` (sparse override, включая
+  `front`/`back`), `variables: PackVariableDef[]` (key/type/defaultValue).
+- `CardVariant`: `templateId`, `values: Record<key, string|number|boolean|LocalizedPackValue>`,
+  `sortOrder: number`, `paletteId?`, `name?`, `overrides?`.
+- `LocalizedPackValue { universal?, byLocale?: Record<locale,string> }` — подстановки по локали;
+  `selectLocalizedText` (override → universal → любой).
+- `packTemplates.ts`: `getTemplateChain`, `mergeTemplateConfig` (объекты глубоко, массивы с id
+  (штампы) мержатся по id), `resolveTemplate(pack, id, {values,paletteId,locale,overrides})`,
+  `resolveVariant`, `resolveDeck`, `getSortedDeckVariants`, `resolvePackTemplateForSpawn`,
+  `getPackSpawnableTemplates` (неабстрактные шаблоны + все варианты), `hasPackChipTemplate`.
+  Переменные: defaults → палитра → значения варианта; строки `$token` и `{{var}}` резолвятся
+  (включая цепочки токенов и локализованные значения).
+- `GamepackChipTemplate` теперь resolved-объект (`isTwoSided`, `backConfig`, `config`, `kind`,
+  `templateId`, `variantId`, `variableValues`). Рантайм (app.ts/sessionActions.ts/addEntitiesCatalog)
+  переведён с `pack.chips.find`/`pack.chipBacks` на `resolvePackTemplateForSpawn`; рубашка берётся
+  из `backConfig`; `flippable` в PlacedChip всё ещё есть, но = `isTwoSided` (при false переворот запрещён).
+- `selectors.ts` и `stackActions.ts`: снято ограничение `kind === kind` — в стопку можно класть
+  любые фишки; `kind` стал обязательным у шаблонов (в рантайме — через resolved).
+
+### Сидинг и эталонный покер (`model/referencePoker.ts`, `engine/referencePacks.ts`)
+- Удалены `defaultPacks.ts`, `contextPacks.ts`, старые шахматы/го/ханнаби и т.д.
+- `ensureReferenceGamepacks` (вызывается в tabletopStage вместо ensureDefaultGamepacks) создаёт
+  сукно в mediaDb и пак `reference-poker-v2`, если его нет.
+- Пак: 8 шаблонов: `poker-card` (abstract, 2×3, 2 sides, `{{rank}}`, `$suitShape`/`$suitColor`,
+  back pattern), 4 suit-шаблона (heart/club/spade/diamond, abstract), 3 фишки 5/25/100.
+- 52 `CardVariant`: id `poker-${suit}-${rank}`, rank localized (ru: В/Д/К/Т; en J/Q/K/A),
+  `sortOrder = suitIndex*100 + rankIndex+1` (2 = 1, ... A = 13), `paletteId:'classic'`.
+- Колода `poker-deck` (52 variantIds), палитры `classic`/`vintage` (paper, ink, suit colors,
+  backColor/backAccent). Смена `deck.paletteId` меняет resolve без новых вариантов
+  (runtime-спавн смотрит `variant.paletteId`, у сида classic).
+- Сцена: сукно 24×15, 52 карты рубашкой вверх в одну стопку (kind/position bucket), 6 мест × 3
+  номинала × 10 фишек. В `sceneChips.templateId` теперь может лежать id варианта.
+
+### Новый редактор (`ui/GamepackEditor.vue`, старый удалён вместе с packEditor/ChipEditorPanel)
+- Explorer: паки + добавление; дерево шаблонов с вложенностью и микропревью (SVG из
+  `buildChipSideSvg` через resolved-конфиг), колоды, палитры; создание пустых колод/палитр/шаблонов;
+  инспектор шаблона: name/kind/parent/entityType/isTwoSided/canTakeToHand/abstract, таблица
+  переменных (key/type/default), удаление с подтверждением; инспектор колоды: имя, палитра,
+  таблица вариантов с превью, sortOrder/name; инспектор палитры: key/value.
+- Метаданные пака: name/description/version/locale (из localeState.locales)/players min-max/
+  tags/maxActivePlayers; сохранение в tabletopDbService, создание/удаление пака, подтверждение.
+- i18n: новые ключи `tabletop.pack_*` в ru/en.
+- Проверено смоуком в браузере: сид, explorer, превью «Карта · Черви» (2♥), колода 52 строки.
+- Ещё НЕ сделано: UI-генератор вариантов (создание 52 из таблицы значений), полноценный
+  редактор сторон/штампов для V2-шаблонов (старый ChipEditorPanel удалён), UI локализованных
+  значений/редактор палитр с добавлением переменных, кросс-паковые ассеты, новый scene-editor,
+  общий enum 100 локалей, пресеты дайсов/сцена в новом редакторе.

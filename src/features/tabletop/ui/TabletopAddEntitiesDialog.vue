@@ -8,6 +8,7 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 import { useToast } from '@/composables/useToast'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { buildAddableEntities, filterAddableEntities } from '@/features/tabletop/model/addEntitiesCatalog'
+import { hasPackChipTemplate } from '@/features/tabletop/model/packTemplates'
 import { t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 
@@ -199,7 +200,7 @@ async function resetAddedRecord(record: SpawnedPack) {
     else if (pack.fieldTemplates.some(template => template.id === record.templateId)) {
       added = Boolean(await TtApp.spawnSingleFieldFromPack(pack, record.templateId))
     }
-    else if (pack.chips.some(template => template.id === record.templateId)) {
+    else if (hasPackChipTemplate(pack, record.templateId)) {
       added = Boolean(await TtApp.spawnSingleChipFromPack(pack, record.templateId))
     }
     if (!added) {

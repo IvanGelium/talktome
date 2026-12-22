@@ -400,13 +400,13 @@ export function planMergeSelectedIntoStack(
     if (id === targetStackId)
       continue
     const chip = session.chips.find(c => c.instanceId === id)
-    if (chip && chip.kind === target.kind) {
+    if (chip) {
       removedChipIds.push(chip.instanceId)
       incomingItems.push(chipToStackItem(chip))
       continue
     }
     const stack = session.stacks.find(s => s.instanceId === id)
-    if (stack && stack.kind === target.kind) {
+    if (stack) {
       removedStackIds.push(stack.instanceId)
       // Если подмешиваемая стопка лежала другой стороной — разворачиваем порядок её карт
       const sourceItems = stackItemsWithPack(stack)
@@ -530,14 +530,14 @@ export function planMergeSelectedWithChip(
       continue
 
     const chip = session.chips.find(c => c.instanceId === id)
-    if (chip && chip.kind === targetChip.kind) {
+    if (chip) {
       removedChipIds.push(chip.instanceId)
       items.push(chipToStackItem(chip))
       continue
     }
 
     const stack = session.stacks.find(s => s.instanceId === id)
-    if (stack && stack.kind === targetChip.kind) {
+    if (stack) {
       removedStackIds.push(stack.instanceId)
       items.push(...stackItemsWithPack(stack))
     }

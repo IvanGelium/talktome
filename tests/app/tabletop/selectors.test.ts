@@ -21,7 +21,7 @@ describe('tabletop selection selectors', () => {
     expect(canTakeAnySelectedToHand(null, ['movable'])).toBe(false)
   })
 
-  it('groups a selection when every known entity has the same kind', () => {
+  it('groups a selection of any known entities, regardless of kind', () => {
     const session = makeSession()
     session.chips.push(
       makeChip('a', { kind: 'coin' }),
@@ -32,13 +32,13 @@ describe('tabletop selection selectors', () => {
 
     expect(canGroupSelectedIntoStack(session, ['a', 'b'])).toBe(true)
     expect(canGroupSelectedIntoStack(session, ['a', 'stack'])).toBe(true)
-    expect(canGroupSelectedIntoStack(session, ['a', 'other'])).toBe(false)
+    expect(canGroupSelectedIntoStack(session, ['a', 'other'])).toBe(true)
     expect(canGroupSelectedIntoStack(session, ['a', 'b', 'other'])).toBe(true)
     expect(canGroupSelectedIntoStack(session, ['a', 'missing'])).toBe(false)
     expect(canGroupSelectedIntoStack(session, ['a'])).toBe(false)
   })
 
-  it('merges a chip only with a different selected entity of the same kind', () => {
+  it('merges a chip with any other selected entity', () => {
     const session = makeSession()
     const target = makeChip('target', { kind: 'coin' })
     session.chips.push(
@@ -49,10 +49,10 @@ describe('tabletop selection selectors', () => {
 
     expect(canMergeSelectedWithChip(session, ['same-kind'], target)).toBe(true)
     expect(canMergeSelectedWithChip(session, ['target'], target)).toBe(false)
-    expect(canMergeSelectedWithChip(session, ['other-kind'], target)).toBe(false)
+    expect(canMergeSelectedWithChip(session, ['other-kind'], target)).toBe(true)
   })
 
-  it('merges into a stack only with a different selected entity of the same kind', () => {
+  it('merges into a stack with any other selected entity', () => {
     const session = makeSession()
     const target = makeStack('target-stack', { kind: 'coin' })
     session.chips.push(
@@ -67,6 +67,6 @@ describe('tabletop selection selectors', () => {
     expect(canMergeSelectedIntoStack(session, ['same-kind'], target)).toBe(true)
     expect(canMergeSelectedIntoStack(session, ['same-kind-stack'], target)).toBe(true)
     expect(canMergeSelectedIntoStack(session, ['target-stack'], target)).toBe(false)
-    expect(canMergeSelectedIntoStack(session, ['other-kind'], target)).toBe(false)
+    expect(canMergeSelectedIntoStack(session, ['other-kind'], target)).toBe(true)
   })
 })
