@@ -374,17 +374,12 @@ export interface GenerateVariantsOptions {
 }
 
 /** Разворачивает значения-оси (строки из UI через запятую) в варианты и добавляет их в колоду. */
-export function generateVariantsForDeck(
+/** Все комбинации заполненных осей (значения через запятую/строку). Пустые оси = default. */
+export function getVariantCombinations(
   pack: TabletopGamepack,
-  deckId: string,
   templateId: string,
   axes: Record<string, string>,
-  options: GenerateVariantsOptions,
-): number {
-  const deck = pack.decks?.find(item => item.id === deckId)
-  const template = pack.templates?.find(item => item.id === templateId)
-  if (!deck || !template)
-    return 0
+): Array<Record<string, string | number>> {
   const variables = getTemplateVariables(pack, templateId)
   let combinations: Array<Record<string, string | number>> = [{}]
   for (const variable of variables) {
@@ -401,6 +396,37 @@ export function generateVariantsForDeck(
       return { ...combo, [variable.key]: normalized }
     }))
   }
+  return combinations
+}
+
+export function formatVariantName(
+  templateName: string,
+  values: Record<string, string | number | boolean>,
+  pattern: string,
+): string {
+  const valuesText = Object.values(values).map(value => String(value)).join(' — ')
+  return (pattern || '{{template}} {{values}}')
+    .replace(/\{\{\s*template\s*\}\}/g, templateName)
+    .replace(/\{\{\s*values\s*\}\}/g, valuesText)
+    .replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (match, key: string) => key in values
+      ? String(values[key])
+      : match)
+    .trim() || templateName
+}
+
+/** Разворачивает значения-оси (строки из UI через запятую) в варианты и добавляет их в колоду. */
+export function generateVariantsForDeck(
+  pack: TabletopGamepack,
+  deckId: string,
+  templateId: string,
+  axes: Record<string, string>,
+  options: GenerateVariantsOptions,
+): number {
+  const deck = pack.decks?.find(item => item.id === deckId)
+  const template = pack.templates?.find(item => item.id === templateId)
+  if (!deck || !template)
+    return 0
+  const combinations = getVariantCombinations(pack, templateId, axes)
   const start = Number.isFinite(Number(options.sortStart))
     ? Number(options.sortStart)
     : 1
@@ -412,14 +438,7 @@ export function generateVariantsForDeck(
     const existing = pack.variants.find(item => item.templateId === template.id && valueKey(item.values) === valueKey(values))
     let variant = existing
     if (!variant) {
-      const valuesText = Object.values(values).map(value => String(value)).join(' — ')
-      const name = (options.namePattern || '{{template}} {{values}}')
-        .replace(/\{\{\s*template\s*\}\}/g, template.name)
-        .replace(/\{\{\s*values\s*\}\}/g, valuesText)
-        .replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (match, key: string) => key in values
-          ? String(values[key])
-          : match)
-        .trim() || template.name
+      const name = formatVariantName(template.name, values, options.namePattern)
       variant = {
         id: crypto.randomUUID(),
         templateId: template.id,

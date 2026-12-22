@@ -9,7 +9,7 @@ import { ensureReferenceGamepacks } from '@/features/tabletop/engine/referencePa
 import { createDicePreset } from '@/features/tabletop/model/diceActions'
 import { CHIP_LIGHT_DEFAULT } from '@/features/tabletop/model/dungeon'
 import { createEmptyGamepack } from '@/features/tabletop/model/packFactory'
-import { diffTemplatePatch, generateVariantsForDeck, getSortedDeckVariants, getTemplateChain, getTemplateVariables, isLocalizedPackValue, mergeTemplateConfig, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
+import { diffTemplatePatch, formatVariantName, generateVariantsForDeck, getSortedDeckVariants, getTemplateChain, getTemplateVariables, getVariantCombinations, isLocalizedPackValue, mergeTemplateConfig, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
 import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
@@ -27,9 +27,6 @@ let confirmCallback: (() => void | Promise<void>) | null = null
 const generatorOpen = ref(false)
 const generatorTemplateId = ref('')
 const generatorAxes = ref<Record<string, string>>({})
-const generatorSortStart = ref(1)
-const generatorSortStep = ref(1)
-const generatorPaletteId = ref('')
 const generatorNamePattern = ref('{{template}} {{values}}')
 const newPaletteKey = ref('')
 
@@ -117,17 +114,24 @@ const generatorVariables = computed(() => {
   return getTemplateVariables(current, generatorTemplateId.value)
 })
 
-const generatorCombinationCount = computed(() => {
-  let count = 1
-  for (const variable of generatorVariables.value) {
-    const list = (generatorAxes.value[variable.key] ?? '')
-      .split(/[,\n]/)
-      .map(item => item.trim())
-      .filter(Boolean)
-    if (list.length > 0)
-      count *= list.length
-  }
-  return count
+const generatorCombinations = computed(() => {
+  const current = pack.value
+  if (!current || !generatorTemplateId.value)
+    return []
+  return getVariantCombinations(current, generatorTemplateId.value, generatorAxes.value)
+})
+
+const generatorCombinationCount = computed(() => generatorCombinations.value.length)
+
+const generatorSampleRows = computed(() => {
+  const current = pack.value
+  const template = current?.templates.find(item => item.id === generatorTemplateId.value)
+  if (!template)
+    return []
+  return generatorCombinations.value.slice(0, 4).map(values => ({
+    name: formatVariantName(template.name, values, generatorNamePattern.value),
+    valuesText: Object.entries(values).map(([key, value]) => `${key}: ${value}`).join(', '),
+  }))
 })
 
 const templatePreview = computed(() => {
@@ -137,6 +141,39 @@ const templatePreview = computed(() => {
     return ''
   return templatePreviews.value[template.id] ?? ''
 })
+
+const selectedTemplateResolved = computed(() => {
+  const current = pack.value
+  const template = selectedTemplate.value
+  if (!current || !template)
+    return null
+  return resolveTemplate(current, template.id, { paletteId: current.palettes[0]?.id })
+})
+
+const selectedTemplateEffectiveVariables = computed(() => {
+  const current = pack.value
+  const template = selectedTemplate.value
+  if (!current || !template)
+    return []
+  return getTemplateVariables(current, template.id)
+})
+
+const effectiveVariablesSignature = computed(() => {
+  const current = pack.value
+  const template = selectedTemplate.value
+  if (!current || !template)
+    return ''
+  return JSON.stringify(getTemplateVariables(current, template.id))
+})
+
+const firstPaletteSignature = computed(() => JSON.stringify(pack.value?.palettes[0]?.values ?? {}))
+
+function resolvedValueText(key: string): string {
+  const value = selectedTemplateResolved.value?.variableValues?.[key]
+  if (value === undefined)
+    return '—'
+  return selectLocalizedText(value, localeState.current)
+}
 
 const parentOptions = computed(() => {
   const current = pack.value
@@ -205,6 +242,15 @@ const sideDraftDirty = computed(() => {
   if (!draft)
     return false
   return JSON.stringify(templateConfigView(draft)) !== sideDraftBase.value
+})
+
+watch([
+  effectiveVariablesSignature,
+  firstPaletteSignature,
+  () => selectedTemplate.value?.parentId ?? '',
+], () => {
+  if (sideDraft.value && !sideDraftDirty.value)
+    resetSideDraft()
 })
 
 function selectSideTab(tab: 'front' | 'back') {
@@ -576,18 +622,27 @@ function deckPaletteChange(event: Event) {
     deck.paletteId = value
   else
     delete deck.paletteId
+  const current = pack.value
+  if (!current)
+    return
+  for (const variantId of deck.variantIds) {
+    const variant = current.variants.find(item => item.id === variantId)
+    if (variant) {
+      if (value)
+        variant.paletteId = value
+      else
+        delete variant.paletteId
+    }
+  }
 }
 
 function openGenerator() {
   if (!pack.value)
     return
   generatorOpen.value = true
-  if (!generatorTemplateId.value)
-    generatorTemplateId.value = pack.value.templates[0]?.id ?? ''
+  if (!generatorTemplateId.value || !pack.value.templates.some(item => item.id === generatorTemplateId.value))
+    generatorTemplateId.value = pack.value.templates.find(item => item.parentId)?.id ?? pack.value.templates[0]?.id ?? ''
   generatorAxes.value = {}
-  generatorSortStart.value = 1
-  generatorSortStep.value = 1
-  generatorPaletteId.value = selectedDeck.value?.paletteId ?? ''
   generatorNamePattern.value = '{{template}} {{values}}'
 }
 
@@ -605,11 +660,14 @@ function generateVariants() {
   const deck = selectedDeck.value
   if (!current || !deck || !generatorTemplateId.value)
     return
+  const existingOrders = deck.variantIds
+    .map(id => current.variants.find(item => item.id === id)?.sortOrder ?? 0)
+  const nextSortOrder = Math.max(0, ...existingOrders) + 1
   generateVariantsForDeck(current, deck.id, generatorTemplateId.value, generatorAxes.value, {
-    sortStart: Number(generatorSortStart.value),
-    sortStep: Number(generatorSortStep.value),
+    sortStart: nextSortOrder,
+    sortStep: 1,
     namePattern: generatorNamePattern.value,
-    paletteId: generatorPaletteId.value || null,
+    paletteId: deck.paletteId ?? null,
   })
   generatorOpen.value = false
   generatorAxes.value = {}
@@ -936,7 +994,7 @@ onMounted(async () => {
 
         <div class="section-block">
           <div class="explorer__title">
-            <span>{{ t('tabletop.pack_template_variables') }}</span>
+            <span>{{ t('tabletop.pack_template_own_variables') }}</span>
             <button type="button" class="ghost-btn" @click="addVariable">
               + {{ t('tabletop.pack_variable_add') }}
             </button>
@@ -969,6 +1027,21 @@ onMounted(async () => {
           </div>
           <p v-else class="hint">
             {{ t('tabletop.pack_template_variables_empty') }}
+          </p>
+        </div>
+
+        <div v-if="selectedTemplateEffectiveVariables.length > 0" class="section-block">
+          <div class="explorer__title">
+            <span>{{ t('tabletop.pack_template_resolved') }}</span>
+          </div>
+          <div class="resolved-vars">
+            <div v-for="variable in selectedTemplateEffectiveVariables" :key="variable.key" class="resolved-var">
+              <code>{{ variable.key }}</code>
+              <span>→ {{ resolvedValueText(variable.key) }}</span>
+            </div>
+          </div>
+          <p class="hint">
+            {{ t('tabletop.pack_template_resolved_hint') }}
           </p>
         </div>
 
@@ -1090,6 +1163,9 @@ onMounted(async () => {
             </select>
           </label>
         </div>
+        <p class="hint">
+          {{ t('tabletop.pack_deck_palette_hint') }}
+        </p>
         <div class="section-block">
           <div class="explorer__title">
             <span>{{ t('tabletop.pack_deck_variants') }} · {{ deckVariantRows.length }}</span>
@@ -1106,6 +1182,9 @@ onMounted(async () => {
               </select>
             </label>
             <p class="hint">
+              {{ t('tabletop.pack_generator_template_hint') }}
+            </p>
+            <p class="hint">
               {{ t('tabletop.pack_generator_axis_hint') }}
             </p>
             <div v-for="variable in generatorVariables" :key="variable.key" class="generator-axis">
@@ -1117,25 +1196,17 @@ onMounted(async () => {
                 @input="setGeneratorAxis(variable.key, $event)"
               >
             </div>
+            <div class="generator-samples">
+              <span class="hint">{{ t('tabletop.pack_generator_samples') }}</span>
+              <div v-for="(sample, index) in generatorSampleRows" :key="index" class="generator-sample">
+                <span>{{ index + 1 }}. {{ sample.name }}</span>
+                <small>{{ sample.valuesText }}</small>
+              </div>
+            </div>
             <div class="form-grid">
-              <label class="field">
-                <span>{{ t('tabletop.pack_generator_sort_start') }}</span>
-                <input v-model.number="generatorSortStart" type="number">
-              </label>
-              <label class="field">
-                <span>{{ t('tabletop.pack_generator_sort_step') }}</span>
-                <input v-model.number="generatorSortStep" type="number">
-              </label>
               <label class="field field--wide">
                 <span>{{ t('tabletop.pack_generator_name') }}</span>
                 <input v-model="generatorNamePattern" type="text">
-              </label>
-              <label class="field">
-                <span>{{ t('tabletop.pack_generator_palette') }}</span>
-                <select v-model="generatorPaletteId">
-                  <option value="">{{ t('tabletop.pack_deck_none') }}</option>
-                  <option v-for="palette in pack.palettes" :key="palette.id" :value="palette.id">{{ palette.name }}</option>
-                </select>
               </label>
             </div>
             <div class="generator-actions">
@@ -1151,13 +1222,13 @@ onMounted(async () => {
           <div class="variant-table">
             <div class="variant-row variant-row--head">
               <span>{{ t('tabletop.pack_variant_preview') }}</span>
-              <span>{{ t('tabletop.pack_deck_sort') }}</span>
+              <span>{{ t('tabletop.pack_deck_order_auto') }}</span>
               <span>{{ t('tabletop.title') }}</span>
               <span>{{ t('tabletop.pack_deck_values') }}</span>
             </div>
-            <div v-for="row in deckVariantRows" :key="row.variant.id" class="variant-row">
+            <div v-for="(row, index) in deckVariantRows" :key="row.variant.id" class="variant-row">
               <span class="micro-preview micro-preview--row" v-html="row.preview" />
-              <input v-model.number="row.variant.sortOrder" type="number" step="1">
+              <span class="variant-index">{{ index + 1 }}</span>
               <input v-model="row.variant.name" type="text" maxlength="120">
               <span class="variant-values">{{ row.valuesText }}</span>
             </div>
@@ -1477,7 +1548,7 @@ onMounted(async () => {
 
 .variant-row {
   display: grid;
-  grid-template-columns: 58px 64px 1.2fr 1.6fr;
+  grid-template-columns: 58px 26px 1.2fr 1.6fr;
   align-items: center;
   gap: 8px;
   font-size: 12px;
@@ -1710,5 +1781,48 @@ onMounted(async () => {
   background: var(--tt-bg);
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-sm);
+}
+
+.variant-index {
+  color: var(--tt-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.generator-samples {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  background: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.generator-sample {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.generator-sample small {
+  color: var(--tt-text-muted);
+}
+
+.resolved-vars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  max-width: 720px;
+  padding: 8px 10px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+  font-size: 12px;
+}
+
+.resolved-var code {
+  margin-right: 4px;
+  color: var(--tt-text-secondary);
 }
 </style>
