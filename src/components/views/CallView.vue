@@ -36,6 +36,7 @@ const {
   startTabletop,
   toggleWatchPartyMinimized,
   toggleTabletopMinimized,
+  voiceChangerOpen,
 } = useCallStore()
 
 // const linkCopied = ref(false)
@@ -43,7 +44,6 @@ const isCarouselCollapsed = ref(false)
 const videoElRef = ref<HTMLVideoElement | null>(null)
 const screenPlayerRef = ref<HTMLElement | null>(null)
 const soundpadOpen = ref(false)
-const voiceChangerOpen = ref(false)
 const addVideoOpen = ref(false)
 const voiceChangerActive = computed(() => profile.value?.audio.voiceChangerEnabled === true)
 

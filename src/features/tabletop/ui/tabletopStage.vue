@@ -130,10 +130,15 @@ function releaseNonTextControlFocus(event: Event) {
   }
 }
 
+function openOwnAvatarVoiceChanger() {
+  callStore.openVoiceChangerModal()
+}
+
 onMounted(async () => {
   window.addEventListener('paste', handleFramePaste)
   window.addEventListener('keydown', handleMasterPanelKey)
   document.addEventListener('change', releaseNonTextControlFocus)
+  TtApp.onLocalAvatarClick = openOwnAvatarVoiceChanger
   TtApp.setViewportElement(viewportRef.value)
   await ensureDefaultGamepacks()
   if (canvasRef.value) {
@@ -145,6 +150,8 @@ onUnmounted(() => {
   window.removeEventListener('paste', handleFramePaste)
   window.removeEventListener('keydown', handleMasterPanelKey)
   document.removeEventListener('change', releaseNonTextControlFocus)
+  if (TtApp.onLocalAvatarClick === openOwnAvatarVoiceChanger)
+    TtApp.onLocalAvatarClick = undefined
   TtApp.unmount()
 })
 

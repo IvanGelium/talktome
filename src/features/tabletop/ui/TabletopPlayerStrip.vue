@@ -1,6 +1,7 @@
 <script setup vapor lang="ts">
 import type { HandItem, TabletopPeekPair } from '@/features/tabletop/types/session'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useCallStore } from '@/features/call/store'
 import { TtApp } from '@/features/tabletop/engine/app'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import {
@@ -12,6 +13,7 @@ import { t } from '@/i18n'
 import { mediaDbService } from '@/services/db/mediaDb'
 import { isDefaultAvatar } from '@/utils/defaultUser'
 
+const callStore = useCallStore()
 const peekPanel = ref<HTMLElement | null>(null)
 const targetSlot = computed(() => {
   const targetId = TtApp.state.peek.targetSlotId
@@ -126,10 +128,10 @@ const peekPanelStyle = computed(() => {
   const a = panelAnchor.value
   if (!a)
     return {}
-  const halfWidth = Math.min(320, Math.max(80, a.viewportWidth / 2 - 12))
+  const halfWidth = Math.min(540, Math.max(80, a.viewportWidth / 2 - 12))
   const left = Math.max(halfWidth + 8, Math.min(a.viewportWidth - halfWidth - 8, a.x))
   const above = a.y - a.radius - 12
-  const placeBelow = above < 230
+  const placeBelow = above < 430
   return {
     left: `${left}px`,
     top: `${placeBelow
@@ -148,15 +150,69 @@ watch(
   { immediate: true },
 )
 
+interface PlayerSpeechRing {
+  slotId: string
+  x: number
+  y: number
+  size: number
+}
+
+const speechRings = ref<PlayerSpeechRing[]>([])
+let speechFrame = 0
+let speechSignature = ''
+
+function tickSpeechRings() {
+  speechFrame = requestAnimationFrame(tickSpeechRings)
+  const session = TtApp.state.session
+  if (!session) {
+    if (speechRings.value.length)
+      speechRings.value = []
+    speechSignature = ''
+    return
+  }
+  const speakingPeerIds = new Set<string>()
+  for (const participant of callStore.allParticipants.value) {
+    if (!participant.isSpeaking || participant.isMuted)
+      continue
+    speakingPeerIds.add(participant.isLocal
+      ? TtApp.state.localPeerId
+      : participant.peerId)
+  }
+  const rings: PlayerSpeechRing[] = []
+  for (const slot of session.playerSlots) {
+    if (!slot.peerId || !slot.worldPos || !speakingPeerIds.has(slot.peerId))
+      continue
+    const anchor = TtApp.getPlayerTokenScreenState(slot.slotId)
+    if (!anchor)
+      continue
+    rings.push({
+      slotId: slot.slotId,
+      x: anchor.x,
+      y: anchor.y,
+      size: Math.round(anchor.radius * 2 * 1.4),
+    })
+  }
+  const signature = rings
+    .map(ring => `${ring.slotId}:${ring.x}:${ring.y}:${ring.size}`)
+    .join('|')
+  if (signature !== speechSignature) {
+    speechSignature = signature
+    speechRings.value = rings
+  }
+}
+
 onMounted(() => {
   document.addEventListener('pointerdown', onOutsidePointerDown, true)
   if (TtApp.state.peek.targetSlotId)
     startPanelAnchor()
+  speechFrame = requestAnimationFrame(tickSpeechRings)
 })
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onOutsidePointerDown, true)
   if (anchorFrame)
     cancelAnimationFrame(anchorFrame)
+  if (speechFrame)
+    cancelAnimationFrame(speechFrame)
   anchorRunning = false
 })
 
@@ -176,6 +232,17 @@ function onPeekItemClick(entry: PeekDisplayItem) {
 
 <template>
   <div class="player-dock" @pointerdown.stop>
+    <div
+      v-for="ring in speechRings"
+      :key="ring.slotId"
+      class="player-speech-ring"
+      :style="{
+        left: `${ring.x}px`,
+        top: `${ring.y}px`,
+        width: `${ring.size}px`,
+        height: `${ring.size}px`,
+      }"
+    />
     <div v-if="targetSlot" ref="peekPanel" class="peek-panel" :style="peekPanelStyle">
       <div class="peek-panel__header">
         <span>{{ t('tabletop.hand') }} · {{ targetSlot.nickname || t('call.player') }} · {{ peekItems.length }}</span>
@@ -228,6 +295,18 @@ function onPeekItemClick(entry: PeekDisplayItem) {
   user-select: none;
 }
 
+.player-speech-ring {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--status-success);
+  border-radius: 50%;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--status-success) 25%, transparent),
+    0 0 16px color-mix(in srgb, var(--status-success) 45%, transparent);
+}
+
 .peek-panel {
   position: absolute;
   pointer-events: auto;
@@ -270,9 +349,9 @@ function onPeekItemClick(entry: PeekDisplayItem) {
 }
 
 .peek-panel {
-  width: min(640px, 100%);
+  width: min(1080px, 100%);
   max-width: calc(100% - 24px);
-  padding: 8px 10px 10px;
+  padding: 12px 14px 14px;
   color: var(--tt-text);
   background-color: color-mix(in srgb, var(--tt-surface) 82%, transparent);
   border: 1px solid var(--tt-border);
@@ -285,18 +364,18 @@ function onPeekItemClick(entry: PeekDisplayItem) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   color: var(--tt-text-secondary);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
 .peek-panel__close {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   color: var(--tt-text-secondary);
-  font-size: 18px;
+  font-size: 22px;
   line-height: 1;
   background: transparent;
   border: 0;
@@ -311,9 +390,9 @@ function onPeekItemClick(entry: PeekDisplayItem) {
 }
 
 .peek-panel__empty {
-  padding: 8px 4px;
+  padding: 12px 6px;
   color: var(--tt-text-muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 
 .peek-panel__hand {
@@ -321,13 +400,13 @@ function onPeekItemClick(entry: PeekDisplayItem) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  max-height: 186px;
+  gap: 12px;
+  max-height: 372px;
   overflow-y: auto;
 }
 
 .peek-panel__item {
-  height: 84px;
+  height: 168px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -340,7 +419,7 @@ function onPeekItemClick(entry: PeekDisplayItem) {
 }
 
 .peek-panel__item--chip {
-  height: 48px;
+  height: 96px;
 }
 
 .peek-panel__item :deep(svg) {

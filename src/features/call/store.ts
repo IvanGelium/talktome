@@ -5,7 +5,7 @@ import type { ParsedVideoInfo, WatchPartySyncState } from '@/services/videoProvi
 import type { CallParticipant, CallState } from '@/types/call'
 import type { ChatMessage, ChatReplyRef } from '@/types/chat'
 import { useTitle } from '@vueuse/core'
-import { computed, reactive, readonly } from 'vue'
+import { computed, reactive, readonly, ref } from 'vue'
 import { useCallTimer } from '@/composables/useCallTimer'
 import { PacketCodec } from '@/core/codec'
 import { isSameCallRoom } from '@/features/call/callIdentity'
@@ -78,6 +78,9 @@ useTitle(pageTitle)
 let activeCallRoomKey: CryptoKey | null = null
 let callHistoryCursor: MessageHistoryCursor | null = null
 let groupMicrophoneLease: MicrophoneLease | null = null
+// Окно войс-ченджера можно открыть не только кнопкой в звонке, но и кликом
+// по своему аватару на столе (tabletop) — состояние общее для всех компонентов.
+const voiceChangerModalOpen = ref(false)
 // Снимок настроек, с которыми собран текущий микрофонный граф. Он общий для
 // всех useCallStore(): раньше объявлялся внутри функции, поэтому каждый
 // компонент (VoiceChangerModal, SettingsView) видел «undefined» и первое же
@@ -362,6 +365,9 @@ export function useCallStore() {
     sendTabletopState(null)
     stopTabletopNetworking()
   }
+  function openVoiceChangerModal() {
+    voiceChangerModalOpen.value = true
+  }
   function toggleMute() {
     state.isMuted = !state.isMuted
     setMuted(state.isMuted)
@@ -611,5 +617,7 @@ export function useCallStore() {
     startTabletop,
     toggleTabletopMinimized,
     stopTabletop,
+    voiceChangerOpen: voiceChangerModalOpen,
+    openVoiceChangerModal,
   }
 }

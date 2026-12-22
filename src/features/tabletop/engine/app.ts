@@ -456,6 +456,9 @@ class TabletopApplication {
     }
   }
 
+  /** UI-колбэк клика по собственному аватару (войс-ченджер). */
+  onLocalAvatarClick?: () => void
+
   handlePlayerAvatarClick(slotId: string): void {
     const session = this.state.session
     const slot = session
@@ -463,7 +466,12 @@ class TabletopApplication {
       : undefined
     if (!slot?.peerId)
       return
-    if (slotId === this.getLocalSlotId() || this.state.peek.targetSlotId === slotId) {
+    if (slotId === this.getLocalSlotId()) {
+      this.closePlayerHand()
+      this.onLocalAvatarClick?.()
+      return
+    }
+    if (this.state.peek.targetSlotId === slotId) {
       this.closePlayerHand()
       return
     }

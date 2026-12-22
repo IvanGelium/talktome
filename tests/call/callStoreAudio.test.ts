@@ -173,4 +173,14 @@ describe('call store audio sync', () => {
     expect(audioMock.reconfigureMicrophone).toHaveBeenCalledOnce()
     expect(audioMock.setVoiceChangerSettings).not.toHaveBeenCalled()
   })
+
+  it('shares the voice changer modal state between store instances', () => {
+    const first = useCallStore()
+    const second = useCallStore()
+    first.voiceChangerOpen.value = false
+
+    second.openVoiceChangerModal()
+
+    expect(first.voiceChangerOpen.value).toBe(true)
+  })
 })

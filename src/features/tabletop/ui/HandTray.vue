@@ -36,6 +36,18 @@ const myHand = computed(() => {
 const isCarrying = computed(() => TtApp.state.ghostMove.active)
 const canAcceptDrop = computed(() => TtApp.canTakeAnySelectedToHand())
 const isExpanded = computed(() => isHovered.value)
+// Справа внизу/сбоку могут висеть кнопки боя (HUD) или открытая панель
+// настройки боя. Сдвигаем и ограничиваем руку, чтобы она их не перекрывала.
+const handReserve = computed(() => {
+  const session = TtApp.state.session
+  if (!session || TtApp.state.tabletopMode !== 'rpg' || !session.battle)
+    return '0px'
+  const drawerOpen = TtApp.state.battleDrawerOpen && session.hostPeerId === TtApp.state.localPeerId
+  return drawerOpen
+    ? 'min(406px, 94vw)'
+    : '344px'
+})
+const dockStyle = computed(() => ({ '--hand-reserve': handReserve.value }))
 
 const cardItems = computed<IndexedHandItem[]>(() => {
   return myHand.value
@@ -83,8 +95,8 @@ const visibleChipWindow = computed<IndexedHandItem[]>(() => {
 const cardOverlapPx = computed(() => {
   const count = cardItems.value.length
   if (count <= 3)
-    return 8
-  return Math.max(-48, 8 - count * 3)
+    return 16
+  return Math.max(-96, 16 - count * 6)
 })
 
 function onZoneEnter() {
@@ -213,6 +225,7 @@ function onCarouselWheel(e: WheelEvent) {
       'drop-valid': isExpanded && isCarrying && canAcceptDrop,
       'drop-invalid': isExpanded && isCarrying && !canAcceptDrop,
     }"
+    :style="dockStyle"
     @pointerenter="onZoneEnter"
     @pointerleave="onZoneLeave"
     @pointerdown.stop
@@ -330,11 +343,12 @@ function onCarouselWheel(e: WheelEvent) {
 .hand-tray-dock {
   position: absolute;
   bottom: 0;
-  left: 50%;
+  left: calc((100% - var(--hand-reserve, 0px)) / 2);
   z-index: 35;
   display: flex;
   flex-direction: column;
   align-items: center;
+  max-width: calc(100% - var(--hand-reserve, 0px) - 24px);
   /* В свернутом виде панель уезжает вниз за край экрана, оставляя только язычок hand-handle */
   transform: translate(-50%, calc(100% - 26px));
   transition: transform var(--transition-normal);
@@ -345,10 +359,10 @@ function onCarouselWheel(e: WheelEvent) {
 }
 
 .hand-body {
-  min-width: 340px;
-  max-width: 85vw;
-  min-height: 112px;
-  padding: var(--space-sm) var(--space-md);
+  min-width: min(680px, calc(100vw - var(--hand-reserve, 0px) - 24px));
+  max-width: calc(100vw - var(--hand-reserve, 0px) - 24px);
+  min-height: 220px;
+  padding: var(--space-md) var(--space-lg);
   background-color: var(--tt-bg);
   color: var(--tt-text);
   z-index: 45;
@@ -373,7 +387,7 @@ function onCarouselWheel(e: WheelEvent) {
 }
 
 .hand-handle {
-  padding: 3px var(--space-md);
+  padding: 4px var(--space-lg);
   background-color: color-mix(in srgb, var(--tt-bg) 74%, transparent);
   color: var(--tt-text);
   z-index: 45;
@@ -381,7 +395,7 @@ function onCarouselWheel(e: WheelEvent) {
   border-bottom: none;
   border-radius: var(--tt-radius-md) var(--tt-radius-md) 0 0;
   box-shadow: var(--tt-shadow-sm);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
   opacity: 0.68;
@@ -398,7 +412,7 @@ function onCarouselWheel(e: WheelEvent) {
 
 .drop-banner,
 .empty-hand-hint {
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   color: var(--tt-text-secondary);
   padding: var(--space-md);
 }
@@ -411,7 +425,7 @@ function onCarouselWheel(e: WheelEvent) {
 .drop-split {
   display: flex;
   width: 100%;
-  min-height: 56px;
+  min-height: 104px;
   background-color: transparent;
   border-radius: var(--tt-radius-sm);
   overflow: hidden;
@@ -422,12 +436,12 @@ function onCarouselWheel(e: WheelEvent) {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 56px;
+  min-height: 104px;
   padding: var(--space-xs) var(--space-sm);
   border: 1px solid transparent;
   background-color: transparent;
   color: var(--tt-text);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 600;
   text-align: center;
   cursor: pointer;
@@ -452,19 +466,27 @@ function onCarouselWheel(e: WheelEvent) {
 
 .hand-contents {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: var(--space-lg);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .cards-fan {
   display: flex;
   align-items: center;
-  padding: var(--space-xs) var(--space-sm);
+  padding: var(--space-xs) var(--space-sm) calc(var(--space-xs) + 18px);
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .hand-card {
   position: relative;
-  height: 96px;
+  height: 192px;
   cursor: pointer;
   user-select: none;
   touch-action: none;
@@ -472,7 +494,7 @@ function onCarouselWheel(e: WheelEvent) {
 }
 
 .hand-card:hover {
-  transform: translateY(12px) scale(1.06);
+  transform: translateY(18px) scale(1.06);
   z-index: 100 !important;
 }
 
@@ -487,14 +509,14 @@ function onCarouselWheel(e: WheelEvent) {
   flex-direction: column;
   align-items: center;
   gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
   background-color: var(--tt-bg);
   border: 1px solid var(--tt-border);
   border-radius: var(--tt-radius-md);
 }
 
 .carousel-counter {
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-family: var(--font-mono);
   color: var(--tt-text-secondary);
 }
@@ -512,7 +534,7 @@ function onCarouselWheel(e: WheelEvent) {
 }
 
 .hand-chip {
-  height: 50px;
+  height: 100px;
   opacity: 0.8;
   cursor: pointer;
   user-select: none;

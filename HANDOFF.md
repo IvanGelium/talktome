@@ -505,6 +505,28 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   Не возвращать замерзание призрака и не ломать `pointerenter/leave` у HandTray.
 - Сама зона `hand-body` остаётся полупрозрачной (`--tt-accent-soft` в drop-valid).
 
+### Размер руки, кольца речи и войс-ченджер у аватара (сессия 22.12)
+
+- HTML-рука и peek-рука увеличены примерно вдвое: `.hand-card` 192 px, `.peek-panel__item`
+  168 px (чипы 100/96 px), peek-панель `min(1080px, 100%)`, `max-height: 372px`.
+  Панель чужой руки клампится по экрану с `halfWidth` 540 и `placeBelow` порогом 430.
+  `cardOverlapPx` тоже удвоен: `16` для ≤3 карт, иначе `max(-96, 16 - count*6)`.
+- `HandTray.vue` при активном бою резервирует справа место через CSS-переменную `--hand-reserve`:
+  `344px` под `TabletopBattleHud` (right 12 + max-width 320) и `min(406px, 94vw)` при
+  открытом `TabletopBattleDrawer` (хост). `left`/`max-width` руки считаются от этой
+  переменной — при изменении размеров боевых панелей обновлять reserve.
+- `TabletopPlayerStrip.vue` рисует кольца речи вокруг аватаров (`.player-speech-ring`,
+  rAF-цикл по `TtApp.getPlayerTokenScreenState`). Состояние берётся из
+  `useCallStore().allParticipants`: `isSpeaking && !isMuted`, как в `ParticipantCard`.
+  Кольцо — HTML-оверлей в `.player-dock` (z 22, pointer-events none), поэтому следует за
+  камерой/зумом; при отсутствии речи элемент не создаётся.
+- Клик по своему аватару: `TtApp.handlePlayerAvatarClick` для local-слота закрывает peek и
+  зовёт `TtApp.onLocalAvatarClick`, который `tabletopStage.vue` ставит в onMounted и
+  снимает в onUnmounted. Колбэк вызывает общий `useCallStore().openVoiceChangerModal()`;
+  состояние модалки — модульный `voiceChangerOpen` (ref), его же использует `CallView`.
+  Клик по чужому аватару по-прежнему делает `requestTabletopPeek(slotId, 'all')`.
+  Тест: `tests/app/tabletop/appAvatarClick.test.ts` (мокает net/session и IndexedDB).
+
 ### Штампы, формы и дефолтные паки (`b4331bb`, `f1e7052`)
 
 - `engine/shapesRegistry.ts` — 132 встроенных SVG-формы/штампа (circle/square/diamond/...,
