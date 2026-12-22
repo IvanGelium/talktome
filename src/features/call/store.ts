@@ -78,6 +78,16 @@ useTitle(pageTitle)
 let activeCallRoomKey: CryptoKey | null = null
 let callHistoryCursor: MessageHistoryCursor | null = null
 let groupMicrophoneLease: MicrophoneLease | null = null
+// Снимок настроек, с которыми собран текущий микрофонный граф. Он общий для
+// всех useCallStore(): раньше объявлялся внутри функции, поэтому каждый
+// компонент (VoiceChangerModal, SettingsView) видел «undefined» и первое же
+// изменение настроек зря пересобирало микрофон (reconfigureMicrophone).
+let appliedMicId: string | undefined
+let appliedRnnoise: boolean | undefined
+let appliedCompressor: boolean | undefined
+let appliedVoiceChangerEnabled: boolean | undefined
+let appliedVoicePitch: number | undefined
+let appliedVoiceFormant: number | undefined
 
 export function useCallStore() {
   const userStore = useUserStore()
@@ -123,13 +133,6 @@ export function useCallStore() {
     }
     return state.peers[state.activeSharerId]?.nickname || t('call.member')
   })
-
-  let appliedMicId: string | undefined
-  let appliedRnnoise: boolean | undefined
-  let appliedCompressor: boolean | undefined
-  let appliedVoiceChangerEnabled: boolean | undefined
-  let appliedVoicePitch: number | undefined
-  let appliedVoiceFormant: number | undefined
 
   async function setupAudio() {
     state.errorMsg = ''

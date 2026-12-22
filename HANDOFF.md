@@ -660,3 +660,24 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   `vite build` выносит `SignalsmithStretch-*.js` отдельным ~99 КБ
   lazy-чанком; в обычном Chrome через `vite preview` (headless Chrome не запускает AudioWorklet)
   worklet загрузился, latency 0.05 с, audio context running.
+- Исправление бага «после любого изменения параметров собеседник перестаёт слышать,
+  а после перезахода всё снова работает»:
+  - снимок `appliedMicId/appliedRnnoise/appliedCompressor/appliedVoice*` в
+    `useCallStore` теперь модульный (общий для всех экземпляров стора). Раньше он
+    был локальным для каждого `useCallStore()`, поэтому первое же изменение из
+    `VoiceChangerModal` (или `SettingsView`) считало устройство/RNNoise/компрессор
+    изменившимися и зря вызывало `reconfigureMicrophone`;
+  - локальный поток меняется только через `PeerMesh.replaceStream(old, new)`
+    (replaceTrack на тех же sender'ах). Нельзя делать `removeStream()+addStream()`
+    в одном тике: в Chrome `sender.replaceTrack(null)` применяется асинхронно,
+    `addStream` ещё видит старый `sender.track` и вызывает `pc.addTrack()` —
+    создаётся новый transceiver с пересогласованием и новый поток у собеседника,
+    а его Web Audio-граф остаётся на старом (уже остановленном) потоке.
+    `rtc.ts` и direct-сессия теперь переподключают `MediaStreamAudioSourceNode`
+    при смене входящего потока;
+  - регрессионные тесты: `tests/call/callStoreAudio.test.ts` (свежий экземпляр
+    стора не пересобирает микрофон при смене только voice-настроек, но
+    пересобирает при реальной смене устройства) и `tests/network/peerMesh.test.ts`
+    (`replaceStream` не создаёт transceiver'ов). Проверено в Chrome 159 (CDP,
+    fake-mic + AudioWorklet): после смены тона/форманта и эффектов RMS потока
+    остаётся ~0.4.

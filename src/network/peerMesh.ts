@@ -88,19 +88,56 @@ export class PeerMesh implements RoomNetwork {
     this.activeStreams.add(stream)
 
     for (const ctx of this.peers.values()) {
-      for (const track of stream.getTracks()) {
-        const transceiver = ctx.pc
-          .getTransceivers()
-          .find(t => t.sender.track === null && t.receiver.track?.kind === track.kind)
+      for (const track of stream.getTracks())
+        this.attachTrack(ctx, track, stream)
+    }
+  }
 
-        if (transceiver) {
-          transceiver.direction = 'sendrecv'
-          void transceiver.sender.replaceTrack(track)
-        }
-        else {
-          ctx.pc.addTrack(track, stream)
-        }
+  /**
+   * Меняет поток на лету, переиспользуя те же RTCRtpSender'ы и transceiver'ы.
+   *
+   * Нельзя делать removeStream() + addStream() в одном тике: в Chrome
+   * sender.replaceTrack(null) применяется асинхронно, поэтому addStream ещё
+   * видит старый sender.track и вызывает pc.addTrack() — создаётся новый
+   * transceiver с пересогласованием. У собеседника появляется новый поток,
+   * а Web Audio-граф остаётся подключён к старому (уже остановленному).
+   */
+  replaceStream(oldStream: MediaStream, newStream: MediaStream): void {
+    if (oldStream === newStream)
+      return
+    this.activeStreams.delete(oldStream)
+    this.activeStreams.add(newStream)
+
+    for (const ctx of this.peers.values()) {
+      const remain = [
+        ...newStream.getTracks(),
+      ]
+      for (const oldTrack of oldStream.getTracks()) {
+        const sender = ctx.pc.getSenders().find(candidate => candidate.track === oldTrack)
+        if (!sender)
+          continue
+        const index = remain.findIndex(track => track.kind === oldTrack.kind)
+        const replacement = index >= 0
+          ? remain.splice(index, 1)[0]!
+          : null
+        void sender.replaceTrack(replacement)
       }
+      for (const track of remain)
+        this.attachTrack(ctx, track, newStream)
+    }
+  }
+
+  private attachTrack(ctx: PeerContext, track: MediaStreamTrack, stream: MediaStream): void {
+    const transceiver = ctx.pc
+      .getTransceivers()
+      .find(t => t.sender.track === null && t.receiver.track?.kind === track.kind)
+
+    if (transceiver) {
+      transceiver.direction = 'sendrecv'
+      void transceiver.sender.replaceTrack(track)
+    }
+    else {
+      ctx.pc.addTrack(track, stream)
     }
   }
 

@@ -57,6 +57,8 @@ let directMicrophoneLease: MicrophoneLease | null = null
 let localScreenStream: MediaStream | null = null
 let remoteAudioEl: HTMLAudioElement | null = null
 let remoteGainNode: GainNode | null = null
+let remoteAudioSource: MediaStreamAudioSourceNode | null = null
+let remoteAudioSourceStream: MediaStream | null = null
 
 const seenDmPackets = new Set<string>()
 
@@ -318,8 +320,7 @@ export function useDirectSession() {
       lease.onStreamChange((stream) => {
         if (!dmMesh || !localAudioStream)
           return
-        dmMesh.removeStream(localAudioStream)
-        dmMesh.addStream(stream)
+        dmMesh.replaceStream(localAudioStream, stream)
         localAudioStream = stream
       })
       return lease.stream
@@ -383,6 +384,11 @@ export function useDirectSession() {
       remoteGainNode.disconnect()
       remoteGainNode = null
     }
+    if (remoteAudioSource) {
+      remoteAudioSource.disconnect()
+      remoteAudioSource = null
+    }
+    remoteAudioSourceStream = null
 
     dmState.callStatus = 'idle'
     dmState.incomingCallFrom = null
@@ -456,13 +462,19 @@ export function useDirectSession() {
         remoteAudioEl = new Audio()
         remoteAudioEl.autoplay = true
         remoteAudioEl.muted = true
+      }
+      if (!remoteGainNode) {
         const ctx = getAudioContext()
-        const src = ctx.createMediaStreamSource(stream)
         remoteGainNode = ctx.createGain()
         const savedPeer = userStore.peers.value.find(p => p.id === friendId)
         remoteGainNode.gain.value = ((savedPeer?.customVolume ?? 100) / 100) * 1.5
-        src.connect(remoteGainNode)
         remoteGainNode.connect(ctx.destination)
+      }
+      if (remoteAudioSourceStream !== stream) {
+        remoteAudioSource?.disconnect()
+        remoteAudioSource = getAudioContext().createMediaStreamSource(stream)
+        remoteAudioSource.connect(remoteGainNode)
+        remoteAudioSourceStream = stream
       }
       remoteAudioEl.srcObject = stream
     }

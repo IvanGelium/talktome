@@ -21,8 +21,8 @@ class FakePeerConnection {
 
   createDataChannel = vi.fn()
   addTrack = vi.fn()
-  getTransceivers = vi.fn(() => [])
-  getSenders = vi.fn(() => [])
+  getTransceivers = vi.fn((): RTCRtpTransceiver[] => [])
+  getSenders = vi.fn((): any[] => [])
   setLocalDescription = vi.fn(async () => {})
   setRemoteDescription = vi.fn(async () => {})
   createOffer = vi.fn(async () => ({ type: 'offer' as const, sdp: 'offer' }))
@@ -131,5 +131,92 @@ describe('peerMesh screen-share renegotiation', () => {
       from: 'a',
       to: 'z',
     }))
+  })
+})
+
+describe('peerMesh stream replacement', () => {
+  function makeTrack(id: string, kind = 'audio') {
+    return { id, kind } as unknown as MediaStreamTrack
+  }
+
+  function makeStream(tracks: MediaStreamTrack[]) {
+    return {
+      getTracks: () => tracks,
+    } as unknown as MediaStream
+  }
+
+  it('replaces a track on the existing sender without adding a transceiver', () => {
+    const { mesh, peer } = makePeer()
+    const oldTrack = makeTrack('old')
+    const newTrack = makeTrack('new')
+    const sender = {
+      track: oldTrack,
+      replaceTrack: vi.fn(async () => {}),
+    }
+    peer.pc.getSenders.mockReturnValue([sender])
+    const oldStream = makeStream([oldTrack])
+    const newStream = makeStream([newTrack])
+    mesh.addStream(oldStream)
+    peer.pc.addTrack.mockClear()
+    peer.pc.getTransceivers.mockClear()
+
+    mesh.replaceStream(oldStream, newStream)
+
+    expect(sender.replaceTrack).toHaveBeenCalledWith(newTrack)
+    expect(peer.pc.addTrack).not.toHaveBeenCalled()
+    expect(peer.pc.getTransceivers).not.toHaveBeenCalled()
+  })
+
+  it('detaches the old track when the replacement stream has no track of that kind', () => {
+    const { mesh, peer } = makePeer()
+    const oldTrack = makeTrack('old')
+    const sender = {
+      track: oldTrack,
+      replaceTrack: vi.fn(async () => {}),
+    }
+    peer.pc.getSenders.mockReturnValue([sender])
+    const oldStream = makeStream([oldTrack])
+    const newStream = makeStream([])
+    mesh.addStream(oldStream)
+    peer.pc.addTrack.mockClear()
+
+    mesh.replaceStream(oldStream, newStream)
+
+    expect(sender.replaceTrack).toHaveBeenCalledWith(null)
+    expect(peer.pc.addTrack).not.toHaveBeenCalled()
+  })
+
+  it('attaches tracks from the new stream that have no matching sender', () => {
+    const { mesh, peer } = makePeer()
+    const oldTrack = makeTrack('old')
+    const newAudio = makeTrack('new-audio')
+    const newVideo = makeTrack('new-video', 'video')
+    const sender = {
+      track: oldTrack,
+      replaceTrack: vi.fn(async () => {}),
+    }
+    peer.pc.getSenders.mockReturnValue([sender])
+    const oldStream = makeStream([oldTrack])
+    const newStream = makeStream([newAudio, newVideo])
+    mesh.addStream(oldStream)
+    peer.pc.addTrack.mockClear()
+
+    mesh.replaceStream(oldStream, newStream)
+
+    expect(sender.replaceTrack).toHaveBeenCalledWith(newAudio)
+    expect(peer.pc.addTrack).toHaveBeenCalledWith(newVideo, newStream)
+  })
+
+  it('is a no-op when the streams are the same', () => {
+    const { mesh, peer } = makePeer()
+    const track = makeTrack('audio')
+    const stream = makeStream([track])
+    mesh.addStream(stream)
+    peer.pc.addTrack.mockClear()
+
+    mesh.replaceStream(stream, stream)
+
+    expect(peer.pc.addTrack).not.toHaveBeenCalled()
+    expect(peer.pc.getSenders).not.toHaveBeenCalled()
   })
 })

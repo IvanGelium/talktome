@@ -57,6 +57,11 @@ let currentLocalAudioStream: MediaStream | null = null
 
 const remoteAudioEls = new Map<string, HTMLAudioElement>()
 const remoteGainNodes = new Map<string, GainNode>()
+// Web Audio-источник нужно переподключать, если собеседник присылает новый поток
+// (например, после пересборки его микрофонного графа). Старый MediaStream уже
+// не даёт звука, а MediaStreamAudioSourceNode сам по себе поток не меняет.
+const remoteAudioSources = new Map<string, MediaStreamAudioSourceNode>()
+const remoteAudioSourceStreams = new Map<string, MediaStream>()
 // Видеотрек переиспользуемого transceiver не вызывает повторный ontrack.
 // Поэтому держим последний экранный MediaStream и отдаём его при новом старте шаринга.
 const remoteScreenStreams = new Map<string, MediaStream>()
@@ -501,14 +506,22 @@ export async function connectToRoom(params: {
         audioEl.autoplay = true
         audioEl.muted = true
         remoteAudioEls.set(peerId, audioEl)
+      }
+      if (!remoteGainNodes.has(peerId)) {
+        const ctx = getAudioContext()
+        const peerGain = ctx.createGain()
+        peerGain.gain.value = 1.5
+        peerGain.connect(ctx.destination)
+        remoteGainNodes.set(peerId, peerGain)
+      }
+      if (remoteAudioSourceStreams.get(peerId) !== stream) {
+        remoteAudioSources.get(peerId)?.disconnect()
 
         const ctx = getAudioContext()
         const source = ctx.createMediaStreamSource(stream)
-        const peerGain = ctx.createGain()
-        peerGain.gain.value = 1.5
-        source.connect(peerGain)
-        peerGain.connect(ctx.destination)
-        remoteGainNodes.set(peerId, peerGain)
+        source.connect(remoteGainNodes.get(peerId)!)
+        remoteAudioSources.set(peerId, source)
+        remoteAudioSourceStreams.set(peerId, stream)
       }
       audioEl.srcObject = stream
       callbacks.onAudioElementCreated?.(peerId, audioEl)
@@ -548,6 +561,12 @@ function removePeerAudio(peerId: string): void {
     audioEl.srcObject = null
     remoteAudioEls.delete(peerId)
   }
+  const source = remoteAudioSources.get(peerId)
+  if (source) {
+    source.disconnect()
+    remoteAudioSources.delete(peerId)
+  }
+  remoteAudioSourceStreams.delete(peerId)
   const peerGain = remoteGainNodes.get(peerId)
   if (peerGain) {
     peerGain.disconnect()
@@ -612,6 +631,11 @@ export function disconnectFromRoom(): void {
     node.disconnect()
   })
   remoteGainNodes.clear()
+  remoteAudioSources.forEach((source) => {
+    source.disconnect()
+  })
+  remoteAudioSources.clear()
+  remoteAudioSourceStreams.clear()
   remoteScreenStreams.clear()
   if (mesh) {
     mesh.disconnect()
@@ -623,13 +647,14 @@ export function disconnectFromRoom(): void {
   currentLocalAudioStream = null
 }
 export function replaceLocalAudioStream(newStream: MediaStream): void {
-  if (mesh && currentLocalAudioStream) {
-    mesh.removeStream(currentLocalAudioStream)
-  }
+  const previousStream = currentLocalAudioStream
   currentLocalAudioStream = newStream
-  if (mesh) {
+  if (!mesh)
+    return
+  if (previousStream && previousStream !== newStream)
+    mesh.replaceStream(previousStream, newStream)
+  else if (!previousStream)
     mesh.addStream(newStream)
-  }
 }
 export function sendChatMessage(msg: ChatMessage, targetPeerId?: string): void {
   void sendBinaryEvent(PacketType.MSG, createChatMessageFields(msg), targetPeerId)
