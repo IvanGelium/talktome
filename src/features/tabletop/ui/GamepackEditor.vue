@@ -1,19 +1,22 @@
 <script setup vapor lang="ts">
 import type { ChipSideConfig } from '@/features/tabletop/types/chipEditor'
+import type { DiceDieType, DiceGroup, DiceRollPreset } from '@/features/tabletop/types/dice'
 import type { ChipTemplateConfigPatch, ChipTemplateDef, GamepackChipTemplate, GamepackDeck, GamepackPalette, TabletopGamepack } from '@/features/tabletop/types/gamepack'
 import { computed, onMounted, ref, watch } from 'vue'
 import { buildChipSideSvg } from '@/features/tabletop/engine/chipBaker'
 import { createDefaultSideConfig } from '@/features/tabletop/engine/chipsDefaults'
 import { ensureReferenceGamepacks } from '@/features/tabletop/engine/referencePacks'
+import { createDicePreset } from '@/features/tabletop/model/diceActions'
 import { CHIP_LIGHT_DEFAULT } from '@/features/tabletop/model/dungeon'
 import { createEmptyGamepack } from '@/features/tabletop/model/packFactory'
 import { diffTemplatePatch, generateVariantsForDeck, getSortedDeckVariants, getTemplateChain, getTemplateVariables, isLocalizedPackValue, mergeTemplateConfig, resolveTemplate, resolveVariant, selectLocalizedText } from '@/features/tabletop/model/packTemplates'
+import { STANDARD_DICE_TYPES } from '@/features/tabletop/types/dice'
 import { localeState, t } from '@/i18n'
 import { tabletopDbService } from '@/services/db/apps/tabletopDb'
 import PackSceneEditor from './PackSceneEditor.vue'
 import TemplateSideEditor from './TemplateSideEditor.vue'
 
-type SelectionKind = 'pack' | 'scene' | 'template' | 'deck' | 'palette'
+type SelectionKind = 'pack' | 'scene' | 'template' | 'deck' | 'palette' | 'teams' | 'dice'
 
 const packs = ref<TabletopGamepack[]>([])
 const pack = ref<TabletopGamepack | null>(null)
@@ -39,6 +42,9 @@ const selectedDeck = computed(() => selection.value.kind === 'deck' && pack.valu
 const selectedPalette = computed(() => selection.value.kind === 'palette' && pack.value
   ? pack.value.palettes.find(item => item.id === selection.value.id) ?? null
   : null)
+const selectedDicePresetId = ref<string | null>(null)
+const dicePresets = computed(() => pack.value?.dicePresets ?? [])
+const selectedDicePreset = computed(() => dicePresets.value.find(preset => preset.id === selectedDicePresetId.value) ?? null)
 
 const localeOptions = computed(() => localeState.locales.map(item => ({ value: item.locale, label: item.name })))
 
@@ -407,6 +413,66 @@ function removePaletteValue(key: string) {
     delete palette.values[key]
 }
 
+function addTeam() {
+  const current = pack.value
+  if (!current)
+    return
+  current.teams.push({
+    id: crypto.randomUUID(),
+    name: t('tabletop.new_team'),
+    color: '#3b6ea5',
+    canDraw: true,
+  })
+}
+
+function removeTeam(id: string) {
+  const current = pack.value
+  if (current)
+    current.teams = current.teams.filter(team => team.id !== id)
+}
+
+function formatDiceFormula(groups: DiceGroup[], modifier = 0): string {
+  const base = groups.map(group => `${group.count}d${group.die}`).join(' + ') || '0'
+  if (!modifier)
+    return base
+  return modifier > 0
+    ? `${base} + ${modifier}`
+    : `${base} - ${Math.abs(modifier)}`
+}
+
+function addDicePreset() {
+  const current = pack.value
+  if (!current)
+    return
+  current.dicePresets ??= []
+  const preset = createDicePreset(t('tabletop.preset_number', { number: current.dicePresets.length + 1 }), [
+    { count: 1, die: 6 },
+  ], 0)
+  current.dicePresets.push(preset)
+  selectedDicePresetId.value = preset.id
+}
+
+function removeDicePreset(id: string) {
+  const current = pack.value
+  if (!current)
+    return
+  current.dicePresets = (current.dicePresets ?? []).filter(preset => preset.id !== id)
+  if (selectedDicePresetId.value === id)
+    selectedDicePresetId.value = null
+}
+
+function addDieToPreset(preset: DiceRollPreset, die: DiceDieType) {
+  const group = preset.groups.find(item => item.die === die)
+  if (group)
+    group.count += 1
+  else
+    preset.groups.push({ count: 1, die })
+}
+
+function removeDiceGroup(preset: DiceRollPreset, index: number) {
+  preset.groups.splice(index, 1)
+}
+
 function removeTemplate() {
   const current = pack.value
   const template = selectedTemplate.value
@@ -597,6 +663,12 @@ onMounted(async () => {
         <button type="button" class="explorer__node" :class="{ active: selection.kind === 'scene' }" @click="select('scene')">
           {{ t('tabletop.pack_scene') }}
         </button>
+        <button type="button" class="explorer__node" :class="{ active: selection.kind === 'teams' }" @click="select('teams')">
+          {{ t('tabletop.pack_teams') }} · {{ pack.teams.length }}
+        </button>
+        <button type="button" class="explorer__node" :class="{ active: selection.kind === 'dice' }" @click="select('dice')">
+          {{ t('tabletop.pack_dice_presets') }} · {{ dicePresets.length }}
+        </button>
 
         <div class="explorer__section">
           <div class="explorer__title">
@@ -727,6 +799,97 @@ onMounted(async () => {
           {{ t('tabletop.pack_scene') }}
         </h1>
         <PackSceneEditor v-model:pack="pack" />
+      </template>
+
+      <template v-else-if="selection.kind === 'teams'">
+        <h1 class="content-title">
+          {{ t('tabletop.pack_teams') }}
+        </h1>
+        <div class="explorer__title">
+          <span>{{ t('tabletop.pack_teams') }} · {{ pack.teams.length }}</span>
+          <button type="button" class="ghost-btn" @click="addTeam">
+            + {{ t('tabletop.new_team') }}
+          </button>
+        </div>
+        <div v-for="team in pack.teams" :key="team.id" class="team-row">
+          <input v-model="team.color" type="color">
+          <input v-model="team.name" type="text" maxlength="80">
+          <label class="team-check">
+            <input v-model="team.canDraw" type="checkbox">
+            {{ t('tabletop.the_team_can_draw') }}
+          </label>
+          <button type="button" class="icon-btn" @click="removeTeam(team.id)">
+            ×
+          </button>
+        </div>
+        <p v-if="pack.teams.length === 0" class="hint">
+          {{ t('tabletop.pack_teams_empty') }}
+        </p>
+      </template>
+
+      <template v-else-if="selection.kind === 'dice'">
+        <h1 class="content-title">
+          {{ t('tabletop.pack_dice_presets') }}
+        </h1>
+        <div class="explorer__title">
+          <span>{{ t('tabletop.pack_dice_presets') }} · {{ dicePresets.length }}</span>
+          <button type="button" class="ghost-btn" @click="addDicePreset">
+            + {{ t('tabletop.new_preset') }}
+          </button>
+        </div>
+        <div class="dice-list">
+          <button
+            v-for="preset in dicePresets"
+            :key="preset.id"
+            type="button"
+            class="ghost-btn"
+            :class="{ 'primary-btn': selectedDicePresetId === preset.id }"
+            @click="selectedDicePresetId = preset.id"
+          >
+            {{ preset.name }}
+          </button>
+        </div>
+        <p v-if="dicePresets.length === 0" class="hint">
+          {{ t('tabletop.no_dice_presets') }}
+        </p>
+        <div v-if="selectedDicePreset" class="dice-editor">
+          <div class="form-grid">
+            <label class="field">
+              <span>{{ t('tabletop.title') }}</span>
+              <input v-model="selectedDicePreset.name" type="text" maxlength="120">
+            </label>
+            <label class="field">
+              <span>{{ t('tabletop.modifier') }}</span>
+              <input v-model.number="selectedDicePreset.modifier" type="number">
+            </label>
+          </div>
+          <div class="dice-groups">
+            <div v-for="(group, index) in selectedDicePreset.groups" :key="`${group.die}:${index}`" class="dice-group-row">
+              <input v-model.number="group.count" type="number" min="1" max="20">
+              <span>d{{ group.die }}</span>
+              <button type="button" class="icon-btn" :title="t('tabletop.remove_die')" @click="removeDiceGroup(selectedDicePreset, index)">
+                ×
+              </button>
+            </div>
+          </div>
+          <div class="dice-add-grid">
+            <button
+              v-for="die in STANDARD_DICE_TYPES"
+              :key="String(die)"
+              type="button"
+              class="ghost-btn"
+              @click="addDieToPreset(selectedDicePreset, die)"
+            >
+              +d{{ die }}
+            </button>
+          </div>
+          <p class="hint">
+            {{ t('tabletop.formula') }} {{ formatDiceFormula(selectedDicePreset.groups, selectedDicePreset.modifier ?? 0) }}
+          </p>
+          <button type="button" class="ghost-btn" @click="removeDicePreset(selectedDicePreset.id)">
+            {{ t('tabletop.delete') }}
+          </button>
+        </div>
       </template>
 
       <template v-else-if="selection.kind === 'template' && selectedTemplate">
@@ -1488,5 +1651,64 @@ onMounted(async () => {
 
 .palette-add input {
   flex: 1;
+}
+
+.team-row {
+  display: grid;
+  grid-template-columns: 34px minmax(140px, 280px) 1fr 28px;
+  align-items: center;
+  gap: 8px;
+  max-width: 640px;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+
+.team-row input[type='text'] {
+  padding: 4px 6px;
+  color: var(--tt-text);
+  font: inherit;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
+}
+
+.team-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dice-list,
+.dice-groups,
+.dice-add-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.dice-editor {
+  max-width: 620px;
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-md);
+}
+
+.dice-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dice-group-row input {
+  width: 70px;
+  padding: 3px 5px;
+  color: var(--tt-text);
+  font: inherit;
+  background: var(--tt-bg);
+  border: 1px solid var(--tt-border);
+  border-radius: var(--tt-radius-sm);
 }
 </style>

@@ -949,3 +949,14 @@ bunx eslint --fix <файлы> # ESLint правит импорты/формат
   дайсов в новом редакторе (их модель ещё в паке); обложка пака и explorer-палитра/локаль
   (future-заметки в ROADMAP); редактор ассетов/штампов одним списком (пока штампы — built-in
   shape registry).
+
+## 15. Команды и пресеты кубиков в V2-редакторе
+
+- Explorer: узлы «Команды · N» и «Пресеты кубиков · N».
+- Команды: add/remove, name, color, canDraw.
+- Пресеты кубиков: add/remove, выбор, name, modifier, группы count/die, кнопки STANDARD_DICE_TYPES
+  для добавления кубиков, удаление группы, formula preview, создание через createDicePreset.
+- i18n ключи pack_teams/pack_dice_presets (ru/en).
+- Остается: UI локализованных значений, загрузка собственных полей/fieldTemplates в редакторе
+  (сейчас можно добавлять только уже существующие шаблоны полей), обложка пака и селекторы
+  палитры/локали в explorer пака (ROADMAP future), общий enum локалей.

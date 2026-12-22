@@ -1254,6 +1254,10 @@
     "tabletop.pack_scene_chip": "Template or variant",
     "tabletop.pack_scene_add_field": "Field",
     "tabletop.pack_scene_add_chip": "Chip",
-    "tabletop.pack_scene_hint": "Drag to move; empty space pans; wheel zooms. Objects (fields / chips):"
+    "tabletop.pack_scene_hint": "Drag to move; empty space pans; wheel zooms. Objects (fields / chips):",
+    "tabletop.pack_teams": "Teams",
+    "tabletop.pack_teams_empty": "No teams yet.",
+    "tabletop.pack_dice_presets": "Dice presets",
+    "tabletop.pack_dice_presets_empty": "No dice presets yet."
   }
 }

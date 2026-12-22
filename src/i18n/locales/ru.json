@@ -1258,6 +1258,10 @@
     "tabletop.pack_scene_chip": "Шаблон или вариант",
     "tabletop.pack_scene_add_field": "Поле",
     "tabletop.pack_scene_add_chip": "Фишка",
-    "tabletop.pack_scene_hint": "Тяните, чтобы двигать; пустое место — панорама; колесо — зум. Объектов (поля / фишки):"
+    "tabletop.pack_scene_hint": "Тяните, чтобы двигать; пустое место — панорама; колесо — зум. Объектов (поля / фишки):",
+    "tabletop.pack_teams": "Команды",
+    "tabletop.pack_teams_empty": "Команд пока нет.",
+    "tabletop.pack_dice_presets": "Пресеты кубиков",
+    "tabletop.pack_dice_presets_empty": "Пресетов кубиков пока нет."
   }
 }
